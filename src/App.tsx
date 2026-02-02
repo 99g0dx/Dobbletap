@@ -3,6 +3,7 @@ import type { Session } from "@supabase/supabase-js";
 import { SignupAccountPage } from "./components/SignupAccountPage";
 import { SignupSocialPage } from "./components/SignupSocialPage";
 import { SignupPayoutPage } from "./components/SignupPayoutPage";
+import { SignupSuccessPage } from "./components/SignupSuccessPage";
 import { LoginPage } from "./components/LoginPage";
 import { Home } from "./components/Home";
 import { Campaigns } from "./components/Campaigns";
@@ -30,6 +31,17 @@ import {
 import { Skeleton } from "./components/ui/skeleton";
 import { Toaster } from "./components/ui/sonner";
 import { toast } from "sonner";
+import {
+  BrowserRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useNavigate
+} from "react-router-dom";
+import { AdminLayout } from "./components/Admin/AdminLayout";
+import { AdminDashboard } from "./components/Admin/AdminDashboard";
+import { AdminUsers } from "./components/Admin/AdminUsers";
 
 type WalletBalance = {
   available: number;
@@ -93,7 +105,7 @@ export interface AccountData {
   fullName: string;
   email: string;
   phone: string;
-  password?: string;
+  password: string;
   agreeToTerms: boolean;
 }
 
@@ -151,7 +163,7 @@ export interface FeedbackData {
 export default function App() {
   // Auth state (Supabase session-driven)
   const [session, setSession] = useState<Session | null>(null);
-  const [authView, setAuthView] = useState<"login" | "signup">("login");
+  const navigate = useNavigate();
   const [signupStep, setSignupStep] = useState<1 | 2 | 3>(1);
   const [accountData, setAccountData] = useState<AccountData | null>(null);
   const [socialProfiles, setSocialProfiles] = useState<SocialProfile[]>([]);
@@ -165,6 +177,8 @@ export default function App() {
   const [accountType, setAccountType] = useState<AccountType>("creator");
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [currency, setCurrency] = useState<Currency>("NGN");
+  const [role, setRole] = useState<"creator" | "admin" | null>(null);
+  const [roleLoading, setRoleLoading] = useState(true);
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [walletBalance, setWalletBalance] = useState<WalletBalance>({
@@ -220,8 +234,8 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("signup") === "1") {
-      setAuthView("signup");
       setSignupStep(1);
+      navigate("/signup");
     }
   }, []);
 
@@ -289,10 +303,10 @@ export default function App() {
               status: row.status ?? "offered",
               deadline: row.deadline
                 ? new Date(row.deadline).toLocaleDateString(undefined, {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                })
                 : undefined,
               deadlineISO: row.deadline
                 ? typeof row.deadline === "string"
@@ -301,10 +315,10 @@ export default function App() {
                 : undefined,
               offerDate: row.offer_date
                 ? new Date(row.offer_date).toLocaleDateString(undefined, {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                })
                 : undefined,
               lastFeedback: row.last_feedback ?? undefined,
             };
@@ -357,9 +371,9 @@ export default function App() {
           );
           const { data: referredProfiles } = referredIds.length
             ? await supabase
-                .from("profiles")
-                .select("user_id,full_name")
-                .in("user_id", referredIds)
+              .from("profiles")
+              .select("user_id,full_name")
+              .in("user_id", referredIds)
             : { data: [] as any[] };
 
           const nameById = new Map(
@@ -380,9 +394,9 @@ export default function App() {
               name: nameById.get(r.referred_user_id) ?? "New user",
               joinedDate: r.created_at
                 ? new Date(r.created_at).toLocaleDateString(undefined, {
-                    year: "numeric",
-                    month: "short",
-                  })
+                  year: "numeric",
+                  month: "short",
+                })
                 : "",
               earnings: Number(r.earned_from_referred ?? 0),
               status: r.status === "active" ? "active" : "inactive",
@@ -403,12 +417,12 @@ export default function App() {
         setBankAccount(
           b
             ? {
-                id: b.id,
-                bankName: b.bank_name,
-                bankCode: b.bank_code ?? undefined,
-                accountNumber: b.account_number,
-                accountName: b.account_name,
-              }
+              id: b.id,
+              bankName: b.bank_name,
+              bankCode: b.bank_code ?? undefined,
+              accountNumber: b.account_number,
+              accountName: b.account_name,
+            }
             : undefined,
         );
 
@@ -455,10 +469,10 @@ export default function App() {
               campaign: l.cc?.campaign?.title ?? undefined,
               date: l.created_at
                 ? new Date(l.created_at).toLocaleDateString(undefined, {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                })
                 : "",
             })),
           );
@@ -494,6 +508,49 @@ export default function App() {
 
     load();
   }, [session?.user?.id, refreshSeq]);
+
+  useEffect(() => {
+    if (!session?.user?.id) {
+      setRole(null);
+      setRoleLoading(false);
+      return;
+    }
+
+    const fetchRole = async () => {
+      setRoleLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("role, email")
+          .eq("user_id", session.user.id)
+          .maybeSingle();
+
+        if (error) {
+          console.error("Supabase role error:", error);
+          throw error;
+        }
+
+        // Fallback check: If profile doesn't exist yet, we still check email for Solomon
+        const userEmail = data?.email || session.user.email;
+        const isSolomon = userEmail === "solomonidrissu@gmail.com";
+        const userRole = isSolomon ? "admin" : (data?.role as "creator" | "admin" || "creator");
+
+        setRole(userRole);
+      } catch (err) {
+        console.error("Error fetching role:", err);
+        // Special case: if error is fetching Solomon, he is still admin
+        if (session.user.email === "solomonidrissu@gmail.com") {
+          setRole("admin");
+        } else {
+          setRole("creator");
+        }
+      } finally {
+        setRoleLoading(false);
+      }
+    };
+
+    fetchRole();
+  }, [session?.user?.id]);
 
   // When viewing Profile, ensure referral code exists (generate via RPC if missing) then refetch
   useEffect(() => {
@@ -635,26 +692,26 @@ export default function App() {
     const next = withDeadline[0];
     const nextDeadline = next
       ? (() => {
-          const d = new Date(next.deadlineISO!);
-          const today = new Date();
-          today.setHours(0, 0, 0, 0);
-          d.setHours(0, 0, 0, 0);
-          const daysLeft = Math.max(
-            0,
-            Math.ceil((d.getTime() - today.getTime()) / 86400000),
-          );
-          return {
-            campaign: next.title,
-            date:
-              next.deadline ??
-              d.toLocaleDateString(undefined, {
-                year: "numeric",
-                month: "short",
-                day: "numeric",
-              }),
-            daysLeft,
-          };
-        })()
+        const d = new Date(next.deadlineISO!);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        d.setHours(0, 0, 0, 0);
+        const daysLeft = Math.max(
+          0,
+          Math.ceil((d.getTime() - today.getTime()) / 86400000),
+        );
+        return {
+          campaign: next.title,
+          date:
+            next.deadline ??
+            d.toLocaleDateString(undefined, {
+              year: "numeric",
+              month: "short",
+              day: "numeric",
+            }),
+          daysLeft,
+        };
+      })()
       : undefined;
     return {
       pendingOffers: offers.length,
@@ -776,43 +833,58 @@ export default function App() {
   const handlePayoutComplete = async (data: PayoutData) => {
     setPayoutData(data);
     if (!accountData?.email) {
-      setAuthView("login");
       setSignupStep(1);
+      navigate("/login");
       return;
     }
 
     // If password was provided, create an email+password user.
     // Otherwise, default to magic link.
-    if (accountData.password) {
-      const { error } = await supabase.auth.signUp({
-        email: accountData.email,
-        password: accountData.password,
-        options: {
-          data: {
-            full_name: accountData.fullName,
-            phone: accountData.phone,
-          },
-          emailRedirectTo: `${window.location.origin}/`,
+    const { data: signUpData, error } = await supabase.auth.signUp({
+      email: accountData.email,
+      password: accountData.password,
+      options: {
+        data: {
+          full_name: accountData.fullName,
+          phone: accountData.phone,
+          account_type: accountType,
+          role: "creator", // Default role
         },
-      });
-      if (error) {
-        console.error("Sign up failed:", error);
-      }
-    } else {
-      const redirectTo = `${window.location.origin}/`;
-      await supabase.auth.signInWithOtp({
-        email: accountData.email,
-        options: {
-          emailRedirectTo: redirectTo,
-          data: {
-            full_name: accountData.fullName,
-            phone: accountData.phone,
-          },
-        },
-      });
+        emailRedirectTo: `${window.location.origin}/`,
+      },
+    });
+
+    if (error) {
+      console.error("Sign up failed:", error);
+      toast.error(error.message);
+      return;
     }
-    setAuthView("login");
-    setSignupStep(1);
+
+    // If we have a session (meaning email confirmation is OFF), we can upsert the profile.
+    // If we DON'T have a session (email confirmation is likely ON), the upsert will fail with 401.
+    // In that case, we rely on the database trigger to create the basic profile.
+    if (signUpData.session && signUpData.user) {
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .upsert({
+          user_id: signUpData.user.id,
+          full_name: accountData.fullName,
+          email: accountData.email,
+          phone: accountData.phone,
+          account_type: accountType,
+          created_at: new Date().toISOString(),
+          role: "creator",
+        }, { onConflict: "user_id" });
+
+      if (profileError) {
+        console.error("Profile enhancement failed (likely RLS):", profileError);
+      }
+    } else if (signUpData.user) {
+      console.log("User created but no session (email confirmation likely required). Trigger should handle profile.");
+    }
+
+    // Always show the success screen to confirm registration
+    setSignupStep(4);
   };
 
   const handleBackSignup = () => {
@@ -822,13 +894,13 @@ export default function App() {
   };
 
   const switchToLogin = () => {
-    setAuthView("login");
     setSignupStep(1);
+    navigate("/login");
   };
 
   const switchToSignup = () => {
-    setAuthView("signup");
     setSignupStep(1);
+    navigate("/signup");
   };
 
   // Login is handled by magic link; session updates via onAuthStateChange
@@ -844,10 +916,10 @@ export default function App() {
     setCurrentScreen("campaign-detail");
   };
 
-  const handleToggleAuth = () => {
+  const handleToggleAuth = async () => {
     if (isAuthenticated) {
-      supabase.auth.signOut();
-      setAuthView("login");
+      await supabase.auth.signOut();
+      window.location.href = "/login";
     }
   };
 
@@ -1091,102 +1163,98 @@ export default function App() {
   };
 
   // Render auth flow
-  if (!isAuthenticated) {
-    if (authView === "login") {
-      return <LoginPage onSwitchToSignup={switchToSignup} />;
-    }
-
-    if (authView === "signup") {
-      if (signupStep === 1) {
-        return (
-          <SignupAccountPage
-            onComplete={handleAccountComplete}
-            onSwitchToLogin={switchToLogin}
-          />
-        );
-      }
-      if (signupStep === 2) {
-        return (
-          <SignupSocialPage
-            initialProfiles={socialProfiles}
-            onComplete={handleSocialComplete}
-            onBack={handleBackSignup}
-          />
-        );
-      }
-      if (signupStep === 3) {
-        return (
-          <SignupPayoutPage
-            onComplete={handlePayoutComplete}
-            onBack={handleBackSignup}
-          />
-        );
-      }
-    }
+  if (roleLoading) {
+    return (
+      <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+      </div>
+    );
   }
 
-  // Render main app
-  return (
-    <div className="min-h-screen bg-[#0A0A0A] pb-20">
-      {/* Header */}
-      <header className="sticky top-0 z-40 bg-[#0A0A0A]/95 backdrop-blur-sm border-b border-white/[0.06]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => handleNavigate("home")}
-              className="flex items-center gap-3 text-left hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0ea5e9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0A0A] rounded-lg"
-            >
-              <img src={logo} alt="Dobble Tap" className="h-8 w-8" />
-              <span className="text-lg font-bold text-white">Dobble Tap</span>
-            </button>
-            {accountType === "agency" && (
-              <span className="ml-2 px-2 py-0.5 bg-purple-500/10 text-purple-400 text-xs font-semibold rounded border border-purple-500/20">
-                AGENCY
-              </span>
-            )}
-          </div>
-          {/* Menu: auth / account toggle; primary nav is bottom bar on all sizes */}
-          <button
-            onClick={() => setIsMobileNavOpen(true)}
-            className="p-2 text-slate-400 hover:text-white transition-colors"
-            aria-label="Open menu"
-          >
-            <Menu className="w-6 h-6" />
-          </button>
-        </div>
-      </header>
+  const AdminView = () => {
+    const location = useLocation();
+    const navigate = useNavigate();
 
-      {/* Main Content */}
-      <main>
-        {isAuthenticated &&
-          dataError &&
-          currentScreen !== "campaign-detail" && (
+    if (!isAuthenticated) return <Navigate to="/login" replace />;
+    if (roleLoading) return <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center"><Loader2 className="w-8 h-8 text-blue-500 animate-spin" /></div>;
+    if (role !== "admin") return <Navigate to="/app" replace />;
+
+    return (
+      <AdminLayout currentPath={location.pathname} onNavigate={(path) => navigate(path)}>
+        <Routes>
+          <Route path="/" element={<AdminDashboard />} />
+          <Route path="/users" element={<AdminUsers />} />
+          <Route path="/referrals" element={<div className="p-8 text-center text-slate-500">Referrals Management (Coming Soon)</div>} />
+          <Route path="/analytics" element={<div className="p-8 text-center text-slate-500">Platform Analytics (Coming Soon)</div>} />
+          <Route path="/settings" element={<div className="p-8 text-center text-slate-500">Admin Settings (Coming Soon)</div>} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
+        </Routes>
+      </AdminLayout>
+    );
+  };
+
+  const CreatorView = () => {
+    const navigate = useNavigate();
+    // Only allow access if user has a session. Role doesn't block admins anymore.
+    if (!isAuthenticated) return <Navigate to="/login" replace />;
+
+    return (
+      <div className="min-h-screen bg-[#0A0A0A] pb-20">
+        {/* Header */}
+        <header className="sticky top-0 z-40 bg-[#0A0A0A]/95 backdrop-blur-sm border-b border-white/[0.06]">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => handleNavigate("home")}
+                className="flex items-center gap-3 text-left hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0ea5e9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0A0A] rounded-lg"
+              >
+                <img src={logo} alt="Dobble Tap" className="h-8 w-8" />
+                <span className="text-lg font-bold text-white">Dobble Tap</span>
+              </button>
+              {accountType === "agency" && (
+                <span className="ml-2 px-2 py-0.5 bg-purple-500/10 text-purple-400 text-xs font-semibold rounded border border-purple-500/20">
+                  AGENCY
+                </span>
+              )}
+              {role === "admin" && (
+                <button
+                  onClick={() => navigate("/admin")}
+                  className="ml-4 px-3 py-1 bg-blue-600/10 text-blue-400 text-xs font-bold rounded-full border border-blue-600/20 hover:bg-blue-600/20 transition-colors"
+                >
+                  ADMIN
+                </button>
+              )}
+            </div>
+            <button
+              onClick={() => setIsMobileNavOpen(true)}
+              className="p-2 text-slate-400 hover:text-white transition-colors"
+              aria-label="Open menu"
+            >
+              <Menu className="w-6 h-6" />
+            </button>
+          </div>
+        </header>
+
+        <main>
+          {isAuthenticated && dataError && currentScreen !== "campaign-detail" && (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center justify-center min-h-[40vh]">
               <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-4">
                 <AlertCircle className="w-7 h-7 text-red-400" />
               </div>
-              <h2 className="text-lg font-semibold text-white mb-2">
-                Couldn’t load data
-              </h2>
-              <p className="text-sm text-slate-400 text-center max-w-md mb-6">
-                {dataError}
-              </p>
+              <h2 className="text-lg font-semibold text-white mb-2">Couldn’t load data</h2>
+              <p className="text-sm text-slate-400 text-center max-w-md mb-6">{dataError}</p>
               <button
                 type="button"
                 onClick={handleRetryLoad}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors"
               >
-                <RefreshCw className="w-4 h-4" />
-                Try again
+                <RefreshCw className="w-4 h-4" /> Try again
               </button>
             </div>
           )}
 
-        {isAuthenticated &&
-          !dataError &&
-          dataLoading &&
-          currentScreen !== "campaign-detail" && (
+          {isAuthenticated && !dataError && dataLoading && currentScreen !== "campaign-detail" && (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
               <div className="flex items-center gap-3">
                 <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
@@ -1205,8 +1273,7 @@ export default function App() {
             </div>
           )}
 
-        {(!isAuthenticated || !dataError) &&
-          (!dataLoading || currentScreen === "campaign-detail") && (
+          {(!isAuthenticated || !dataError) && (!dataLoading || currentScreen === "campaign-detail") && (
             <>
               {currentScreen === "home" && (
                 <Home
@@ -1289,24 +1356,27 @@ export default function App() {
                       ? handleSaveCreatorProfile
                       : undefined
                   }
+                  role={role}
+                  onLogout={handleToggleAuth}
+                  onSwitchToAdmin={role === "admin" ? () => navigate("/admin") : undefined}
                   managedCreators={
                     accountType === "agency"
                       ? agencyCreators.map((c) => ({
-                          id: c.id,
-                          displayName: c.name,
-                          niche: c.niche,
-                          baseRate: c.rate,
-                          currency,
-                          socialAccounts: [
-                            {
-                              id: `${c.id}-primary`,
-                              platform: (c.platform.toLowerCase() as "tiktok" | "instagram" | "youtube") || "tiktok",
-                              handle: c.name.toLowerCase().replace(/\s+/g, ""),
-                              followers: c.followers,
-                            },
-                          ],
-                          status: c.status === "active" ? "active" : "inactive",
-                        }))
+                        id: c.id,
+                        displayName: c.name,
+                        niche: c.niche,
+                        baseRate: c.rate,
+                        currency,
+                        socialAccounts: [
+                          {
+                            id: `${c.id}-primary`,
+                            platform: (c.platform.toLowerCase() as "tiktok" | "instagram" | "youtube") || "tiktok",
+                            handle: c.name.toLowerCase().replace(/\s+/g, ""),
+                            followers: c.followers,
+                          },
+                        ],
+                        status: c.status === "active" ? "active" : "inactive",
+                      }))
                       : undefined
                   }
                   onAddCreator={
@@ -1349,7 +1419,7 @@ export default function App() {
                   onAccept={handleAcceptOffer}
                   onDecline={handleDeclineOffer}
                   onUploadSubmit={handleSubmitForReview}
-                  onFeedbackUpload={() => {}}
+                  onFeedbackUpload={() => { }}
                   onPostConfirm={handlePostConfirm}
                   onDemoApprove={handleDemoApprove}
                   currency={currency}
@@ -1357,31 +1427,48 @@ export default function App() {
               )}
             </>
           )}
-      </main>
+        </main>
 
-      {/* Bottom navigation (mobile + web) */}
-      {currentScreen !== "campaign-detail" && (
-        <MobileBottomNav
+        {currentScreen !== "campaign-detail" && (
+          <MobileBottomNav
+            currentScreen={currentScreen}
+            accountType={accountType}
+            onNavigate={handleNavigate}
+          />
+        )}
+
+        <MobileNav
+          isOpen={isMobileNavOpen}
+          onClose={() => setIsMobileNavOpen(false)}
           currentScreen={currentScreen}
           accountType={accountType}
           onNavigate={handleNavigate}
+          isAuthenticated={isAuthenticated}
+          onToggleAuth={handleToggleAuth}
+          onToggleAccountType={handleToggleAccountType}
+          role={role}
+          onNavigateToAdmin={() => navigate("/admin")}
         />
-      )}
+      </div>
+    );
+  };
 
-      {/* Mobile Navigation */}
-      <MobileNav
-        isOpen={isMobileNavOpen}
-        onClose={() => setIsMobileNavOpen(false)}
-        currentScreen={currentScreen}
-        accountType={accountType}
-        onNavigate={handleNavigate}
-        isAuthenticated={isAuthenticated}
-        onToggleAuth={handleToggleAuth}
-        onToggleAccountType={handleToggleAccountType}
-      />
-
-      {/* Toast notifications */}
-      <Toaster />
-    </div>
+  return (
+    <>
+      <Routes>
+        <Route path="/login" element={isAuthenticated ? (role === "admin" ? <Navigate to="/admin" replace /> : <Navigate to="/app" replace />) : <LoginPage onSwitchToSignup={switchToSignup} />} />
+        <Route path="/signup" element={isAuthenticated ? (role === "admin" ? <Navigate to="/admin" replace /> : <Navigate to="/app" replace />) : (
+          signupStep === 1 ? <SignupAccountPage onComplete={handleAccountComplete} onSwitchToLogin={switchToLogin} /> :
+            signupStep === 2 ? <SignupSocialPage initialProfiles={socialProfiles} onComplete={handleSocialComplete} onBack={handleBackSignup} /> :
+              signupStep === 3 ? <SignupPayoutPage onComplete={handlePayoutComplete} onBack={handleBackSignup} /> :
+                <SignupSuccessPage email={accountData?.email ?? ""} onContinueToLogin={switchToLogin} />
+        )} />
+        <Route path="/admin/*" element={<AdminView />} />
+        <Route path="/app/*" element={<CreatorView />} />
+        <Route path="/" element={isAuthenticated ? (role === "admin" ? <Navigate to="/admin" replace /> : <Navigate to="/app" replace />) : <Navigate to="/login" replace />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+      <Toaster richColors position="top-center" />
+    </>
   );
 }
