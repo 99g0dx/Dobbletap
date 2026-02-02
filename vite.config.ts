@@ -3,7 +3,7 @@
   import react from '@vitejs/plugin-react-swc';
   import path from 'path';
 
-  export default defineConfig({
+  export default defineConfig(({ mode }) => ({
     plugins: [react()],
     resolve: {
       extensions: ['.js', '.jsx', '.ts', '.tsx', '.json'],
@@ -57,9 +57,11 @@
     build: {
       target: 'esnext',
       outDir: 'build',
+      minify: 'esbuild',
     },
+    esbuild: mode === 'production' ? { drop: ['console', 'debugger'] } : undefined,
     server: {
       port: 3000,
       open: true,
     },
-  });
+  }));

@@ -43,10 +43,22 @@ Paste **`supabase/migrations/RUN_015_016.sql`** into Supabase Dashboard → SQL 
 2. **Or run each file separately:** Paste `20260124000010_campaigns_created_by_and_rls.sql`, then `20260124000011_seed_demo_campaigns.sql`, then `20260124000012_platform_demos_and_managed_creator_id.sql` (in that order).
 3. **CLI:** `supabase login`, `supabase link --project-ref <ref>`, then `supabase db push` (applies all pending migrations).
 
+### Campaign types
+
+All amounts are in **NGN (Nigerian Naira)** unless noted.
+
+1. **Request** — Invite-only campaigns where brands, artists, or agencies send offers to specific creators (Reels, TikTok, YouTube, or story posts). Creators **Accept** or **Decline**; fixed rate (NGN) per creator.
+2. **SM Panel** — Microtask campaigns (Likes, Shares, Comments, etc.). Creators participate and get paid per task; pricing is tier-based from creator packages (NGN).
+3. **Contest** — Open campaigns (e.g. dance video, makeup transition). Anyone can submit an entry; the campaign manager reviews and selects entries. Winners are ranked; payouts are tier-based from a **prize pool (NGN)**. Hashtags are **not** mandatory.
+
+**Contest pricing (Naira):** Artist funds a prize pool (e.g. **₦1,500,000**). Platform fee (e.g. **20%**) is deducted (**₦300,000**); the remainder (**₦1,200,000**) goes to creators. Prize tiers define how much each rank wins (e.g. 1st ₦300,000, 2nd ₦225,000, 3rd ₦180,000, 4th–5th ₦120,000 each, 6th–10th ₦60,000 each). After the contest ends, the campaign manager runs payouts via **`complete_contest_payout(campaign_id)`** RPC.
+
+**Migrations for campaign types and contests:** Run **`20260128000001_campaign_types_and_contest.sql`** (adds `campaign_type`, `prize_pool_total`, `contest_end_at`, `contest_rules`, `sm_panel_activity_type`), **`20260128000002_contest_entries.sql`** (creates `contest_entries` table and RLS), and **`20260128000003_complete_contest_payout.sql`** (adds `submit_contest_entry` and `complete_contest_payout` RPCs).
+
 ### Campaigns → DB (create / edit / send offer)
 
-- **Creator view:** Campaigns list and detail load from `creator_campaigns` + `campaigns`. **Accept** updates `creator_campaigns` (status `accepted`, rate); **Decline** sets status `cancelled`. When the offers tab is empty, **Load demo offers** calls `seed_demo_campaigns()` to add 3 demo offers (platform campaigns). User must have a `creators` row.
-- **Agency view:** Agencies **do not** create campaigns. Agency → **Campaigns** shows **Creator campaign requests**: `creator_campaigns` (offers, status) for **creators they manage**. Managed creators must have `managed_creators.creator_id` set (link to platform creator). Empty state: "Add creators to your roster and link them to platform accounts to see their campaign requests." `send_offer_to_email` RPC remains available for future use (e.g. brand UI).
+- **Creator view:** Campaigns list and detail load from `creator_campaigns` + `campaigns`. List shows type badges (Request, SM Panel, Contest). For **Request**, **Accept** / **Decline** and the usual Upload → Review → Post → Payment flow. For **Contest**, detail shows contest rules and **Submit entry** (post URL); status (pending_review / selected / rejected) and rank after review. For **SM Panel**, detail shows task type and compensation from package tier.
+- **Agency view:** Agency → **Campaigns** has tabs **Creator requests** and **My campaigns**. **My campaigns** lists campaigns created by the agency (Request, SM Panel, Contest). **Create Campaign** opens a modal with type selector (Request / SM Panel / Contest); for Contest, prize pool (₦), platform fee %, end date, rules (hashtags optional), and prize tiers. For **Contest** campaigns, **Manage entries** opens the contest entries manager: list entries, **Select** / **Reject**, set **Rank** and engagement; after contest end, **Run payouts** calls `complete_contest_payout(campaign_id)`. **Creator requests** shows `creator_campaigns` (offers, status) for managed creators, with type badge. `send_offer_to_email` RPC is used to send offers for Request (and optionally SM Panel) campaigns.
 
 ### Storage
 
@@ -105,5 +117,9 @@ After deploy, the function appears under **Edge Functions** in the Dashboard. Us
 ### Paystack webhook
 
 - Configure your Paystack webhook to point to:
-  - `.../functions/v1/make-server-8061e72e/make-server-8061e72e/payments/paystack/webhook`
+  - `https://<your-project-ref>.supabase.co/functions/v1/make-server-8061e72e/payments/paystack/webhook`
 - Ensure the Edge Function has `PAYSTACK_SECRET_KEY` set so webhook signature verification succeeds.
+
+### Production deployment
+
+See **[PRODUCTION_CHECKLIST.md](PRODUCTION_CHECKLIST.md)** for a full pre-launch checklist (env, migrations, Edge Function deploy, security, payments, and post-launch checks).

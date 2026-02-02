@@ -32,6 +32,18 @@ export function MobileBottomNav({
       icon: Users,
       show: accountType === "agency",
     },
+    {
+      screen: "brand-fans",
+      label: "Community",
+      icon: Users,
+      show: accountType === "brand",
+    },
+    {
+      screen: "discover-creators",
+      label: "Discover",
+      icon: Users,
+      show: accountType === "agency" || accountType === "brand",
+    },
     { screen: "campaigns", label: "Campaigns", icon: Briefcase, show: true },
     { screen: "wallet", label: "Wallet", icon: WalletIcon, show: true },
     { screen: "insights", label: "Insights", icon: TrendingUp, show: true },

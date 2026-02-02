@@ -206,19 +206,21 @@ export function WithdrawModal({
                     />
                   </div>
 
-                  {/* Test withdrawal */}
-                  <label className="flex items-center gap-3 p-3 bg-amber-500/5 border border-amber-500/20 rounded-lg cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={testWithdraw}
-                      onChange={(e) => setTestWithdraw(e.target.checked)}
-                      className="rounded border-white/20 bg-white/5 text-amber-500 focus:ring-amber-500/50"
-                    />
-                    <span className="text-sm text-slate-300">
-                      Test withdrawal (no real transfer, marks completed
-                      immediately)
-                    </span>
-                  </label>
+                  {/* Test withdrawal — dev only; hidden in production */}
+                  {!import.meta.env.PROD && (
+                    <label className="flex items-center gap-3 p-3 bg-amber-500/5 border border-amber-500/20 rounded-lg cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={testWithdraw}
+                        onChange={(e) => setTestWithdraw(e.target.checked)}
+                        className="rounded border-white/20 bg-white/5 text-amber-500 focus:ring-amber-500/50"
+                      />
+                      <span className="text-sm text-slate-300">
+                        Test withdrawal (no real transfer, marks completed
+                        immediately)
+                      </span>
+                    </label>
+                  )}
                 </>
               )}
             </div>

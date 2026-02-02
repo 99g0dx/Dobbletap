@@ -36,6 +36,8 @@ export function MobileNav({
   const navItems = [
     { screen: 'home' as Screen, label: 'Home', icon: HomeIcon, show: true },
     { screen: 'agency-creators' as Screen, label: 'Creators', icon: Users, show: accountType === 'agency' },
+    { screen: 'brand-fans' as Screen, label: 'Community', icon: Users, show: accountType === 'brand' },
+    { screen: 'discover-creators' as Screen, label: 'Discover creators', icon: Users, show: accountType === 'agency' || accountType === 'brand' },
     { screen: 'campaigns' as Screen, label: 'Campaigns', icon: Briefcase, show: true },
     { screen: 'wallet' as Screen, label: 'Wallet', icon: WalletIcon, show: true },
     { screen: 'insights' as Screen, label: 'Insights', icon: TrendingUp, show: true },
@@ -52,7 +54,7 @@ export function MobileNav({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 lg:hidden"
+            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50"
           />
 
           {/* Menu Panel */}
@@ -61,7 +63,7 @@ export function MobileNav({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-            className="fixed top-0 right-0 bottom-0 w-[280px] bg-[#0D0D0D] border-l border-white/[0.06] z-50 lg:hidden flex flex-col"
+            className="fixed top-0 right-0 bottom-0 w-[280px] bg-[#0D0D0D] border-l border-white/[0.06] z-50 flex flex-col"
           >
             {/* Header */}
             <div className="flex items-center justify-between p-4 border-b border-white/[0.06]">
@@ -108,7 +110,7 @@ export function MobileNav({
                 }}
                 className="w-full px-4 py-2.5 bg-[#0ea5e9]/10 text-[#0ea5e9] rounded-lg text-sm font-medium hover:bg-[#0ea5e9]/20 transition-colors border border-[#0ea5e9]/20"
               >
-                {accountType === 'creator' ? 'Switch to Agency' : 'Switch to Creator'}
+                {accountType === 'creator' ? 'Switch to Agency' : accountType === 'agency' ? 'Switch to Brand' : 'Switch to Creator'}
               </button>
               <button
                 onClick={() => {

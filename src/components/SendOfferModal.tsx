@@ -2,12 +2,16 @@ import { X } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useState } from "react";
 
+export type CampaignTypeOption = "request" | "sm_panel" | "contest";
+
 export interface AgencyCampaignOption {
   campaign_id: string;
   brand: string;
   title: string;
   platform: string;
   compensation: number;
+  campaign_type?: CampaignTypeOption;
+  contest_end_at?: string;
 }
 
 interface SendOfferModalProps {

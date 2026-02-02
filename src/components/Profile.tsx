@@ -1,25 +1,15 @@
 import {
-  Camera,
-  Copy,
-  CheckCircle2,
-  Share2,
-  User,
-  CreditCard,
-  Bell,
-  Users,
   LogOut,
   LayoutDashboard,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { PriceCalculator } from "./PriceCalculator";
 import { ManagedCreatorsList } from "./ManagedCreatorsList";
 import { AddCreatorModal } from "./AddCreatorModal";
 import { ManageCreatorModal } from "./ManageCreatorModal";
-import { BankSelector } from "./BankSelector";
 import { useBanks } from "../hooks/useBanks";
-import { formatCurrency, Currency, CURRENCIES } from "../utils/currency";
+import { Currency, CURRENCIES } from "../utils/currency";
 import { CreatorProfile } from "./CreatorProfile";
 import { ProfileAccountSections } from "./ProfileAccountSections";
 import type {
@@ -30,6 +20,7 @@ import type {
 
 interface ProfileData {
   fullName: string;
+  brandName: string;
   email: string;
   phone: string;
 }
@@ -95,7 +86,7 @@ interface ProfileProps {
   onDeleteSocialAccount?: (creatorId: string, accountId: string) => void;
   onManageCreator?: (creatorId: string) => void;
   onViewCampaigns?: (creatorId: string) => void;
-  accountType?: "creator" | "agency";
+  accountType?: "creator" | "agency" | "brand";
   /** Creator Profile module (creators only) */
   creatorProfile?: CreatorProfileRow | null;
   creatorSocial?: CreatorSocialRow[];
@@ -161,6 +152,7 @@ export function Profile({
 
   const [draftProfile, setDraftProfile] = useState<ProfileData>({
     fullName: profile?.fullName ?? "",
+    brandName: profile?.brandName ?? "",
     email: profile?.email ?? "",
     phone: profile?.phone ?? "",
   });
@@ -177,6 +169,7 @@ export function Profile({
     if (editMode) return;
     setDraftProfile({
       fullName: profile?.fullName ?? "",
+      brandName: profile?.brandName ?? "",
       email: profile?.email ?? "",
       phone: profile?.phone ?? "",
     });
@@ -189,6 +182,7 @@ export function Profile({
     });
   }, [
     profile?.fullName,
+    profile?.brandName,
     profile?.email,
     profile?.phone,
     bankAccount?.id,
@@ -200,7 +194,7 @@ export function Profile({
   ]);
 
   const initials = useMemo(() => {
-    const parts = (draftProfile.fullName || "")
+    const parts = (draftProfile.brandName || draftProfile.fullName || "")
       .trim()
       .split(/\s+/)
       .filter(Boolean);
@@ -208,7 +202,7 @@ export function Profile({
       (parts[0]?.[0] ?? "D").toUpperCase() +
       (parts[1]?.[0] ?? "T").toUpperCase()
     );
-  }, [draftProfile.fullName]);
+  }, [draftProfile.brandName, draftProfile.fullName]);
 
   const selectedCreator =
     managedCreators.find((c) => c.id === selectedCreatorId) || null;
@@ -394,6 +388,7 @@ export function Profile({
               </div>
             </div>
             <ProfileAccountSections
+              accountType="creator"
               profile={profile}
               bankAccount={bankAccount}
               draftProfile={draftProfile}
@@ -454,8 +449,8 @@ export function Profile({
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
       <h1 className="text-2xl font-bold text-white mb-8">Profile</h1>
 
-      {/* Currency Selector */}
-      <div className="mb-6">
+      <div className="space-y-6">
+        {/* Currency Selector */}
         <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-5">
           <div className="flex items-center justify-between">
             <div>
@@ -479,452 +474,33 @@ export function Profile({
             </select>
           </div>
         </div>
-      </div>
 
-      <div className="space-y-6">
-        {/* Profile Section */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
-        >
-          <div className="flex items-start justify-between mb-6">
-            <div className="flex items-center gap-2">
-              <User className="w-4 h-4 text-slate-400" />
-              <h2 className="text-base font-semibold text-white">Profile</h2>
-            </div>
-            {!editMode ? (
-              <button
-                onClick={() => setEditMode(true)}
-                className="text-sm text-slate-400 hover:text-white transition-colors"
-              >
-                Edit
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setEditMode(false)}
-                  className="px-3 py-1.5 text-sm text-slate-400 hover:text-white transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={handleSave}
-                  className="px-3 py-1.5 bg-white text-black rounded-lg text-sm font-medium hover:bg-white/90 transition-colors"
-                >
-                  Save
-                </button>
-              </div>
-            )}
-          </div>
+        <ProfileAccountSections
+          accountType={accountType}
+          profile={profile}
+          bankAccount={bankAccount}
+          draftProfile={draftProfile}
+          setDraftProfile={setDraftProfile}
+          draftBank={draftBank}
+          setDraftBank={setDraftBank}
+          editMode={editMode}
+          setEditMode={setEditMode}
+          onSave={handleSave}
+          onPhotoUpload={handlePhotoUpload}
+          initials={initials}
+          referralData={referralData}
+          copied={copied}
+          onCopyCode={handleCopyCode}
+          onCopyLink={handleCopyLink}
+          onShareReferral={handleShareReferral}
+          isAuthenticated={isAuthenticated}
+          onRequestAuth={onRequestAuth}
+          banks={banks}
+          banksLoading={banksLoading}
+          currency={currency}
+        />
 
-          <div className="flex items-start gap-6">
-            {/* Profile Photo */}
-            <div className="relative group">
-              <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#0ea5e9] to-purple-500 flex items-center justify-center text-white text-2xl font-bold">
-                {initials}
-              </div>
-              <button
-                onClick={handlePhotoUpload}
-                className="absolute bottom-0 right-0 w-7 h-7 bg-white text-black rounded-full flex items-center justify-center hover:bg-white/90 transition-colors"
-              >
-                <Camera className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Profile Fields */}
-            <div className="flex-1 space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs text-slate-500 mb-2">
-                    Name
-                  </label>
-                  <input
-                    type="text"
-                    value={draftProfile.fullName}
-                    onChange={(e) =>
-                      setDraftProfile((p) => ({
-                        ...p,
-                        fullName: e.target.value,
-                      }))
-                    }
-                    disabled={!editMode}
-                    className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white disabled:text-slate-400 disabled:cursor-not-allowed focus:border-white/[0.12] focus:outline-none transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-500 mb-2">
-                    Email
-                  </label>
-                  <input
-                    type="email"
-                    value={draftProfile.email}
-                    onChange={(e) =>
-                      setDraftProfile((p) => ({ ...p, email: e.target.value }))
-                    }
-                    disabled={!editMode}
-                    className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white disabled:text-slate-400 disabled:cursor-not-allowed focus:border-white/[0.12] focus:outline-none transition-colors"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs text-slate-500 mb-2">
-                    Phone
-                  </label>
-                  <input
-                    type="tel"
-                    value={draftProfile.phone}
-                    onChange={(e) =>
-                      setDraftProfile((p) => ({ ...p, phone: e.target.value }))
-                    }
-                    disabled={!editMode}
-                    className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white disabled:text-slate-400 disabled:cursor-not-allowed focus:border-white/[0.12] focus:outline-none transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-500 mb-2">
-                    Primary Platform
-                  </label>
-                  <select
-                    defaultValue="TikTok"
-                    disabled={!editMode}
-                    className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white disabled:text-slate-400 disabled:cursor-not-allowed focus:border-white/[0.12] focus:outline-none transition-colors"
-                  >
-                    <option>TikTok</option>
-                    <option>Instagram</option>
-                    <option>YouTube</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs text-slate-500 mb-2">
-                    Niche
-                  </label>
-                  <input
-                    type="text"
-                    defaultValue="Beauty & Lifestyle"
-                    disabled={!editMode}
-                    className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white disabled:text-slate-400 disabled:cursor-not-allowed focus:border-white/[0.12] focus:outline-none transition-colors"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-500 mb-2">
-                    Followers
-                  </label>
-                  <input
-                    type="text"
-                    defaultValue="125K"
-                    disabled={!editMode}
-                    className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white disabled:text-slate-400 disabled:cursor-not-allowed focus:border-white/[0.12] focus:outline-none transition-colors"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Bank Details */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
-        >
-          <div className="flex items-center gap-2 mb-4">
-            <CreditCard className="w-4 h-4 text-slate-400" />
-            <h2 className="text-base font-semibold text-white">Bank Details</h2>
-          </div>
-
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="col-span-2 sm:col-span-1">
-                <label className="block text-xs text-slate-500 mb-2">
-                  Bank
-                </label>
-                <BankSelector
-                  banks={banks}
-                  loading={banksLoading}
-                  value={
-                    draftBank.bankName && draftBank.bankCode
-                      ? {
-                        bankName: draftBank.bankName,
-                        bankCode: draftBank.bankCode,
-                      }
-                      : null
-                  }
-                  onChange={(v) =>
-                    setDraftBank((b) => ({
-                      ...b,
-                      bankName: v.bankName,
-                      bankCode: v.bankCode,
-                    }))
-                  }
-                  disabled={!editMode}
-                  placeholder="Select bank…"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs text-slate-500 mb-2">
-                  Account Number
-                </label>
-                <input
-                  type="text"
-                  value={draftBank.accountNumber}
-                  onChange={(e) =>
-                    setDraftBank((b) => ({
-                      ...b,
-                      accountNumber: e.target.value,
-                    }))
-                  }
-                  disabled={!editMode}
-                  className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white placeholder:text-slate-600 focus:border-white/[0.12] focus:outline-none transition-colors"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-slate-500 mb-2">
-                  Account Name
-                </label>
-                <input
-                  type="text"
-                  value={draftBank.accountName}
-                  onChange={(e) =>
-                    setDraftBank((b) => ({ ...b, accountName: e.target.value }))
-                  }
-                  disabled={!editMode}
-                  className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white placeholder:text-slate-600 focus:border-white/[0.12] focus:outline-none transition-colors"
-                />
-              </div>
-            </div>
-
-            <div className="pt-4 border-t border-white/[0.06]">
-              <p className="text-xs text-slate-500 mb-3">
-                Withdrawals will be sent to this bank account
-              </p>
-              <button
-                onClick={() => {
-                  if (!isAuthenticated)
-                    return onRequestAuth("save bank details");
-                  if (!editMode) return setEditMode(true);
-                  void handleSave();
-                }}
-                className="px-4 py-2 bg-white/[0.05] border border-white/[0.06] rounded-lg text-sm font-medium text-white hover:bg-white/[0.08] transition-colors"
-              >
-                {editMode ? "Save Bank Details" : "Edit Bank Details"}
-              </button>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Referral Program */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-          className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
-        >
-          <div className="flex items-center gap-2 mb-4">
-            <Users className="w-4 h-4 text-slate-400" />
-            <h2 className="text-base font-semibold text-white">
-              Referral Program
-            </h2>
-          </div>
-          <p className="text-sm text-slate-500 mb-5">
-            Share your link or code. You earn 2% of every payment referrals
-            receive for 6 months.
-          </p>
-
-          {/* Referral code + actions */}
-          <div className="space-y-4 mb-6">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-slate-500 mb-1.5">
-                  Your referral code
-                </div>
-                <div className="font-mono text-lg font-bold text-white tracking-wider truncate bg-white/[0.04] rounded-lg px-4 py-3 border border-white/[0.06]">
-                  {referralData.referralCode || "—"}
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  className="px-4 py-2.5 bg-white text-black rounded-lg text-sm font-medium hover:bg-white/90 transition-colors flex items-center justify-center gap-2"
-                >
-                  {copied === "code" ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      Copied!
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      Copy code
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopyLink}
-                  className="px-4 py-2.5 bg-white/[0.05] border border-white/[0.06] rounded-lg text-sm font-medium text-white hover:bg-white/[0.08] transition-colors flex items-center justify-center gap-2"
-                >
-                  {copied === "link" ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      Copied!
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      Copy link
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleShareReferral}
-                  className="px-4 py-2.5 bg-white/[0.05] border border-white/[0.06] rounded-lg text-sm font-medium text-white hover:bg-white/[0.08] transition-colors flex items-center justify-center gap-2"
-                >
-                  <Share2 className="w-4 h-4" />
-                  Share
-                </button>
-              </div>
-            </div>
-            <div
-              className="text-xs text-slate-500 truncate"
-              title={referralLink}
-            >
-              {referralLink || "—"}
-            </div>
-          </div>
-
-          {/* Stats: Earnings | Referral count */}
-          <div className="grid grid-cols-2 gap-4 mb-6">
-            <div className="bg-white/[0.03] rounded-lg p-4">
-              <div className="text-xs text-slate-500 mb-1">
-                Earnings from referrals
-              </div>
-              <div className="text-xl font-bold text-purple-400">
-                {formatCurrency(referralData.totalEarnings, currency)}
-              </div>
-            </div>
-            <div className="bg-white/[0.03] rounded-lg p-4">
-              <div className="text-xs text-slate-500 mb-1">Referral count</div>
-              <div className="text-xl font-bold text-white">
-                {referralData.totalReferred}
-              </div>
-            </div>
-          </div>
-
-          {/* Referral history */}
-          <div className="pt-4 border-t border-white/[0.06]">
-            <div className="text-sm font-medium text-white mb-3">
-              Referral history
-            </div>
-            {referralData.referrals.length === 0 ? (
-              <div className="py-6 text-center rounded-lg bg-white/[0.02] border border-white/[0.04]">
-                <p className="text-sm text-slate-500 mb-1">No referrals yet</p>
-                <p className="text-xs text-slate-600">
-                  Share your link or code to get started.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {referralData.referrals.map((referral) => (
-                  <div
-                    key={referral.id}
-                    className="flex items-center justify-between py-2.5 px-3 bg-white/[0.02] rounded-lg hover:bg-white/[0.04] transition-colors"
-                  >
-                    <div>
-                      <div className="text-sm font-medium text-white">
-                        {referral.name}
-                      </div>
-                      <div className="text-xs text-slate-500">
-                        Joined {referral.joinedDate}
-                        {referral.status === "active" && (
-                          <span className="ml-2 text-emerald-500">Active</span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="text-sm font-semibold text-purple-400">
-                      +{formatCurrency(referral.earnings, currency)}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </motion.div>
-
-        {/* Notifications */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-          className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
-        >
-          <div className="flex items-center gap-2 mb-4">
-            <Bell className="w-4 h-4 text-slate-400" />
-            <h2 className="text-base font-semibold text-white">
-              Notifications
-            </h2>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between py-2">
-              <div>
-                <div className="text-sm text-white mb-0.5">WhatsApp</div>
-                <div className="text-xs text-slate-500">
-                  Primary notification channel
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="sr-only peer"
-                  defaultChecked
-                />
-                <div className="w-11 h-6 bg-white/[0.06] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
-              </label>
-            </div>
-            <div className="flex items-center justify-between py-2">
-              <div>
-                <div className="text-sm text-white mb-0.5">Email</div>
-                <div className="text-xs text-slate-500">
-                  Campaign updates and receipts
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="sr-only peer"
-                  defaultChecked
-                />
-                <div className="w-11 h-6 bg-white/[0.06] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
-              </label>
-            </div>
-            <div className="flex items-center justify-between py-2">
-              <div>
-                <div className="text-sm text-white mb-0.5">SMS</div>
-                <div className="text-xs text-slate-500">
-                  Urgent notifications only
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input type="checkbox" className="sr-only peer" />
-                <div className="w-11 h-6 bg-white/[0.06] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
-              </label>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Managed Creators */}
+        {/* Managed Creators (agency only) */}
         {accountType === "agency" && (
           <motion.div
             initial={{ opacity: 0, y: 10 }}
@@ -940,52 +516,76 @@ export function Profile({
             />
           </motion.div>
         )}
+
+        {/* Account Management Actions */}
+        <div className="pt-6 border-t border-white/[0.06] space-y-3">
+          {role === "admin" && onSwitchToAdmin && (
+            <button
+              onClick={onSwitchToAdmin}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-blue-600/10 text-blue-400 rounded-xl text-sm font-semibold hover:bg-blue-600/20 transition-all border border-blue-600/20"
+            >
+              <LayoutDashboard className="w-4 h-4" />
+              Switch to Admin Dashboard
+            </button>
+          )}
+          {onLogout && (
+            <button
+              onClick={onLogout}
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-red-500/10 text-red-400 rounded-xl text-sm font-semibold hover:bg-red-500/20 transition-all border border-red-500/20"
+            >
+              <LogOut className="w-4 h-4" />
+              Log Out
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Add Creator Modal */}
-      <AddCreatorModal
-        isOpen={showAddCreatorModal}
-        onClose={() => setShowAddCreatorModal(false)}
-        onSave={(data) => {
-          onAddCreator(data);
-          setShowAddCreatorModal(false);
-        }}
-        defaultCurrency={currency}
-      />
-
-      {/* Manage Creator Modal */}
-      <ManageCreatorModal
-        isOpen={showManageCreatorModal}
-        onClose={handleCloseManageModal}
-        creator={selectedCreator}
-        onSave={(data) => {
-          if (selectedCreatorId) {
-            onUpdateCreator(selectedCreatorId, data);
-          }
-          handleCloseManageModal();
-        }}
-        onDelete={() => {
-          if (selectedCreatorId) {
-            onDeleteCreator(selectedCreatorId);
-          }
-          handleCloseManageModal();
-        }}
-        onAddSocialAccount={(account) => {
-          if (selectedCreatorId) {
-            onAddSocialAccount(selectedCreatorId, account);
-          }
-        }}
-        onUpdateSocialAccount={(accountId, data) => {
-          if (selectedCreatorId) {
-            onUpdateSocialAccount(selectedCreatorId, accountId, data);
-          }
-        }}
-        onDeleteSocialAccount={(accountId) => {
-          if (selectedCreatorId) {
-            onDeleteSocialAccount(selectedCreatorId, accountId);
-          }
-        }}
-      />
+      {/* Agency Modals */}
+      {accountType === "agency" && (
+        <>
+          <AddCreatorModal
+            isOpen={showAddCreatorModal}
+            onClose={() => setShowAddCreatorModal(false)}
+            onSave={(data) => {
+              onAddCreator(data);
+              setShowAddCreatorModal(false);
+            }}
+            defaultCurrency={currency}
+          />
+          <ManageCreatorModal
+            isOpen={showManageCreatorModal}
+            onClose={handleCloseManageModal}
+            creator={selectedCreator}
+            onSave={(data) => {
+              if (selectedCreatorId) {
+                onUpdateCreator(selectedCreatorId, data);
+              }
+              handleCloseManageModal();
+            }}
+            onDelete={() => {
+              if (selectedCreatorId) {
+                onDeleteCreator(selectedCreatorId);
+              }
+              handleCloseManageModal();
+            }}
+            onAddSocialAccount={(account) => {
+              if (selectedCreatorId) {
+                onAddSocialAccount(selectedCreatorId, account);
+              }
+            }}
+            onUpdateSocialAccount={(accountId, data) => {
+              if (selectedCreatorId) {
+                onUpdateSocialAccount(selectedCreatorId, accountId, data);
+              }
+            }}
+            onDeleteSocialAccount={(accountId) => {
+              if (selectedCreatorId) {
+                onDeleteSocialAccount(selectedCreatorId, accountId);
+              }
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

@@ -1,9 +1,11 @@
-import { Briefcase, FlaskConical, Plus, Send } from "lucide-react";
+import { Briefcase, FlaskConical, Plus, Send, Trophy } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
+import type { CampaignType } from "../App";
 import { CreateCampaignModal, CreateCampaignForm } from "./CreateCampaignModal";
 import { SendOfferModal, AgencyCampaignOption } from "./SendOfferModal";
+import { ContestEntriesManager } from "./ContestEntriesManager";
 
 interface AgencyCampaignsProps {
   campaigns: AgencyCampaignOption[];
@@ -17,6 +19,11 @@ interface AgencyCampaignsProps {
   onSeedDemo: () => Promise<{ ok: boolean; error?: string }>;
   onRefresh: () => void;
   currency?: Currency;
+  defaultBrandName?: string;
+  /** When set, only these campaign types are shown (e.g. brand: sm_panel, contest only) */
+  allowedCampaignTypes?: CampaignType[];
+  /** When true, show "Who can participate?" for contest (public vs fans only) */
+  showContestAudience?: boolean;
 }
 
 const platformColors: Record<string, string> = {
@@ -32,12 +39,20 @@ export function AgencyCampaigns({
   onSeedDemo,
   onRefresh,
   currency = "NGN",
+  defaultBrandName,
+  allowedCampaignTypes,
+  showContestAudience = false,
 }: AgencyCampaignsProps) {
   const [showCreate, setShowCreate] = useState(false);
   const [showSendOffer, setShowSendOffer] = useState(false);
   const [sendOfferCampaignId, setSendOfferCampaignId] = useState<string | null>(
     null,
   );
+  const [contestManage, setContestManage] = useState<{
+    campaignId: string;
+    title: string;
+    contestEndAt: string | null;
+  } | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState("");
 
@@ -137,6 +152,11 @@ export function AgencyCampaigns({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap mb-1">
                   <span className="font-semibold text-white">{c.brand}</span>
+                  {c.campaign_type === "contest" && (
+                    <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-amber-500/10 text-amber-400 border-amber-500/20">
+                      Contest
+                    </span>
+                  )}
                   <span
                     className={`px-2 py-0.5 rounded-md text-xs font-medium border ${platformColors[c.platform] ?? "bg-slate-500/10 text-slate-400 border-slate-500/20"}`}
                   >
@@ -145,17 +165,38 @@ export function AgencyCampaigns({
                 </div>
                 <h3 className="text-white mb-1">{c.title}</h3>
                 <p className="text-sm text-slate-400">
-                  {formatCurrency(c.compensation, currency)}
+                  {c.campaign_type === "contest"
+                    ? "Prize pool · Open entries"
+                    : formatCurrency(c.compensation, currency)}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => openSendOffer(c.campaign_id)}
-                className="shrink-0 px-4 py-2 rounded-lg bg-[#0ea5e9] text-white text-sm font-medium hover:bg-[#0ea5e9]/90 transition-colors inline-flex items-center gap-2"
-              >
-                <Send className="w-4 h-4" />
-                Send Offer
-              </button>
+              <div className="flex gap-2 shrink-0">
+                {c.campaign_type === "contest" ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setContestManage({
+                        campaignId: c.campaign_id,
+                        title: c.title,
+                        contestEndAt: c.contest_end_at ?? null,
+                      })
+                    }
+                    className="px-4 py-2 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/30 text-sm font-medium hover:bg-amber-500/30 transition-colors inline-flex items-center gap-2"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    Manage entries
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openSendOffer(c.campaign_id)}
+                    className="px-4 py-2 rounded-lg bg-[#0ea5e9] text-white text-sm font-medium hover:bg-[#0ea5e9]/90 transition-colors inline-flex items-center gap-2"
+                  >
+                    <Send className="w-4 h-4" />
+                    Send Offer
+                  </button>
+                )}
+              </div>
             </motion.div>
           ))}
         </div>
@@ -166,6 +207,9 @@ export function AgencyCampaigns({
         onClose={() => setShowCreate(false)}
         onCreate={handleCreate}
         currency={currency}
+        defaultBrandName={defaultBrandName}
+        allowedCampaignTypes={allowedCampaignTypes}
+        showContestAudience={showContestAudience}
       />
       <SendOfferModal
         isOpen={showSendOffer}
@@ -174,6 +218,16 @@ export function AgencyCampaigns({
         preselectedCampaignId={sendOfferCampaignId}
         onSend={onSendOffer}
       />
+      {contestManage && (
+        <ContestEntriesManager
+          campaignId={contestManage.campaignId}
+          campaignTitle={contestManage.title}
+          contestEndAt={contestManage.contestEndAt}
+          onClose={() => setContestManage(null)}
+          onRefresh={onRefresh}
+          currency={currency}
+        />
+      )}
     </div>
   );
 }

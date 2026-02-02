@@ -2,25 +2,22 @@ import React, { useState, useEffect } from "react";
 import {
     Users,
     LayoutDashboard,
-    TrendingUp,
-    Settings,
-    ChevronRight,
-    Share2,
     Menu,
     X,
     Monitor,
     Bell,
     Globe
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "motion/react";
 
 interface AdminLayoutProps {
     children: React.ReactNode;
     currentPath: string;
     onNavigate: (path: string) => void;
+    adminEmail?: string;
 }
 
-export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, currentPath, onNavigate }) => {
+export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, currentPath, onNavigate, adminEmail }) => {
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [isMobileOpen, setIsMobileOpen] = useState(false);
     const [isMobile, setIsMobile] = useState(false);
@@ -40,9 +37,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, currentPath,
     const menuItems = [
         { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, path: "/admin" },
         { id: "users", label: "Users", icon: Users, path: "/admin/users" },
-        { id: "referrals", label: "Referrals", icon: Share2, path: "/admin/referrals" },
-        { id: "analytics", label: "Analytics", icon: TrendingUp, path: "/admin/analytics" },
-        { id: "settings", label: "Settings", icon: Settings, path: "/admin/settings" },
     ];
 
     const NavItem = ({ item, collapsed = false }: { item: typeof menuItems[0], collapsed?: boolean }) => {
@@ -67,6 +61,9 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, currentPath,
         );
     };
 
+    const displayName = adminEmail?.split("@")[0] || "Admin";
+    const initial = displayName[0]?.toUpperCase() || "A";
+
     return (
         <div className="flex h-screen bg-[#050505] text-white overflow-hidden font-sans">
             {/* Mobile Backdrop */}
@@ -82,17 +79,14 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, currentPath,
                 )}
             </AnimatePresence>
 
-            {/* Sidebar Container */}
+            {/* Sidebar */}
             <motion.aside
                 initial={false}
                 animate={{
                     width: isMobile ? 300 : (isSidebarOpen ? 260 : 80),
                     x: isMobile ? (isMobileOpen ? 0 : -300) : 0
                 }}
-                className={`
-                    fixed lg:relative inset-y-0 left-0 bg-[#0A0A0A] border-r border-white/5 flex flex-col z-[110]
-                    transition-all duration-300 ease-out
-                `}
+                className="fixed lg:relative inset-y-0 left-0 bg-[#0A0A0A] border-r border-white/5 flex flex-col z-[110] transition-all duration-300 ease-out"
             >
                 <div className="h-16 flex items-center px-6 border-b border-white/5 flex-shrink-0 justify-between">
                     <div className="flex items-center gap-3">
@@ -128,11 +122,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, currentPath,
                 <div className="p-4 border-t border-white/5 bg-[#0D0D0D]">
                     <div className={`flex items-center ${isSidebarOpen || isMobile ? "gap-3 px-2" : "justify-center"}`}>
                         <div className="w-8 h-8 rounded-full bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-500 font-bold text-xs ring-1 ring-blue-500/20">
-                            S
+                            {initial}
                         </div>
                         {(isSidebarOpen || isMobile) && (
                             <div className="overflow-hidden">
-                                <p className="text-xs font-semibold text-white truncate">Solomon</p>
+                                <p className="text-xs font-semibold text-white truncate">{displayName}</p>
                                 <p className="text-[10px] text-slate-500 truncate">Administrator</p>
                             </div>
                         )}
@@ -142,7 +136,6 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, currentPath,
 
             {/* Content Area */}
             <main className="flex-1 flex flex-col min-w-0 bg-[#050505]">
-                {/* Clean Header */}
                 <header className="h-16 flex items-center px-6 border-b border-white/5 bg-[#0D0D0D] flex-shrink-0 z-50">
                     <button
                         onClick={() => {

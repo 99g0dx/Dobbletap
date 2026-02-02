@@ -22,6 +22,7 @@ type TabType = "offers" | "active" | "needsAction" | "completed";
 
 export interface CreatorCampaignRequest {
   id: string;
+  campaignId?: string;
   creatorId: string;
   creatorName: string;
   brand: string;
@@ -35,6 +36,7 @@ export interface CreatorCampaignRequest {
   submissionUrl?: string;
   submissionType?: string;
   submissionNote?: string;
+  campaignType?: "request" | "sm_panel" | "contest";
 }
 
 interface AgencyCampaignRequestsProps {
@@ -82,6 +84,7 @@ export function AgencyCampaignRequests({
     null,
   );
   const [updating, setUpdating] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   // Filter campaigns by tab
   const offers = requests.filter((c) => c.status === "offered");
@@ -152,7 +155,7 @@ export function AgencyCampaignRequests({
         const { data: ccRows } = await supabase
           .from("creator_campaigns")
           .select(
-            "id, creator_id, status, rate, deadline, offer_date, submission_url, submission_type, submission_note, campaign:campaigns(brand, title, platform, description, deliverable)",
+            "id, creator_id, status, rate, deadline, offer_date, submission_url, submission_type, submission_note, campaign:campaigns(campaign_id, brand, title, platform, description, deliverable, campaign_type)",
           )
           .in("creator_id", creatorIds)
           .order("offer_date", { ascending: false });
@@ -160,6 +163,7 @@ export function AgencyCampaignRequests({
         setRequests(
           (ccRows ?? []).map((row: any) => ({
             id: row.id,
+            campaignId: row.campaign?.campaign_id,
             creatorId: row.creator_id,
             creatorName: nameByCreatorId.get(row.creator_id) ?? "Creator",
             brand: row.campaign?.brand ?? "—",
@@ -179,6 +183,7 @@ export function AgencyCampaignRequests({
             submissionUrl: row.submission_url,
             submissionType: row.submission_type,
             submissionNote: row.submission_note,
+            campaignType: row.campaign?.campaign_type ?? "request",
           })),
         );
       } catch {
@@ -541,6 +546,23 @@ export function AgencyCampaignRequests({
                           <span className="font-semibold text-white">
                             {r.brand}
                           </span>
+                          {r.campaignType && (
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-xs font-medium border ${
+                                r.campaignType === "contest"
+                                  ? "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                                  : r.campaignType === "sm_panel"
+                                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                                    : "bg-[#0ea5e9]/10 text-[#0ea5e9] border-[#0ea5e9]/20"
+                              }`}
+                            >
+                              {r.campaignType === "contest"
+                                ? "Contest"
+                                : r.campaignType === "sm_panel"
+                                  ? "SM Panel"
+                                  : "Request"}
+                            </span>
+                          )}
                           <span
                             className={`px-2 py-0.5 rounded-md text-xs font-medium border ${platformColors[r.platform] ?? "bg-slate-500/10 text-slate-400 border-slate-500/20"}`}
                           >

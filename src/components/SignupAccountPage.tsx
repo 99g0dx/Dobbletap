@@ -13,6 +13,7 @@ export function SignupAccountPage({
   onSwitchToLogin,
 }: SignupAccountPageProps) {
   const [fullName, setFullName] = useState("");
+  const [brandName, setBrandName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
@@ -26,6 +27,7 @@ export function SignupAccountPage({
     const newErrors: Record<string, string> = {};
 
     if (!fullName.trim()) newErrors.fullName = "Full name is required";
+    if (!brandName.trim()) newErrors.brandName = "Brand / Artist name is required";
     if (!email.trim()) newErrors.email = "Email is required";
     else if (!/\S+@\S+\.\S+/.test(email))
       newErrors.email = "Invalid email address";
@@ -47,6 +49,7 @@ export function SignupAccountPage({
     if (validateForm()) {
       onComplete({
         fullName,
+        brandName: brandName.trim(),
         email,
         phone,
         password,
@@ -99,6 +102,27 @@ export function SignupAccountPage({
               />
               {errors.fullName && (
                 <p className="text-red-400 text-xs mt-1">{errors.fullName}</p>
+              )}
+            </div>
+
+            {/* Brand / Artist name */}
+            <div>
+              <label
+                htmlFor="brandName"
+                className="block text-sm font-medium mb-2"
+              >
+                Brand / Artist name
+              </label>
+              <input
+                type="text"
+                id="brandName"
+                value={brandName}
+                onChange={(e) => setBrandName(e.target.value)}
+                className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#0ea5e9] transition-all"
+                placeholder="Name shown on campaigns and to creators"
+              />
+              {errors.brandName && (
+                <p className="text-red-400 text-xs mt-1">{errors.brandName}</p>
               )}
             </div>
 

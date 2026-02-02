@@ -7,35 +7,38 @@ RETURNS TRIGGER AS $$
 DECLARE
   new_wallet_id UUID;
 BEGIN
-  -- Insert/Update Profile with metadata from Signup
+  -- Insert/Update Profile with metadata from Signup (brand_name = brand/artist name for campaigns)
   INSERT INTO public.profiles (
-    user_id, 
-    email, 
-    full_name, 
-    phone, 
-    account_type, 
-    created_at, 
+    user_id,
+    email,
+    full_name,
+    brand_name,
+    phone,
+    account_type,
+    created_at,
     updated_at
   )
   VALUES (
-    NEW.id, 
-    NEW.email, 
+    NEW.id,
+    NEW.email,
     COALESCE(NEW.raw_user_meta_data->>'full_name', ''),
+    COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'brand_name'), ''), NEW.raw_user_meta_data->>'full_name', ''),
     COALESCE(NEW.raw_user_meta_data->>'phone', ''),
     COALESCE(NEW.raw_user_meta_data->>'account_type', 'creator'),
-    NOW(), 
+    NOW(),
     NOW()
   )
-  ON CONFLICT (user_id) DO UPDATE SET 
+  ON CONFLICT (user_id) DO UPDATE SET
     email = EXCLUDED.email,
     full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name),
+    brand_name = COALESCE(EXCLUDED.brand_name, public.profiles.brand_name),
     phone = COALESCE(EXCLUDED.phone, public.profiles.phone),
     account_type = COALESCE(EXCLUDED.account_type, public.profiles.account_type),
     updated_at = NOW();
 
-  -- Sync with creators table
+  -- Sync with creators table (display_name = brand/artist name)
   INSERT INTO public.creators (creator_id, display_name, created_at, updated_at)
-  VALUES (NEW.id, NEW.raw_user_meta_data->>'full_name', NOW(), NOW())
+  VALUES (NEW.id, COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'brand_name'), ''), NEW.raw_user_meta_data->>'full_name', ''), NOW(), NOW())
   ON CONFLICT (creator_id) DO NOTHING;
 
   -- Create wallet if missing

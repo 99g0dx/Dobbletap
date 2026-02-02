@@ -6,9 +6,12 @@ import {
   Briefcase,
   AlertCircle,
   FlaskConical,
+  Trophy,
+  MessageCircle,
+  Send,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { Campaign } from "../App";
+import { Campaign, type CampaignType } from "../App";
 import { useState } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
 
@@ -27,6 +30,7 @@ interface CampaignsProps {
 }
 
 type TabType = "offers" | "active" | "needsAction" | "completed";
+type CampaignTypeFilter = "all" | CampaignType;
 
 export function Campaigns({
   campaigns,
@@ -38,6 +42,7 @@ export function Campaigns({
   currency,
 }: CampaignsProps) {
   const [activeTab, setActiveTab] = useState<TabType>("offers");
+  const [campaignTypeFilter, setCampaignTypeFilter] = useState<CampaignTypeFilter>("all");
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState("");
 
@@ -60,16 +65,23 @@ export function Campaigns({
   );
 
   const getTabCampaigns = () => {
+    let list: Campaign[];
     switch (activeTab) {
       case "offers":
-        return offers;
+        list = offers;
+        break;
       case "active":
-        return active;
+        list = active;
+        break;
       case "needsAction":
-        return needsAction;
+        list = needsAction;
+        break;
       case "completed":
-        return completed;
+        list = completed;
+        break;
     }
+    if (campaignTypeFilter === "all") return list;
+    return list.filter((c) => (c.campaignType ?? "request") === campaignTypeFilter);
   };
 
   const handleSeedDemo = async () => {
@@ -95,6 +107,35 @@ export function Campaigns({
       default:
         return "bg-slate-500/10 text-slate-400 border-slate-500/20";
     }
+  };
+
+  const getCampaignTypeBadge = (c: Campaign) => {
+    const type = c.campaignType ?? "request";
+    if (type === "contest") {
+      return { label: "Contest", color: "bg-amber-500/10 text-amber-400 border-amber-500/20", icon: Trophy };
+    }
+    if (type === "sm_panel") {
+      return { label: "SM Panel", color: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20", icon: MessageCircle };
+    }
+    return { label: "Request", color: "bg-[#0ea5e9]/10 text-[#0ea5e9] border-[#0ea5e9]/20", icon: Send };
+  };
+
+  const getCampaignAmountLabel = (c: Campaign) => {
+    if (c.campaignType === "contest" && c.prizePoolTotal != null) {
+      return `Prize pool ${formatCurrency(c.prizePoolTotal, currency)}`;
+    }
+    return formatCurrency(c.compensation ?? 0, currency);
+  };
+
+  const getCampaignDateLabel = (c: Campaign) => {
+    if (c.campaignType === "contest" && c.contestEndAt) {
+      try {
+        return new Date(c.contestEndAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+      } catch {
+        return c.deadline ?? "—";
+      }
+    }
+    return c.deadline ?? "—";
   };
 
   const getWorkInMotionStep = (
@@ -285,8 +326,42 @@ export function Campaigns({
             Campaigns
           </h1>
           <div className="text-xs sm:text-sm text-slate-500">
-            {campaigns.length} total
+            {campaignTypeFilter === "all"
+              ? `${campaigns.length} total`
+              : `Showing ${getTabCampaigns().length} ${campaignTypeFilter === "request" ? "request" : campaignTypeFilter === "sm_panel" ? "SM Panel" : "contest"}`}
           </div>
+        </div>
+
+        {/* Campaign type filter */}
+        <div className="flex items-center gap-2 mb-4 flex-wrap">
+          <span className="text-xs text-slate-500 mr-1">Type:</span>
+          {(
+            [
+              { value: "all" as const, label: "All" },
+              { value: "request" as const, label: "Request" },
+              { value: "sm_panel" as const, label: "SM Panel" },
+              { value: "contest" as const, label: "Contest" },
+            ] as const
+          ).map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setCampaignTypeFilter(value)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                campaignTypeFilter === value
+                  ? value === "all"
+                    ? "bg-white text-black"
+                    : value === "contest"
+                      ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                      : value === "sm_panel"
+                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                        : "bg-[#0ea5e9]/20 text-[#0ea5e9] border border-[#0ea5e9]/30"
+                  : "bg-white/[0.06] text-slate-400 border border-white/[0.06] hover:text-slate-300 hover:border-white/[0.1]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* Tabs - Horizontal scroll on mobile */}
@@ -421,6 +496,7 @@ export function Campaigns({
             >
               {getTabCampaigns().map((campaign, index) => {
                 const workStep = getWorkInMotionStep(campaign.status);
+                const typeBadge = getCampaignTypeBadge(campaign);
                 return (
                   <motion.div
                     key={campaign.id}
@@ -438,10 +514,15 @@ export function Campaigns({
                             {campaign.title}
                           </h3>
                           <div className="text-base font-bold text-white whitespace-nowrap">
-                            {formatCurrency(campaign.compensation, currency)}
+                            {getCampaignAmountLabel(campaign)}
                           </div>
                         </div>
                         <div className="flex items-center gap-2 mb-2 flex-wrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
+                          >
+                            {typeBadge.label}
+                          </span>
                           <span
                             className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(campaign.platform)}`}
                           >
@@ -457,7 +538,7 @@ export function Campaigns({
                           <span className="truncate">{campaign.brand}</span>
                           <span className="flex items-center gap-1 whitespace-nowrap">
                             <Clock className="w-3 h-3" />
-                            {campaign.deadline}
+                            {getCampaignDateLabel(campaign)}
                           </span>
                         </div>
                       </div>
@@ -472,10 +553,15 @@ export function Campaigns({
                     {/* Desktop Layout */}
                     <div className="hidden sm:flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-3 mb-2">
+                        <div className="flex items-center gap-3 mb-2 flex-wrap">
                           <h3 className="text-base font-semibold text-white group-hover:text-[#0ea5e9] transition-colors truncate">
                             {campaign.title}
                           </h3>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
+                          >
+                            {typeBadge.label}
+                          </span>
                           <span
                             className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(campaign.platform)}`}
                           >
@@ -491,14 +577,15 @@ export function Campaigns({
                           <span>{campaign.brand}</span>
                           <span className="flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5" />
-                            Due {campaign.deadline}
+                            {campaign.campaignType === "contest" ? "Ends " : "Due "}
+                            {getCampaignDateLabel(campaign)}
                           </span>
                         </div>
                       </div>
                       <div className="flex items-center gap-4">
                         <div className="text-right">
                           <div className="text-xl font-bold text-white">
-                            {formatCurrency(campaign.compensation, currency)}
+                            {getCampaignAmountLabel(campaign)}
                           </div>
                         </div>
                         <div onClick={(e) => e.stopPropagation()}>

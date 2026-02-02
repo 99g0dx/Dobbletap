@@ -761,4 +761,127 @@ app.get("/make-server-8061e72e/health", (c) =>
   c.json({ status: "ok", timestamp: new Date().toISOString() }),
 );
 
-Deno.serve(app.fetch);
+function randomSlug(length = 10): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const arr = new Uint8Array(length);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => chars[b % chars.length]).join("");
+}
+
+// GET /make-server-8061e72e/community-form/mine — get or create community form for brand (auth required)
+app.get("/make-server-8061e72e/community-form/mine", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const { data: existing } = await supabase
+      .from("community_forms")
+      .select("slug")
+      .eq("brand_user_id", user.id)
+      .limit(1)
+      .maybeSingle();
+
+    let slug: string;
+    if (existing?.slug) {
+      slug = existing.slug;
+    } else {
+      for (let i = 0; i < 5; i++) {
+        slug = randomSlug(10);
+        const { error: insErr } = await supabase.from("community_forms").insert({
+          brand_user_id: user.id,
+          slug,
+          title: "Join our community",
+        });
+        if (!insErr) break;
+        if (i === 4) return c.json({ error: "Failed to create form" }, 500);
+      }
+    }
+
+    let baseUrl = c.req.header("origin") ?? "";
+    if (!baseUrl) {
+      const ref = c.req.header("referer");
+      if (ref) {
+        try {
+          baseUrl = new URL(ref).origin;
+        } catch {
+          baseUrl = ref.replace(/\/[^/]*$/, "").replace(/\/$/, "");
+        }
+      }
+    }
+    const formUrl = baseUrl ? `${baseUrl.replace(/\/$/, "")}/f/${slug}` : `https://example.com/f/${slug}`;
+    return c.json({ slug, formUrl });
+  } catch (err) {
+    console.error("Community form mine error:", err);
+    return c.json({ error: "Failed to get form link" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/community-form/submit — public submit (no auth)
+app.post("/make-server-8061e72e/community-form/submit", async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({})) as Record<string, unknown>;
+    const formSlug = typeof body.formSlug === "string" ? body.formSlug.trim() : "";
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const platform = typeof body.platform === "string" ? body.platform.trim().toLowerCase() : "";
+    const handle = typeof body.handle === "string" ? body.handle.trim() : "";
+    const followers = typeof body.followers === "number" ? body.followers : typeof body.followers === "string" ? parseInt(String(body.followers), 10) || 0 : 0;
+    const email = typeof body.email === "string" ? body.email.trim() || null : null;
+    const phone = typeof body.phone === "string" ? body.phone.trim() || null : null;
+
+    if (!formSlug || !name || !handle) {
+      return c.json({ error: "formSlug, name, and handle are required" }, 400);
+    }
+    if (!["tiktok", "instagram", "youtube"].includes(platform)) {
+      return c.json({ error: "platform must be tiktok, instagram, or youtube" }, 400);
+    }
+
+    const { data: form, error: formErr } = await supabase
+      .from("community_forms")
+      .select("brand_user_id")
+      .eq("slug", formSlug)
+      .maybeSingle();
+
+    if (formErr || !form?.brand_user_id) {
+      return c.json({ error: "Form not found" }, 404);
+    }
+
+    const { error: insErr } = await supabase.from("brand_fans").insert({
+      brand_user_id: form.brand_user_id,
+      name,
+      platform,
+      handle,
+      followers: Number.isFinite(followers) ? followers : 0,
+      email,
+      phone,
+    });
+
+    if (insErr) {
+      if (insErr.code === "23505") return c.json({ error: "Already registered with this handle" }, 400);
+      console.error("Community form submit insert error:", insErr);
+      return c.json({ error: "Failed to submit" }, 500);
+    }
+
+    return c.json({ success: true });
+  } catch (err) {
+    console.error("Community form submit error:", err);
+    return c.json({ error: "Failed to submit" }, 500);
+  }
+});
+
+// Supabase forwards with pathname /functions/v1/<name>/... — strip prefix so Hono routes match
+async function handleRequest(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  if (url.pathname.startsWith("/functions/v1/")) {
+    const path = url.pathname.replace(/^\/functions\/v1/, "") || "/";
+    const newUrl = new URL(path + url.search, url.origin);
+    const init: RequestInit = { method: req.method, headers: req.headers };
+    if (req.body != null && req.method !== "GET" && req.method !== "HEAD") {
+      init.body = req.body;
+    }
+    const rewritten = new Request(newUrl.toString(), init);
+    return app.fetch(rewritten);
+  }
+  return app.fetch(req);
+}
+
+Deno.serve(handleRequest);

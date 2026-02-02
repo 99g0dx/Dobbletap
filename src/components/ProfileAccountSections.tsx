@@ -17,6 +17,7 @@ import type { CreatorProfileRow } from "./CreatorProfile/types";
 
 interface ProfileData {
   fullName: string;
+  brandName: string;
   email: string;
   phone: string;
 }
@@ -30,6 +31,7 @@ interface BankAccountData {
 }
 
 interface ProfileAccountSectionsProps {
+  accountType?: "creator" | "agency" | "brand";
   profile?: ProfileData;
   bankAccount?: BankAccountData;
   draftProfile: ProfileData;
@@ -91,6 +93,7 @@ const baseInput =
 const baseLabel = "block text-xs text-slate-500 mb-2";
 
 export function ProfileAccountSections({
+  accountType = "creator",
   draftProfile,
   setDraftProfile,
   draftBank,
@@ -141,7 +144,9 @@ export function ProfileAccountSections({
     creatorProfile?.gender,
   ]);
 
-  const isCreator = Boolean(onSaveCreatorProfile);
+  const isCreator = accountType === "creator";
+  const isBrand = accountType === "brand";
+  const isAgency = accountType === "agency";
   const creatorValid =
     !isCreator || (location.trim().length > 0 && niches.length >= 1);
   const addNiche = (n: string) => {
@@ -161,8 +166,9 @@ export function ProfileAccountSections({
   const handleSave = async () => {
     await onSave();
     if (onSaveCreatorProfile) {
+      const effectiveDisplayName = (draftProfile.brandName && draftProfile.brandName.trim()) || draftProfile.fullName || "";
       await onSaveCreatorProfile({
-        display_name: draftProfile.fullName.trim(),
+        display_name: effectiveDisplayName,
         location: location.trim(),
         niches,
         audience_region: audienceRegion,
@@ -222,8 +228,8 @@ export function ProfileAccountSections({
           </div>
           <div className="flex-1 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="sm:col-span-2">
-                <label className={baseLabel}>Name</label>
+              <div>
+                <label className={baseLabel}>Full name</label>
                 <input
                   type="text"
                   value={draftProfile.fullName}
@@ -232,6 +238,22 @@ export function ProfileAccountSections({
                   }
                   disabled={!editMode}
                   className={baseInput}
+                  placeholder="Your legal or account name"
+                />
+              </div>
+              <div>
+                <label className={baseLabel}>
+                  {isBrand ? "Brand Name" : isAgency ? "Agency Name" : "Brand / Artist name"}
+                </label>
+                <input
+                  type="text"
+                  value={draftProfile.brandName}
+                  onChange={(e) =>
+                    setDraftProfile((p) => ({ ...p, brandName: e.target.value }))
+                  }
+                  disabled={!editMode}
+                  className={baseInput}
+                  placeholder={isBrand ? "Your brand name" : isAgency ? "Your agency name" : "Name shown on campaigns and to others"}
                 />
               </div>
               <div>
@@ -468,6 +490,7 @@ export function ProfileAccountSections({
         </div>
       </motion.div>
 
+      {!isBrand && (
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -592,6 +615,7 @@ export function ProfileAccountSections({
           )}
         </div>
       </motion.div>
+      )}
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}

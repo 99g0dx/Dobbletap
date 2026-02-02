@@ -1,15 +1,17 @@
-import { Search, UserPlus, AlertCircle, Briefcase, Trash2 } from "lucide-react";
+import { Search, UserPlus, AlertCircle, Briefcase, Trash2, Upload } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { Creator } from "../App";
 import { formatCurrency, Currency } from "../utils/currency";
 import { AddCreatorModal } from "./AddCreatorModal";
+import { BulkAddCreatorsModal, BulkCreatorRow } from "./BulkAddCreatorsModal";
 
 interface AgencyCreatorsProps {
   creators: Creator[];
   onSelectCreator: (creator: Creator) => void;
   onAddCreator: (data: any) => void;
   onDeleteCreator?: (creatorId: string) => void;
+  onBulkAdd?: (rows: BulkCreatorRow[]) => Promise<{ added: number; errors: string[] }>;
   currency?: Currency;
 }
 
@@ -18,6 +20,7 @@ export function AgencyCreators({
   onSelectCreator,
   onAddCreator,
   onDeleteCreator,
+  onBulkAdd,
   currency = "NGN",
 }: AgencyCreatorsProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -25,6 +28,7 @@ export function AgencyCreators({
     "all" | "active" | "pending" | "inactive"
   >("all");
   const [showAddCreatorModal, setShowAddCreatorModal] = useState(false);
+  const [showBulkAddModal, setShowBulkAddModal] = useState(false);
 
   const filteredCreators = creators.filter((creator) => {
     const matchesSearch =
@@ -62,13 +66,26 @@ export function AgencyCreators({
             {creators.length} total creators
           </p>
         </div>
-        <button
-          className="px-4 py-2 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors flex items-center gap-2"
-          onClick={() => setShowAddCreatorModal(true)}
-        >
-          <UserPlus className="w-4 h-4" />
-          Add Creator
-        </button>
+        <div className="flex gap-2">
+          {onBulkAdd && (
+            <button
+              type="button"
+              className="px-4 py-2 bg-white/[0.08] text-white border border-white/[0.12] rounded-lg text-sm font-semibold hover:bg-white/[0.12] transition-colors flex items-center gap-2"
+              onClick={() => setShowBulkAddModal(true)}
+            >
+              <Upload className="w-4 h-4" />
+              Bulk add
+            </button>
+          )}
+          <button
+            type="button"
+            className="px-4 py-2 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors flex items-center gap-2"
+            onClick={() => setShowAddCreatorModal(true)}
+          >
+            <UserPlus className="w-4 h-4" />
+            Add Creator
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -195,6 +212,15 @@ export function AgencyCreators({
         }}
         defaultCurrency={currency}
       />
+      {onBulkAdd && (
+        <BulkAddCreatorsModal
+          isOpen={showBulkAddModal}
+          onClose={() => setShowBulkAddModal(false)}
+          onBulkAdd={onBulkAdd}
+          defaultCurrency={currency}
+          onSuccess={() => setShowBulkAddModal(false)}
+        />
+      )}
     </div>
   );
 }
