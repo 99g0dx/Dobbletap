@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { SignupAccountPage } from "./components/SignupAccountPage";
 import { SignupSocialPage } from "./components/SignupSocialPage";
@@ -130,6 +130,8 @@ export interface Campaign {
   campaignId?: string;
   /** For contest: public = anyone; fans_only = brand community only */
   contestAudience?: "public" | "fans_only";
+  /** Post URL (creator_campaigns.post_url) for insights link */
+  postUrl?: string;
   metrics?: {
     views?: number;
     likes?: number;
@@ -261,6 +263,8 @@ export default function App() {
     [],
   );
   const [agencyCampaignsTab, setAgencyCampaignsTab] = useState<"requests" | "my-campaigns">("requests");
+  const [brandWalletBalance, setBrandWalletBalance] = useState<number | null>(null);
+  const forceLogoutVersionRef = useRef(0);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -324,7 +328,7 @@ export default function App() {
         const { data: ccRows } = await supabase
           .from("creator_campaigns")
           .select(
-            "id,status,rate,deadline,offer_date,last_feedback,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type)",
+            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type)",
           )
           .eq("creator_id", session!.user!.id)
           .order("offer_date", { ascending: false });
@@ -335,6 +339,7 @@ export default function App() {
             const rate = Number(row.rate ?? c?.compensation ?? 0);
             const contestEndAt = c?.contest_end_at;
             const contestRules = c?.contest_rules as Campaign["contestRules"] | undefined;
+            const hasMetrics = row.views != null || row.likes != null || row.comments != null || row.shares != null;
             return {
               id: row.id,
               campaignId: c?.campaign_id,
@@ -373,6 +378,15 @@ export default function App() {
               contestRules: contestRules ?? undefined,
               contestAudience: (c?.contest_audience as "public" | "fans_only") ?? undefined,
               smPanelActivityType: c?.sm_panel_activity_type ?? undefined,
+              postUrl: row.post_url ?? undefined,
+              metrics: hasMetrics
+                ? {
+                    views: row.views ?? 0,
+                    likes: row.likes ?? 0,
+                    comments: row.comments ?? 0,
+                    shares: row.shares ?? 0,
+                  }
+                : undefined,
             };
           }),
         );
@@ -382,7 +396,7 @@ export default function App() {
           supabase
             .from("profiles")
             .select(
-              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count",
+              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count,status,force_logout_version",
             )
             .eq("user_id", session!.user!.id)
             .maybeSingle(),
@@ -397,27 +411,35 @@ export default function App() {
           setAccountType(profileRow.account_type);
         }
         setProfile({
-          fullName:
-            profileRow?.full_name ??
-            session!.user!.user_metadata?.full_name ??
-            "",
-          brandName:
-            profileRow?.brand_name ??
-            profileRow?.full_name ??
-            creatorRow?.display_name ??
-            session!.user!.user_metadata?.brand_name ??
-            "",
-          email: profileRow?.email ?? session!.user!.email ?? "",
-          phone: profileRow?.phone ?? session!.user!.user_metadata?.phone ?? "",
+            fullName:
+                profileRow?.full_name ??
+                session!.user!.user_metadata?.full_name ??
+                "",
+            brandName:
+                profileRow?.brand_name ??
+                profileRow?.full_name ??
+                creatorRow?.display_name ??
+                session!.user!.user_metadata?.brand_name ??
+                "",
+            email: profileRow?.email ?? session!.user!.email ?? "",
+            phone: profileRow?.phone ?? session!.user!.user_metadata?.phone ?? "",
         });
+        const latestForceLogoutVersion = Number(profileRow?.force_logout_version ?? 0);
+        forceLogoutVersionRef.current = latestForceLogoutVersion;
 
-        // Agency/Brand campaigns (when user is agency or brand)
+        // Agency/Brand campaigns and brand wallet balance
         if (profileRow?.account_type === "agency" || profileRow?.account_type === "brand") {
-          const { data: agencyCampRows } = await supabase
-            .from("campaigns")
-            .select("campaign_id,brand,title,platform,compensation,campaign_type,contest_end_at")
-            .eq("created_by", session!.user!.id)
-            .order("created_at", { ascending: false });
+          const [agencyCampRes, brandWalletRes] = await Promise.all([
+            supabase
+              .from("campaigns")
+              .select("campaign_id,brand,title,platform,compensation,campaign_type,contest_end_at")
+              .eq("created_by", session!.user!.id)
+              .order("created_at", { ascending: false }),
+            fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/brand-wallet`, {
+              headers: { Authorization: `Bearer ${session!.access_token}` },
+            }),
+          ]);
+          const { data: agencyCampRows } = agencyCampRes;
           setAgencyCampaigns(
             (agencyCampRows ?? []).map((r: any) => ({
               campaign_id: r.campaign_id,
@@ -429,8 +451,15 @@ export default function App() {
               contest_end_at: r.contest_end_at ?? undefined,
             })),
           );
+          if (brandWalletRes.ok) {
+            const j = await brandWalletRes.json().catch(() => ({}));
+            setBrandWalletBalance(typeof j.balance_ngn === "number" ? j.balance_ngn : null);
+          } else {
+            setBrandWalletBalance(null);
+          }
         } else {
           setAgencyCampaigns([]);
+          setBrandWalletBalance(null);
         }
 
         // Agency: load managed creators and social accounts
@@ -738,14 +767,33 @@ export default function App() {
     const published = campaigns.filter((c) =>
       ["posted_verified", "paid"].includes(c.status),
     ).length;
+    const totalViews = campaigns.reduce((sum, c) => sum + (c.metrics?.views ?? 0), 0);
+    const totalEngagements = campaigns.reduce(
+      (sum, c) =>
+        sum +
+        (c.metrics?.likes ?? 0) +
+        (c.metrics?.comments ?? 0) +
+        (c.metrics?.shares ?? 0),
+      0,
+    );
+    const postsWithMetrics = campaigns.filter(
+      (c) =>
+        (c.metrics?.views ?? 0) > 0 ||
+        (c.metrics?.likes ?? 0) > 0 ||
+        (c.metrics?.comments ?? 0) > 0 ||
+        (c.metrics?.shares ?? 0) > 0,
+    ).length;
+    const avgViewsPerPost = postsWithMetrics > 0 ? Math.round(totalViews / postsWithMetrics) : 0;
+    const engagementRate =
+      totalViews > 0 ? (totalEngagements / totalViews) * 100 : 0;
     return {
       postsSubmitted: submitted,
       postsApproved: approved,
       postsPublished: published,
-      totalViews: 0,
-      totalEngagements: 0,
-      avgViewsPerPost: 0,
-      engagementRate: 0,
+      totalViews,
+      totalEngagements,
+      avgViewsPerPost,
+      engagementRate,
       earningsUnlocked: walletBalance.lifetime,
       earningsPending: walletBalance.pending,
     };
@@ -769,12 +817,12 @@ export default function App() {
           id: c.id,
           campaign: c.title,
           platform: c.platform,
-          postUrl: "#",
+          postUrl: c.postUrl ?? "#",
           datePosted: c.offerDate ?? "—",
-          views: 0,
-          likes: 0,
-          comments: 0,
-          shares: 0,
+          views: c.metrics?.views ?? 0,
+          likes: c.metrics?.likes ?? 0,
+          comments: c.metrics?.comments ?? 0,
+          shares: c.metrics?.shares ?? 0,
           status: (isVerified ? "verified" : "pending_scrape") as
             | "pending_scrape"
             | "verified"
@@ -1036,10 +1084,14 @@ export default function App() {
     setCurrentScreen("campaign-detail");
   };
 
+  const signOutAndRedirect = useCallback(async () => {
+    await supabase.auth.signOut();
+    window.location.href = "/login";
+  }, []);
+
   const handleToggleAuth = async () => {
     if (isAuthenticated) {
-      await supabase.auth.signOut();
-      window.location.href = "/login";
+      await signOutAndRedirect();
     }
   };
 
@@ -1047,6 +1099,49 @@ export default function App() {
     setDataError(null);
     setRefreshSeq((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    let isChecking = false;
+    let cancelled = false;
+
+    const checkForceLogout = async () => {
+      if (isChecking || cancelled) return;
+      isChecking = true;
+      try {
+        const { data, error } = await supabase
+          .from("profiles")
+          .select("force_logout_version,status")
+          .eq("user_id", session.user.id)
+          .maybeSingle();
+        if (error || !data) return;
+        const currentVersion = Number(data.force_logout_version ?? 0);
+        if (
+          forceLogoutVersionRef.current &&
+          currentVersion > forceLogoutVersionRef.current
+        ) {
+          await signOutAndRedirect();
+          return;
+        }
+        forceLogoutVersionRef.current = currentVersion;
+        if (data.status === "banned") {
+          await signOutAndRedirect();
+        }
+      } catch (err) {
+        console.error("Force logout poll failed:", err);
+      } finally {
+        isChecking = false;
+      }
+    };
+
+    const interval = setInterval(checkForceLogout, 15_000);
+    checkForceLogout();
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [session?.user?.id, signOutAndRedirect]);
 
   const handleWithdraw = async (
     amount: number,
@@ -1675,6 +1770,22 @@ export default function App() {
                       onSendOffer={handleSendOffer}
                       onSeedDemo={async () => ({ ok: true })}
                       onRefresh={() => setRefreshSeq((n) => n + 1)}
+                      brandWalletBalance={brandWalletBalance}
+                      onFundWallet={async (amount) => {
+                        const res = await fetch(
+                          `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/wallet/fund`,
+                          {
+                            method: "POST",
+                            headers: {
+                              "Content-Type": "application/json",
+                              Authorization: `Bearer ${session?.access_token}`,
+                            },
+                            body: JSON.stringify({ amount }),
+                          },
+                        );
+                        const data = await res.json().catch(() => ({}));
+                        return data?.authorization_url ?? null;
+                      }}
                       currency={currency}
                       defaultBrandName={profile?.brandName ?? undefined}
                       allowedCampaignTypes={accountType === "brand" ? ["sm_panel", "contest"] : undefined}

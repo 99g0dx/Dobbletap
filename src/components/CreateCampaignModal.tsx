@@ -1,8 +1,8 @@
-import { X, Plus, Trash2, Calculator } from "lucide-react";
+import { X, Calculator } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useState, useMemo, useEffect } from "react";
 import { Currency } from "../utils/currency";
-import { calculateContestPricing, formatContestNgn } from "../utils/contest-pricing";
+import { calculateContestPricing, formatContestNgn, getContestTiersFromPrizePool } from "../utils/contest-pricing";
 import type { CampaignType } from "../App";
 import type { ContestRuleTier } from "../App";
 
@@ -68,7 +68,7 @@ function ContestCalculatorBlock({
         <div className="text-slate-500">For creators</div>
         <div className="text-[#0ea5e9] font-medium">{formatContestNgn(result.forCreatorsNgn)}</div>
       </div>
-      <div className="text-xs text-slate-500">Suggested tiers (example)</div>
+      <div className="text-xs text-slate-500">Prize tiers</div>
       <div className="space-y-1 text-sm">
         {result.suggestedTiers.map((t) => (
           <div key={`${t.rankStart}-${t.rankEnd}`} className="flex justify-between text-slate-300">
@@ -122,11 +122,6 @@ export function CreateCampaignModal({
   const [suggestedHashtags, setSuggestedHashtags] = useState("");
   const [selectionCriteria, setSelectionCriteria] = useState("");
   const [contestAudience, setContestAudience] = useState<"public" | "fans_only">("public");
-  const [tiers, setTiers] = useState<ContestRuleTier[]>([
-    { rankStart: 1, rankEnd: 1, amountNgn: 300000 },
-    { rankStart: 2, rankEnd: 2, amountNgn: 225000 },
-    { rankStart: 3, rankEnd: 3, amountNgn: 180000 },
-  ]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -138,24 +133,6 @@ export function CreateCampaignModal({
       setCampaignType(allowedCampaignTypes[0]);
     }
   }, [isOpen, defaultBrandName]);
-
-  const addTier = () => {
-    const maxEnd = tiers.length ? Math.max(...tiers.map((t) => t.rankEnd)) : 0;
-    setTiers([
-      ...tiers,
-      { rankStart: maxEnd + 1, rankEnd: maxEnd + 1, amountNgn: 60000 },
-    ]);
-  };
-
-  const removeTier = (index: number) => {
-    setTiers(tiers.filter((_, i) => i !== index));
-  };
-
-  const updateTier = (index: number, field: keyof ContestRuleTier, value: number) => {
-    const next = [...tiers];
-    (next[index] as Record<string, number>)[field] = value;
-    setTiers(next);
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,12 +185,6 @@ export function CreateCampaignModal({
         setError("Platform fee must be between 0 and 100");
         return;
       }
-      const forCreators = pool * (1 - fee / 100);
-      const tiersSum = tiers.reduce((s, t) => s + (t.amountNgn || 0) * (t.rankEnd - t.rankStart + 1), 0);
-      if (tiersSum > forCreators + 1) {
-        setError(`Tier total (₦${tiersSum.toLocaleString()}) cannot exceed amount for creators (₦${Math.round(forCreators).toLocaleString()})`);
-        return;
-      }
     }
 
     setSaving(true);
@@ -234,8 +205,10 @@ export function CreateCampaignModal({
       }
 
       if (campaignType === "contest") {
-        payload.prizePoolTotal = parseFloat(prizePoolTotal);
-        payload.contestPlatformFeePercent = parseFloat(contestPlatformFeePercent) || 20;
+        const pool = parseFloat(prizePoolTotal);
+        const fee = parseFloat(contestPlatformFeePercent) || 20;
+        payload.prizePoolTotal = pool;
+        payload.contestPlatformFeePercent = fee;
         payload.contestEndAt = new Date(contestEndAt).toISOString();
         payload.contestAudience = showContestAudience ? contestAudience : "public";
         payload.contestRules = {
@@ -247,7 +220,7 @@ export function CreateCampaignModal({
             ? suggestedHashtags.split(/[\s,]+/).filter(Boolean)
             : undefined,
           selection_criteria: selectionCriteria.trim() || undefined,
-          tiers: tiers.length ? tiers : undefined,
+          tiers: getContestTiersFromPrizePool(pool, fee),
         };
       }
 
@@ -263,11 +236,6 @@ export function CreateCampaignModal({
       setContestEndAt("");
       setSuggestedHashtags("");
       setSelectionCriteria("");
-      setTiers([
-        { rankStart: 1, rankEnd: 1, amountNgn: 300000 },
-        { rankStart: 2, rankEnd: 2, amountNgn: 225000 },
-        { rankStart: 3, rankEnd: 3, amountNgn: 180000 },
-      ]);
       onClose();
     } catch (err) {
       setError(
@@ -579,66 +547,6 @@ export function CreateCampaignModal({
                       rows={2}
                       className="w-full px-4 py-2.5 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white placeholder-slate-500 focus:border-[#0ea5e9] focus:outline-none resize-none"
                     />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <label className="block text-sm font-medium text-slate-300">
-                        Prize tiers (₦)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={addTier}
-                        className="flex items-center gap-1 text-xs text-[#0ea5e9] hover:underline"
-                      >
-                        <Plus className="w-3 h-3" /> Add tier
-                      </button>
-                    </div>
-                    <div className="space-y-2">
-                      {tiers.map((tier, i) => (
-                        <div
-                          key={i}
-                          className="flex gap-2 items-center flex-wrap"
-                        >
-                          <input
-                            type="number"
-                            min={1}
-                            value={tier.rankStart}
-                            onChange={(e) =>
-                              updateTier(i, "rankStart", parseInt(e.target.value, 10) || 1)
-                            }
-                            className="w-16 px-2 py-1.5 bg-white/[0.03] border border-white/[0.06] rounded text-white text-sm"
-                          />
-                          <span className="text-slate-500">–</span>
-                          <input
-                            type="number"
-                            min={1}
-                            value={tier.rankEnd}
-                            onChange={(e) =>
-                              updateTier(i, "rankEnd", parseInt(e.target.value, 10) || 1)
-                            }
-                            className="w-16 px-2 py-1.5 bg-white/[0.03] border border-white/[0.06] rounded text-white text-sm"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            step={1000}
-                            value={tier.amountNgn}
-                            onChange={(e) =>
-                              updateTier(i, "amountNgn", parseFloat(e.target.value) || 0)
-                            }
-                            className="flex-1 min-w-[100px] px-2 py-1.5 bg-white/[0.03] border border-white/[0.06] rounded text-white text-sm"
-                            placeholder="₦"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => removeTier(i)}
-                            className="p-1.5 text-slate-400 hover:text-red-400"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
                   </div>
                 </>
               )}

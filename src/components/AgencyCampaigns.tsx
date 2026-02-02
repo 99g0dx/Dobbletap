@@ -1,11 +1,12 @@
-import { Briefcase, FlaskConical, Plus, Send, Trophy } from "lucide-react";
-import { motion } from "motion/react";
+import { Briefcase, FlaskConical, Plus, Send, Trophy, Wallet } from "lucide-react";
+import { motion, AnimatePresence } from "motion/react";
 import { useState } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
 import type { CampaignType } from "../App";
 import { CreateCampaignModal, CreateCampaignForm } from "./CreateCampaignModal";
 import { SendOfferModal, AgencyCampaignOption } from "./SendOfferModal";
 import { ContestEntriesManager } from "./ContestEntriesManager";
+import { X } from "lucide-react";
 
 interface AgencyCampaignsProps {
   campaigns: AgencyCampaignOption[];
@@ -18,6 +19,10 @@ interface AgencyCampaignsProps {
   }) => Promise<{ ok: boolean; error?: string }>;
   onSeedDemo: () => Promise<{ ok: boolean; error?: string }>;
   onRefresh: () => void;
+  /** Balance for brand/agency wallet (send-offer gating) */
+  brandWalletBalance?: number | null;
+  /** Initiate fund: returns Paystack auth URL or null */
+  onFundWallet?: (amount: number) => Promise<string | null>;
   currency?: Currency;
   defaultBrandName?: string;
   /** When set, only these campaign types are shown (e.g. brand: sm_panel, contest only) */
@@ -38,6 +43,8 @@ export function AgencyCampaigns({
   onSendOffer,
   onSeedDemo,
   onRefresh,
+  brandWalletBalance = null,
+  onFundWallet,
   currency = "NGN",
   defaultBrandName,
   allowedCampaignTypes,
@@ -48,6 +55,10 @@ export function AgencyCampaigns({
   const [sendOfferCampaignId, setSendOfferCampaignId] = useState<string | null>(
     null,
   );
+  const [showFundModal, setShowFundModal] = useState(false);
+  const [fundAmount, setFundAmount] = useState("");
+  const [fundError, setFundError] = useState("");
+  const [funding, setFunding] = useState(false);
   const [contestManage, setContestManage] = useState<{
     campaignId: string;
     title: string;
@@ -83,23 +94,69 @@ export function AgencyCampaigns({
     }
   };
 
+  const handleFundSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFundError("");
+    const amount = Number(fundAmount);
+    if (!Number.isFinite(amount) || amount < 100) {
+      setFundError("Enter at least 100 NGN");
+      return;
+    }
+    if (!onFundWallet) return;
+    setFunding(true);
+    try {
+      const url = await onFundWallet(amount);
+      if (url) window.location.href = url;
+      else setFundError("Failed to start payment");
+    } catch {
+      setFundError("Failed to start payment");
+    } finally {
+      setFunding(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
         <div>
           <h1 className="text-2xl font-bold text-white mb-1">My Campaigns</h1>
           <p className="text-sm text-slate-400">
             Create campaigns and send offers to creators
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowCreate(true)}
-          className="px-4 py-2 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" />
-          Create Campaign
-        </button>
+        <div className="flex items-center gap-3">
+          {typeof brandWalletBalance === "number" && (
+            <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08]">
+              <Wallet className="w-5 h-5 text-slate-400" />
+              <span className="text-sm text-slate-400">Balance</span>
+              <span className="font-semibold text-white">
+                {formatCurrency(brandWalletBalance, currency)}
+              </span>
+            </div>
+          )}
+          {onFundWallet && (
+            <button
+              type="button"
+              onClick={() => {
+                setFundAmount("");
+                setFundError("");
+                setShowFundModal(true);
+              }}
+              className="px-4 py-2 rounded-lg bg-[#0ea5e9] text-white text-sm font-medium hover:bg-[#0ea5e9]/90 transition-colors inline-flex items-center gap-2"
+            >
+              <Wallet className="w-4 h-4" />
+              Fund wallet
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowCreate(true)}
+            className="px-4 py-2 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors flex items-center gap-2"
+          >
+            <Plus className="w-4 h-4" />
+            Create Campaign
+          </button>
+        </div>
       </div>
 
       {campaigns.length === 0 ? (
@@ -217,7 +274,73 @@ export function AgencyCampaigns({
         campaigns={campaigns}
         preselectedCampaignId={sendOfferCampaignId}
         onSend={onSendOffer}
+        onInsufficientBalance={onFundWallet ? () => { setShowSendOffer(false); setShowFundModal(true); } : undefined}
       />
+      <AnimatePresence>
+        {showFundModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 px-4"
+            onClick={() => !funding && setShowFundModal(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-[#0D0D0D] border border-white/[0.12] rounded-2xl max-w-sm w-full p-6"
+            >
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-semibold text-white">Fund wallet</h2>
+                <button
+                  type="button"
+                  onClick={() => !funding && setShowFundModal(false)}
+                  className="p-2 text-slate-400 hover:text-white rounded-lg"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <p className="text-sm text-slate-400 mb-4">
+                Add balance to send offers to creators. Minimum 100 NGN.
+              </p>
+              <form onSubmit={handleFundSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">Amount (NGN)</label>
+                  <input
+                    type="number"
+                    min={100}
+                    step={100}
+                    value={fundAmount}
+                    onChange={(e) => setFundAmount(e.target.value)}
+                    className="w-full px-4 py-2 rounded-lg bg-white/[0.06] border border-white/[0.1] text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-[#0ea5e9]/50"
+                    placeholder="e.g. 50000"
+                    disabled={funding}
+                  />
+                </div>
+                {fundError && <p className="text-sm text-red-400">{fundError}</p>}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => !funding && setShowFundModal(false)}
+                    className="flex-1 px-4 py-2 rounded-lg border border-white/[0.2] text-slate-300 hover:bg-white/[0.04] transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={funding}
+                    className="flex-1 px-4 py-2 rounded-lg bg-[#0ea5e9] text-white font-medium hover:bg-[#0ea5e9]/90 disabled:opacity-50 transition-colors"
+                  >
+                    {funding ? "Redirecting…" : "Continue to Paystack"}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {contestManage && (
         <ContestEntriesManager
           campaignId={contestManage.campaignId}

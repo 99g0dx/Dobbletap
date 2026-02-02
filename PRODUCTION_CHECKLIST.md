@@ -24,6 +24,9 @@ Use this list before launching the webapp to production.
   - `SUPABASE_SERVICE_ROLE_KEY`
   - `PAYSTACK_SECRET_KEY`
   - `FRONTEND_URL` (production app URL) if the function uses it.
+  - `ADMIN_EMAIL` — email of the admin account (for admin routes).
+  - `ADMIN_BAN_DURATION` (optional) — e.g. `876000h` for Auth ban duration when banning users.
+- [ ] **Admin migrations** — If using admin controls, run `20260205000000_admin_profiles_controls.sql` and `20260205000001_admin_send_offer.sql` (in order).
 - [ ] **Paystack webhook** — In Paystack Dashboard, set webhook URL to:  
   `https://<your-project-ref>.supabase.co/functions/v1/make-server-8061e72e/payments/paystack/webhook`  
   Ensure the function has `PAYSTACK_SECRET_KEY` set so signature verification succeeds.
@@ -57,6 +60,7 @@ Use this list before launching the webapp to production.
 - [ ] **Discover** — Confirm Discover shows agency and platform creators; brands/agencies can see the list.
 - [ ] **Withdraw** — Run one small real withdrawal (or test mode) and confirm Paystack and webhook update the wallet/ledger correctly.
 - [ ] **Referral** — Visit `/join/<code>`, sign up, and confirm the referral is applied and visible in the referrer’s profile.
+- [ ] **Admin** — Log in as the `ADMIN_EMAIL` account, open the admin dashboard, and test ban/unban, force logout, and send offer to confirm the service-role flow.
 
 ## 9. Optional
 

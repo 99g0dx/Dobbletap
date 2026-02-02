@@ -31,6 +31,7 @@ Run `npm run dev` to start the development server.
 - **`20260124000012_platform_demos_and_managed_creator_id`** adds 3 platform-owned demo campaigns (`created_by` NULL), `managed_creators.creator_id` (nullable FK to `creators`), and RLS so agencies can SELECT `creator_campaigns` for managed creators. Run 012 (after 011) so **Load demo offers** has platform campaigns to use.
 - **`20260124000013_agency_review_and_post_token`** adds RLS for agencies to UPDATE `creator_campaigns` (approve/request revision) and `get_or_create_post_submit_token(p_creator_campaign_id)` RPC for the Post step.
 - **`20260124000014_complete_campaign_earning_for_posted`** adds `complete_campaign_earning_for_posted(p_creator_campaign_id)` RPC. When a campaign is `posted` or `posted_verified`, the creator can call it to create a **completed** `campaign_earning` ledger entry (crediting wallet) and set status to `paid`. Idempotent. Triggers referral commission.
+- **`20260206000001_brand_wallets`** adds `brand_wallets` and `brand_wallet_ledger` (balance for agency/brand), RLS, and `get_or_create_brand_wallet(p_user_id)` RPC. **`20260206000002_send_offer_balance_check`** gates `send_offer_to_email` on brand wallet balance (insufficient balance returns error). **`20260206000003_complete_campaign_earning_internal`** adds `complete_campaign_earning_internal(p_creator_campaign_id)` for Edge function (scrape → pay); no auth check.
 - **`20260124000015_creator_profile_module`** adds **Creator Profile** module: `creator_profiles`, `creator_social_accounts`, `creator_packages` tables; RLS (own CRUD, others read when `status = 'live'`); triggers. Run before using Profile → Creator Profile (Details | Social Media | Packages) and Publish.
 - **`20260124000016_creator_packages_smm`** SMM-style Packages tab: truncates `creator_packages`; maps `creator_social_accounts.follower_range` to pricing tiers (`0–5k` … `100k+`); replaces package schema with `activity_type`, `price_base_ngn`, `price_converted`, `currency`, `is_price_fixed`. Run after 015. Creators re-add packages.
 
@@ -67,7 +68,7 @@ All amounts are in **NGN (Nigerian Naira)** unless noted.
 
 ### Edge Functions
 
-The deployable Edge Function lives in **`supabase/functions/make-server-8061e72e/`**. The app uses a single function; routes include **GET** `.../banks`, **POST** `.../referrals/apply`, **POST** `.../payments/creator-earning/complete`, **POST** `.../payments/withdraw/initiate`, **POST** `.../payments/paystack/webhook`, etc.
+The deployable Edge Function lives in **`supabase/functions/make-server-8061e72e/`**. The app uses a single function; routes include **GET** `.../banks`, **GET** `.../brand-wallet`, **POST** `.../wallet/fund`, **POST** `.../referrals/apply`, **POST** `.../payments/creator-earning/complete`, **POST** `.../payments/withdraw/initiate`, **POST** `.../payments/paystack/webhook`, **POST** `.../api/public/post/submit`, **GET** `.../api/public/post/status`, **POST** `.../api/public/post/manual-proof`, **POST** `.../api/internal/process-scrape-jobs`, etc.
 
 **The function will not show up in the Supabase Dashboard** until you deploy it via the CLI. To deploy:
 
@@ -83,8 +84,30 @@ The deployable Edge Function lives in **`supabase/functions/make-server-8061e72e
    - `SUPABASE_SERVICE_ROLE_KEY` — from Project Settings → API
    - `PAYSTACK_SECRET_KEY`
    - `FRONTEND_URL` (optional)
+   - `ADMIN_EMAIL` — email of the admin account (for admin routes; default fallback in code if unset)
+   - `ADMIN_BAN_DURATION` — ban duration for Supabase Auth when banning (e.g. `876000h`; optional)
+   - `CRON_SECRET` — (optional) secret for `POST .../api/internal/process-scrape-jobs`; if set, callers must send `Authorization: Bearer <CRON_SECRET>` or `x-internal-secret: <CRON_SECRET>`
 
 After deploy, the function appears under **Edge Functions** in the Dashboard. Use the same steps to **redeploy** when you change `supabase/functions/make-server-8061e72e/` (e.g. after adding routes).
+
+### Admin controls
+
+Schema-level guards add **profiles.status** (`active` / `banned`) and **profiles.force_logout_version**. Only the configured admin (by `ADMIN_EMAIL`) can use admin endpoints.
+
+- **Migrations:** Run **`20260205000000_admin_profiles_controls.sql`**, **`20260205000001_admin_send_offer.sql`**, and **`20260207000001_admin_send_offer_bulk.sql`** (adds `admin_send_offer_to_emails` for bulk send). Apply in filename order (e.g. `supabase db push` or SQL Editor).
+- **Edge function:** Admin routes use the same function; set **ADMIN_EMAIL** (and optionally **ADMIN_BAN_DURATION**) in Edge Function secrets. Routes:
+  - **GET** `.../admin/users` — list users (profiles with status, force_logout_version).
+  - **POST** `.../admin/users/:userId/ban` — set status to `banned`, update Auth ban, bump `force_logout_version`.
+  - **POST** `.../admin/users/:userId/unban` — set status to `active`, clear Auth ban, bump `force_logout_version`.
+  - **POST** `.../admin/users/:userId/force-logout` — bump `force_logout_version` (clients sign out on next poll).
+  - **DELETE** `.../admin/users/:userId` — delete user via Supabase Admin API.
+  - **POST** `.../admin/send-offer` — body `{ campaignId, creatorEmail, rate, deadline? }`; calls `admin_send_offer_to_email` RPC to send an offer to a creator by email without being the campaign owner.
+  - **GET** `.../admin/creators/search?q=...&platform=...&limit=30` — search creators by email, name, or platform handle (Instagram, TikTok, YouTube); returns list with platforms.
+  - **POST** `.../admin/send-offer-bulk` — body `{ campaignId, creators: [{ email }], rate, deadline? }`; calls `admin_send_offer_to_emails` RPC to send the same campaign offer to many creators.
+- **Dashboard:** Admin dashboard (`/admin`) keeps its own user/campaign data, exposes Ban / Unban / Force logout / Delete per user, and a **Send campaign** section: select a campaign (Instagram, TikTok, or YouTube), **search** creators by email or name (min 2 chars) or **import CSV** (columns `email` required, `name` optional), add creators to a list, set rate and deadline, then **Send offers** in bulk.
+- **App:** The main app loads `status` and `force_logout_version` from profiles, keeps a `forceLogoutVersionRef`, and polls every 15s; it signs the user out when the version increments or when `status` is `banned`.
+
+**Next steps:** Run the admin migrations, redeploy the Edge function, set `ADMIN_EMAIL` (and optionally `ADMIN_BAN_DURATION`), then log in as that admin and use the dashboard to test ban/unban, force logout, and send offer.
 
 ### Referral join flow
 

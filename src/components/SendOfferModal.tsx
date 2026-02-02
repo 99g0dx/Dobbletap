@@ -25,6 +25,8 @@ interface SendOfferModalProps {
     rate: number;
     deadline: string | null;
   }) => Promise<{ ok: boolean; error?: string }>;
+  /** When send fails with insufficient balance, call to open fund-wallet flow */
+  onInsufficientBalance?: () => void;
 }
 
 export function SendOfferModal({
@@ -33,6 +35,7 @@ export function SendOfferModal({
   campaigns,
   preselectedCampaignId,
   onSend,
+  onInsufficientBalance,
 }: SendOfferModalProps) {
   const [campaignId, setCampaignId] = useState(
     preselectedCampaignId || (campaigns[0]?.campaign_id ?? ""),
@@ -118,8 +121,19 @@ export function SendOfferModal({
             </div>
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
               {error && (
-                <div className="px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
-                  {error}
+                <div className="space-y-2">
+                  <div className="px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+                    {error}
+                  </div>
+                  {error.toLowerCase().includes("insufficient balance") && onInsufficientBalance && (
+                    <button
+                      type="button"
+                      onClick={onInsufficientBalance}
+                      className="text-sm text-[#0ea5e9] hover:underline"
+                    >
+                      Fund wallet
+                    </button>
+                  )}
                 </div>
               )}
               {success && (
