@@ -6,7 +6,7 @@ import {
   Trophy,
   ExternalLink,
 } from "lucide-react";
-import { Campaign, OfferData, FeedbackData } from "../App";
+import type { Campaign, OfferData, FeedbackData } from "../app-types";
 import { OfferPage } from "./OfferPage";
 import { UploadContent } from "./UploadContent";
 import { FeedbackPage } from "./FeedbackPage";
@@ -244,55 +244,68 @@ export function CampaignDetail({
                 <ArrowLeft className="w-4 h-4" />
                 Back to Campaigns
               </button>
+              {campaign.source === "dttracker" && (
+                <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
+                  Managed via DTTracker
+                </span>
+              )}
             </div>
             <div className="text-sm text-slate-500">
               {campaign.brand} • {campaign.platform}
             </div>
           </div>
         </div>
+        {campaign.source === "dttracker" && (
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pb-3 pt-0">
+            <p className="text-xs text-slate-400">
+              This execution is managed via DTTracker. Performance tracking and
+              reporting live in DTTracker.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Timeline - hide for contest (contest has its own flow) */}
       {!isContestView && (
-      <div className="border-b border-white/[0.06] bg-[#0D0D0D]/30">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          <div className="flex items-center justify-between">
-            {steps.map((step, index) => (
-              <div key={step.id} className="flex items-center flex-1">
-                <div className="flex flex-col items-center">
-                  <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${
-                      index <= stepIndex
-                        ? "bg-white text-black"
-                        : "bg-white/[0.06] text-slate-500"
-                    }`}
-                  >
-                    {index < stepIndex ? (
-                      <CheckCircle2 className="w-4 h-4" />
-                    ) : (
-                      index + 1
-                    )}
+        <div className="border-b border-white/[0.06] bg-[#0D0D0D]/30">
+          <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+            <div className="flex items-center justify-between">
+              {steps.map((step, index) => (
+                <div key={step.id} className="flex items-center flex-1">
+                  <div className="flex flex-col items-center">
+                    <div
+                      className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${
+                        index <= stepIndex
+                          ? "bg-white text-black"
+                          : "bg-white/[0.06] text-slate-500"
+                      }`}
+                    >
+                      {index < stepIndex ? (
+                        <CheckCircle2 className="w-4 h-4" />
+                      ) : (
+                        index + 1
+                      )}
+                    </div>
+                    <div
+                      className={`mt-2 text-xs font-medium ${
+                        index <= stepIndex ? "text-white" : "text-slate-500"
+                      }`}
+                    >
+                      {step.label}
+                    </div>
                   </div>
-                  <div
-                    className={`mt-2 text-xs font-medium ${
-                      index <= stepIndex ? "text-white" : "text-slate-500"
-                    }`}
-                  >
-                    {step.label}
-                  </div>
+                  {index < steps.length - 1 && (
+                    <div
+                      className={`flex-1 h-px mx-3 ${
+                        index < stepIndex ? "bg-white" : "bg-white/[0.06]"
+                      }`}
+                    />
+                  )}
                 </div>
-                {index < steps.length - 1 && (
-                  <div
-                    className={`flex-1 h-px mx-3 ${
-                      index < stepIndex ? "bg-white" : "bg-white/[0.06]"
-                    }`}
-                  />
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
-      </div>
       )}
 
       {/* Content */}
@@ -310,63 +323,99 @@ export function CampaignDetail({
               </div>
               {campaign.prizePoolTotal != null && (
                 <p className="text-slate-300 mb-2">
-                  Prize pool: {formatCurrency(campaign.prizePoolTotal, currency)}
+                  Prize pool:{" "}
+                  {formatCurrency(campaign.prizePoolTotal, currency)}
                 </p>
               )}
               {campaign.contestEndAt && (
                 <p className="text-slate-400 text-sm mb-4">
-                  Ends: {new Date(campaign.contestEndAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })}
+                  Ends:{" "}
+                  {new Date(campaign.contestEndAt).toLocaleDateString(
+                    undefined,
+                    { year: "numeric", month: "long", day: "numeric" }
+                  )}
                 </p>
               )}
               {campaign.contestAudience && (
                 <p className="text-slate-400 text-sm mb-4">
-                  Open to: {campaign.contestAudience === "fans_only" ? `${campaign.brand} community only` : "Everyone"}
+                  Open to:{" "}
+                  {campaign.contestAudience === "fans_only"
+                    ? `${campaign.brand} community only`
+                    : "Everyone"}
                 </p>
               )}
-              {campaign.contestRules?.tiers && campaign.contestRules.tiers.length > 0 && (
-                <div className="mb-4">
-                  <p className="text-slate-300 text-sm font-medium mb-2">Prize breakdown</p>
-                  <ul className="space-y-1.5 rounded-lg bg-black/20 p-3 border border-white/[0.04]">
-                    {campaign.contestRules.tiers.map((tier, i) => (
-                      <li key={i} className="flex justify-between items-center text-sm">
-                        <span className="text-slate-400">
-                          {tier.rankStart === tier.rankEnd
-                            ? `Rank #${tier.rankStart}`
-                            : `Rank #${tier.rankStart}–#${tier.rankEnd}`}
-                        </span>
-                        <span className="text-white font-medium">{formatCurrency(tier.amountNgn, currency)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              {campaign.contestRules?.tiers &&
+                campaign.contestRules.tiers.length > 0 && (
+                  <div className="mb-4">
+                    <p className="text-slate-300 text-sm font-medium mb-2">
+                      Prize breakdown
+                    </p>
+                    <ul className="space-y-1.5 rounded-lg bg-black/20 p-3 border border-white/[0.04]">
+                      {campaign.contestRules.tiers.map((tier, i) => (
+                        <li
+                          key={i}
+                          className="flex justify-between items-center text-sm"
+                        >
+                          <span className="text-slate-400">
+                            {tier.rankStart === tier.rankEnd
+                              ? `Rank #${tier.rankStart}`
+                              : `Rank #${tier.rankStart}–#${tier.rankEnd}`}
+                          </span>
+                          <span className="text-white font-medium">
+                            {formatCurrency(tier.amountNgn, currency)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               <div className="mb-4 rounded-lg bg-[#0ea5e9]/5 border border-[#0ea5e9]/20 p-4">
-                <p className="text-slate-300 text-sm font-medium mb-2">How it works</p>
+                <p className="text-slate-300 text-sm font-medium mb-2">
+                  How it works
+                </p>
                 <ul className="text-sm text-slate-400 space-y-1.5 list-disc list-inside">
                   <li>Submit your post URL by the contest end date.</li>
-                  <li>The brand reviews all entries and selects which are in the running.</li>
-                  <li>Final ranks (and prizes) are assigned by the brand and paid out after the contest ends.</li>
-                  <li>Ranking may be based on engagement, creativity, brand fit, or other criteria.</li>
+                  <li>
+                    The brand reviews all entries and selects which are in the
+                    running.
+                  </li>
+                  <li>
+                    Final ranks (and prizes) are assigned by the brand and paid
+                    out after the contest ends.
+                  </li>
+                  <li>
+                    Ranking may be based on engagement, creativity, brand fit,
+                    or other criteria.
+                  </li>
                 </ul>
                 {campaign.contestRules?.selection_criteria?.trim() ? (
                   <>
-                    <p className="text-sm text-slate-400 mt-2">See Brief below if the brand has specified.</p>
+                    <p className="text-sm text-slate-400 mt-2">
+                      See Brief below if the brand has specified.
+                    </p>
                     <div className="mt-3 pt-3 border-t border-white/[0.06]">
-                      <p className="text-slate-400 text-sm font-medium mb-1">Brief</p>
-                      <p className="text-sm text-white">{campaign.contestRules.selection_criteria.trim()}</p>
+                      <p className="text-slate-400 text-sm font-medium mb-1">
+                        Brief
+                      </p>
+                      <p className="text-sm text-white">
+                        {campaign.contestRules.selection_criteria.trim()}
+                      </p>
                     </div>
                   </>
                 ) : null}
               </div>
               {campaign.contestRules?.must_use_sound && (
-                <p className="text-slate-300 text-sm">Must use official sound.</p>
+                <p className="text-slate-300 text-sm">
+                  Must use official sound.
+                </p>
               )}
               {campaign.contestRules?.hashtags_optional !== false && (
                 <p className="text-slate-400 text-sm">Hashtags are optional.</p>
               )}
               {campaign.contestRules?.suggested_hashtags?.length ? (
                 <p className="text-slate-400 text-sm">
-                  Suggested: {campaign.contestRules.suggested_hashtags.join(" ")}
+                  Suggested:{" "}
+                  {campaign.contestRules.suggested_hashtags.join(" ")}
                 </p>
               ) : null}
             </div>
@@ -375,7 +424,9 @@ export function CampaignDetail({
               <div className="text-slate-400 py-4">Loading your entry…</div>
             ) : contestEntry ? (
               <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6">
-                <h3 className="text-base font-semibold text-white mb-2">Your entry</h3>
+                <h3 className="text-base font-semibold text-white mb-2">
+                  Your entry
+                </h3>
                 <p className="text-sm text-slate-400 mb-2">
                   Status:{" "}
                   <span
@@ -383,8 +434,8 @@ export function CampaignDetail({
                       contestEntry.status === "selected"
                         ? "text-emerald-400"
                         : contestEntry.status === "rejected"
-                          ? "text-red-400"
-                          : "text-amber-400"
+                        ? "text-red-400"
+                        : "text-amber-400"
                     }
                   >
                     {contestEntry.status.replace(/_/g, " ")}
@@ -401,18 +452,31 @@ export function CampaignDetail({
                     {contestEntry.post_url}
                   </a>
                 )}
-                {contestEnded && contestEntry.status === "selected" && contestEntry.rank != null && (
-                  <p className="text-slate-300 mt-2">Rank: #{contestEntry.rank}</p>
-                )}
+                {contestEnded &&
+                  contestEntry.status === "selected" &&
+                  contestEntry.rank != null && (
+                    <p className="text-slate-300 mt-2">
+                      Rank: #{contestEntry.rank}
+                    </p>
+                  )}
                 {contestEnded && contestEntry.status === "selected" && (
-                  <p className="text-slate-400 text-sm mt-2">Payout will be processed by the campaign manager.</p>
+                  <p className="text-slate-400 text-sm mt-2">
+                    Payout will be processed by the campaign manager.
+                  </p>
                 )}
               </div>
             ) : canSubmit ? (
-              <form onSubmit={handleSubmitContestEntry} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6 space-y-4">
-                <h3 className="text-base font-semibold text-white">Submit your entry</h3>
+              <form
+                onSubmit={handleSubmitContestEntry}
+                className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6 space-y-4"
+              >
+                <h3 className="text-base font-semibold text-white">
+                  Submit your entry
+                </h3>
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Post URL *</label>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">
+                    Post URL *
+                  </label>
                   <input
                     type="url"
                     value={contestPostUrl}
@@ -423,7 +487,9 @@ export function CampaignDetail({
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">Note (optional)</label>
+                  <label className="block text-sm font-medium text-slate-300 mb-1">
+                    Note (optional)
+                  </label>
                   <textarea
                     value={contestNote}
                     onChange={(e) => setContestNote(e.target.value)}
@@ -450,71 +516,81 @@ export function CampaignDetail({
             animate={{ opacity: 1, y: 0 }}
             className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6"
           >
-            <h3 className="text-base font-semibold text-white mb-2">SM Panel task</h3>
+            <h3 className="text-base font-semibold text-white mb-2">
+              SM Panel task
+            </h3>
             <p className="text-slate-400 text-sm mb-2">
-              Activity: {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "—"}
+              Activity:{" "}
+              {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "—"}
             </p>
-            <p className="text-slate-300 text-sm">{campaign.deliverable || "Complete the task as described."}</p>
+            <p className="text-slate-300 text-sm">
+              {campaign.deliverable || "Complete the task as described."}
+            </p>
             <p className="text-slate-400 text-sm mt-4">
-              Compensation: {formatCurrency(campaign.compensation ?? 0, currency)} (from your package tier)
+              Compensation:{" "}
+              {formatCurrency(campaign.compensation ?? 0, currency)} (from your
+              package tier)
             </p>
           </motion.div>
         ) : (
-        <motion.div
-          key={campaign.status}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3 }}
-        >
-          {campaign.status === "offered" && (
-            <OfferPage
-              data={offerData}
-              onAccept={onAccept}
-              onDecline={onDecline}
-              currency={currency}
-            />
-          )}
+          <motion.div
+            key={campaign.status}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3 }}
+          >
+            {campaign.status === "offered" && (
+              <OfferPage
+                data={offerData}
+                onAccept={onAccept}
+                onDecline={onDecline}
+                currency={currency}
+              />
+            )}
 
-          {(campaign.status === "accepted" ||
-            campaign.status === "in_draft" ||
-            (campaign.status === "needs_revision" && showReUpload)) && (
-            <UploadContent
-              campaign={{
-                id: campaign.id,
-                title: campaign.title,
-                brand: campaign.brand,
-                platform: campaign.platform,
-                status: campaign.status,
-              }}
-              version={version}
-              lastFeedback={lastFeedback}
-              onBack={onBack}
-              onSubmit={handleUploadSubmit}
-            />
-          )}
+            {(campaign.status === "accepted" ||
+              campaign.status === "in_draft" ||
+              (campaign.status === "needs_revision" && showReUpload)) && (
+              <UploadContent
+                campaign={{
+                  id: campaign.id,
+                  title: campaign.title,
+                  brand: campaign.brand,
+                  platform: campaign.platform,
+                  status: campaign.status,
+                }}
+                version={version}
+                lastFeedback={lastFeedback}
+                onBack={onBack}
+                onSubmit={handleUploadSubmit}
+              />
+            )}
 
-          {campaign.status === "needs_revision" && !showReUpload && (
-            <FeedbackPage data={feedbackData} onUpload={handleFeedbackUpload} />
-          )}
+            {campaign.status === "needs_revision" && !showReUpload && (
+              <FeedbackPage
+                data={feedbackData}
+                onUpload={handleFeedbackUpload}
+              />
+            )}
 
-          {campaign.status === "submitted" && (
-            <UnderReview onDemoApprove={onDemoApprove} />
-          )}
+            {campaign.status === "submitted" && (
+              <UnderReview onDemoApprove={onDemoApprove} />
+            )}
 
-          {campaign.status === "approved" && (
-            <PostSubmission
-              onConfirm={onPostConfirm}
-              token={postToken ?? undefined}
-              campaignId={campaign.id}
-            />
-          )}
+            {campaign.status === "approved" && (
+              <PostSubmission
+                onConfirm={onPostConfirm}
+                token={postToken ?? undefined}
+                campaignId={campaign.id}
+              />
+            )}
 
-          {(campaign.status === "posted" ||
-            campaign.status === "posted_verified" ||
-            campaign.status === "paid") && (
-            <PaymentStatus amount={campaign.rate} currency={currency} />
-          )}
-        </motion.div>
+            {(campaign.status === "posted" ||
+              campaign.status === "posted_verified" ||
+              campaign.status === "paid") && (
+              <PaymentStatus amount={campaign.rate} currency={currency} />
+            )}
+          </motion.div>
         )}
       </div>
     </div>

@@ -8,6 +8,7 @@ import {
   CreditCard,
   Bell,
   Users,
+  AlertCircle,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { BankSelector } from "./BankSelector";
@@ -31,7 +32,6 @@ interface BankAccountData {
 }
 
 interface ProfileAccountSectionsProps {
-  accountType?: "creator" | "agency" | "brand";
   profile?: ProfileData;
   bankAccount?: BankAccountData;
   draftProfile: ProfileData;
@@ -86,6 +86,9 @@ interface ProfileAccountSectionsProps {
     audience_region: string;
     gender: string;
   }) => void | Promise<void>;
+  /** From Supabase auth user.email_confirmed_at */
+  emailVerified?: boolean;
+  onResendVerificationEmail?: () => void | Promise<void>;
 }
 
 const baseInput =
@@ -93,7 +96,6 @@ const baseInput =
 const baseLabel = "block text-xs text-slate-500 mb-2";
 
 export function ProfileAccountSections({
-  accountType = "creator",
   draftProfile,
   setDraftProfile,
   draftBank,
@@ -117,9 +119,12 @@ export function ProfileAccountSections({
   userId = "",
   creatorId = "",
   onSaveCreatorProfile,
+  emailVerified,
+  onResendVerificationEmail,
 }: ProfileAccountSectionsProps) {
   const baseUrl = typeof window !== "undefined" ? window.location.origin : "";
   const referralLink = `${baseUrl}/join/${referralData.referralCode || ""}`;
+  const [resendLoading, setResendLoading] = useState(false);
 
   const [location, setLocation] = useState(creatorProfile?.location ?? "");
   const [niches, setNiches] = useState<string[]>(creatorProfile?.niches ?? []);
@@ -144,11 +149,7 @@ export function ProfileAccountSections({
     creatorProfile?.gender,
   ]);
 
-  const isCreator = accountType === "creator";
-  const isBrand = accountType === "brand";
-  const isAgency = accountType === "agency";
-  const creatorValid =
-    !isCreator || (location.trim().length > 0 && niches.length >= 1);
+  const creatorValid = location.trim().length > 0 && niches.length >= 1;
   const addNiche = (n: string) => {
     const v = n.trim();
     if (!v || niches.includes(v)) return;
@@ -243,7 +244,7 @@ export function ProfileAccountSections({
               </div>
               <div>
                 <label className={baseLabel}>
-                  {isBrand ? "Brand Name" : isAgency ? "Agency Name" : "Brand / Artist name"}
+                  Display name
                 </label>
                 <input
                   type="text"
@@ -253,7 +254,7 @@ export function ProfileAccountSections({
                   }
                   disabled={!editMode}
                   className={baseInput}
-                  placeholder={isBrand ? "Your brand name" : isAgency ? "Your agency name" : "Name shown on campaigns and to others"}
+                  placeholder="Name shown on your profile"
                 />
               </div>
               <div>
@@ -267,6 +268,40 @@ export function ProfileAccountSections({
                   disabled={!editMode}
                   className={baseInput}
                 />
+                {typeof emailVerified === "boolean" && (
+                  <div className="mt-2 flex items-center gap-2 flex-wrap">
+                    {emailVerified ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-emerald-400">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Email verified
+                      </span>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1.5 text-xs text-amber-400">
+                          <AlertCircle className="w-3.5 h-3.5" />
+                          Unverified
+                        </span>
+                        {onResendVerificationEmail && (
+                          <button
+                            type="button"
+                            disabled={resendLoading}
+                            onClick={async () => {
+                              setResendLoading(true);
+                              try {
+                                await onResendVerificationEmail();
+                              } finally {
+                                setResendLoading(false);
+                              }
+                            }}
+                            className="text-xs text-[#0ea5e9] hover:underline disabled:opacity-50"
+                          >
+                            {resendLoading ? "Sending…" : "Resend verification email"}
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
               <div>
                 <label className={baseLabel}>Phone</label>
@@ -281,8 +316,7 @@ export function ProfileAccountSections({
                 />
               </div>
             </div>
-            {isCreator && (
-              <>
+            <>
                 <div>
                   <label className={baseLabel}>
                     Location — City, Country (required)
@@ -400,7 +434,6 @@ export function ProfileAccountSections({
                   </select>
                 </div>
               </>
-            )}
           </div>
         </div>
       </motion.div>
@@ -490,7 +523,6 @@ export function ProfileAccountSections({
         </div>
       </motion.div>
 
-      {!isBrand && (
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -615,7 +647,6 @@ export function ProfileAccountSections({
           )}
         </div>
       </motion.div>
-      )}
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}

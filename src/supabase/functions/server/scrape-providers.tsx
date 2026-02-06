@@ -1,5 +1,13 @@
 /**
- * Provider abstraction for social media post scraping
+ * Provider abstraction for social media post scraping.
+ *
+ * Environment variables (set in Supabase Edge Function secrets or .env):
+ * - TIKTOK_API_KEY: TikTok Display API key for video metrics
+ * - INSTAGRAM_ACCESS_TOKEN: Instagram Graph API access token for IG Media metrics
+ * - YOUTUBE_API_KEY: YouTube Data API key for video statistics
+ *
+ * When a provider's env var is missing, scrape() returns success: false with
+ * error "Scraping not configured" so the app can show pending_scrape / Manual verification.
  */
 
 export interface PostMetrics {
@@ -28,7 +36,7 @@ export class TikTokProvider implements ScrapeProvider {
   private apiKey: string;
 
   constructor(apiKey?: string) {
-    this.apiKey = apiKey || Deno.env.get('TIKTOK_API_KEY') || '';
+    this.apiKey = apiKey || Deno.env.get("TIKTOK_API_KEY") || "";
   }
 
   async scrape(url: string): Promise<ScrapeResult> {
@@ -36,13 +44,17 @@ export class TikTokProvider implements ScrapeProvider {
       // Extract video ID from URL
       const postId = this.extractPostId(url);
       if (!postId) {
-        return { success: false, error: 'Invalid TikTok URL' };
+        return { success: false, error: "Invalid TikTok URL" };
       }
 
       // In production, call TikTok API
       // For demo, simulate API call
       if (!this.apiKey) {
-        return { success: false, error: 'TikTok API key not configured' };
+        return {
+          success: false,
+          error:
+            "Scraping not configured. Set TIKTOK_API_KEY or use manual verification.",
+        };
       }
 
       // Simulated API response - replace with actual TikTok API call
@@ -57,13 +69,13 @@ export class TikTokProvider implements ScrapeProvider {
           likes: response.diggCount || 0,
           comments: response.commentCount || 0,
           shares: response.shareCount || 0,
-          raw: response
-        }
+          raw: response,
+        },
       };
     } catch (error) {
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
       };
     }
   }
@@ -75,7 +87,7 @@ export class TikTokProvider implements ScrapeProvider {
     const patterns = [
       /tiktok\.com\/@[\w.-]+\/video\/(\d+)/,
       /tiktok\.com\/v\/(\d+)/,
-      /vm\.tiktok\.com\/([\w-]+)/
+      /vm\.tiktok\.com\/([\w-]+)/,
     ];
 
     for (const pattern of patterns) {
@@ -91,15 +103,15 @@ export class TikTokProvider implements ScrapeProvider {
     // const response = await fetch(`https://api.tiktok.com/v1/video/info/?video_id=${postId}`, {
     //   headers: { 'Authorization': `Bearer ${this.apiKey}` }
     // });
-    
+
     // For demo purposes, return simulated data
-    await new Promise(resolve => setTimeout(resolve, 500)); // Simulate API delay
-    
+    await new Promise((resolve) => setTimeout(resolve, 500)); // Simulate API delay
+
     return {
       playCount: Math.floor(Math.random() * 100000),
       diggCount: Math.floor(Math.random() * 10000),
       commentCount: Math.floor(Math.random() * 1000),
-      shareCount: Math.floor(Math.random() * 500)
+      shareCount: Math.floor(Math.random() * 500),
     };
   }
 }
@@ -111,20 +123,22 @@ export class InstagramProvider implements ScrapeProvider {
   private accessToken: string;
 
   constructor(accessToken?: string) {
-    this.accessToken = accessToken || Deno.env.get('INSTAGRAM_ACCESS_TOKEN') || '';
+    this.accessToken =
+      accessToken || Deno.env.get("INSTAGRAM_ACCESS_TOKEN") || "";
   }
 
   async scrape(url: string): Promise<ScrapeResult> {
     try {
       const postId = this.extractPostId(url);
       if (!postId) {
-        return { success: false, error: 'Invalid Instagram URL' };
+        return { success: false, error: "Invalid Instagram URL" };
       }
 
       if (!this.accessToken) {
-        return { 
-          success: false, 
-          error: 'Instagram access token not configured. Manual proof required.' 
+        return {
+          success: false,
+          error:
+            "Scraping not configured. Set INSTAGRAM_ACCESS_TOKEN or use manual verification.",
         };
       }
 
@@ -140,13 +154,13 @@ export class InstagramProvider implements ScrapeProvider {
           likes: response.like_count || 0,
           comments: response.comments_count || 0,
           shares: response.shares_count || 0,
-          raw: response
-        }
+          raw: response,
+        },
       };
     } catch (error) {
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
       };
     }
   }
@@ -157,7 +171,7 @@ export class InstagramProvider implements ScrapeProvider {
     // https://www.instagram.com/reel/ABC123/
     const patterns = [
       /instagram\.com\/p\/([\w-]+)/,
-      /instagram\.com\/reel\/([\w-]+)/
+      /instagram\.com\/reel\/([\w-]+)/,
     ];
 
     for (const pattern of patterns) {
@@ -173,15 +187,15 @@ export class InstagramProvider implements ScrapeProvider {
     // const response = await fetch(
     //   `https://graph.instagram.com/${postId}?fields=like_count,comments_count,impressions&access_token=${this.accessToken}`
     // );
-    
+
     // For demo purposes, return simulated data
-    await new Promise(resolve => setTimeout(resolve, 500)); // Simulate API delay
-    
+    await new Promise((resolve) => setTimeout(resolve, 500)); // Simulate API delay
+
     return {
       impressions: Math.floor(Math.random() * 50000),
       like_count: Math.floor(Math.random() * 5000),
       comments_count: Math.floor(Math.random() * 500),
-      shares_count: Math.floor(Math.random() * 200)
+      shares_count: Math.floor(Math.random() * 200),
     };
   }
 }
@@ -193,18 +207,22 @@ export class YouTubeProvider implements ScrapeProvider {
   private apiKey: string;
 
   constructor(apiKey?: string) {
-    this.apiKey = apiKey || Deno.env.get('YOUTUBE_API_KEY') || '';
+    this.apiKey = apiKey || Deno.env.get("YOUTUBE_API_KEY") || "";
   }
 
   async scrape(url: string): Promise<ScrapeResult> {
     try {
       const postId = this.extractPostId(url);
       if (!postId) {
-        return { success: false, error: 'Invalid YouTube URL' };
+        return { success: false, error: "Invalid YouTube URL" };
       }
 
       if (!this.apiKey) {
-        return { success: false, error: 'YouTube API key not configured' };
+        return {
+          success: false,
+          error:
+            "Scraping not configured. Set YOUTUBE_API_KEY or use manual verification.",
+        };
       }
 
       const response = await this.mockYouTubeAPI(postId);
@@ -217,13 +235,13 @@ export class YouTubeProvider implements ScrapeProvider {
           likes: response.likeCount || 0,
           comments: response.commentCount || 0,
           shares: 0, // YouTube API doesn't provide shares
-          raw: response
-        }
+          raw: response,
+        },
       };
     } catch (error) {
-      return { 
-        success: false, 
-        error: error instanceof Error ? error.message : 'Unknown error' 
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error",
       };
     }
   }
@@ -232,7 +250,7 @@ export class YouTubeProvider implements ScrapeProvider {
     const patterns = [
       /youtube\.com\/watch\?v=([\w-]+)/,
       /youtu\.be\/([\w-]+)/,
-      /youtube\.com\/shorts\/([\w-]+)/
+      /youtube\.com\/shorts\/([\w-]+)/,
     ];
 
     for (const pattern of patterns) {
@@ -244,12 +262,12 @@ export class YouTubeProvider implements ScrapeProvider {
   }
 
   private async mockYouTubeAPI(postId: string): Promise<any> {
-    await new Promise(resolve => setTimeout(resolve, 500));
-    
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
     return {
       viewCount: Math.floor(Math.random() * 200000),
       likeCount: Math.floor(Math.random() * 20000),
-      commentCount: Math.floor(Math.random() * 2000)
+      commentCount: Math.floor(Math.random() * 2000),
     };
   }
 }
@@ -259,11 +277,11 @@ export class YouTubeProvider implements ScrapeProvider {
  */
 export function getProvider(platform: string): ScrapeProvider | null {
   switch (platform.toLowerCase()) {
-    case 'tiktok':
+    case "tiktok":
       return new TikTokProvider();
-    case 'instagram':
+    case "instagram":
       return new InstagramProvider();
-    case 'youtube':
+    case "youtube":
       return new YouTubeProvider();
     default:
       return null;
@@ -274,14 +292,14 @@ export function getProvider(platform: string): ScrapeProvider | null {
  * Detect platform from URL
  */
 export function detectPlatform(url: string): string | null {
-  if (url.includes('tiktok.com') || url.includes('vm.tiktok.com')) {
-    return 'tiktok';
+  if (url.includes("tiktok.com") || url.includes("vm.tiktok.com")) {
+    return "tiktok";
   }
-  if (url.includes('instagram.com')) {
-    return 'instagram';
+  if (url.includes("instagram.com")) {
+    return "instagram";
   }
-  if (url.includes('youtube.com') || url.includes('youtu.be')) {
-    return 'youtube';
+  if (url.includes("youtube.com") || url.includes("youtu.be")) {
+    return "youtube";
   }
   return null;
 }

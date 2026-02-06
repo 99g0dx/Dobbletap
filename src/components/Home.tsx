@@ -11,7 +11,7 @@ import {
   Briefcase,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { Campaign } from "../App";
+import type { Campaign } from "../app-types";
 import { formatCurrency, Currency } from "../utils/currency";
 import { EngagementChart } from "./EngagementChart";
 
@@ -73,8 +73,14 @@ export function Home({
   onNavigateToWallet,
   currency = "NGN",
 }: HomeProps) {
+  const pageTitle = "Work Hub";
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
+      {pageTitle && (
+        <h1 className="text-2xl font-bold text-white mb-4 sm:mb-6">
+          {pageTitle}
+        </h1>
+      )}
       {/* Wallet Summary Strip */}
       <div className="mb-4 sm:mb-6 lg:mb-8 bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4 sm:p-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:gap-6">
@@ -120,72 +126,76 @@ export function Home({
 
       {/* Work Summary Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-4 sm:mb-6 lg:mb-8">
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          onClick={onViewOffers}
-          className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-3 sm:p-5 cursor-pointer hover:border-white/[0.12] transition-all group"
-        >
-          <div className="flex items-center justify-between mb-2 sm:mb-3">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-[#0ea5e9]/10 border border-[#0ea5e9]/20 flex items-center justify-center">
-              <Briefcase className="w-4 h-4 sm:w-5 sm:h-5 text-[#0ea5e9]" />
-            </div>
-            {workSummary.pendingOffers > 0 && (
-              <span className="px-1.5 sm:px-2 py-0.5 sm:py-1 bg-[#0ea5e9] text-white rounded-md text-xs font-bold">
+        <>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              onClick={onViewOffers}
+              className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-3 sm:p-5 cursor-pointer hover:border-white/[0.12] transition-all group"
+            >
+              <div className="flex items-center justify-between mb-2 sm:mb-3">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-[#0ea5e9]/10 border border-[#0ea5e9]/20 flex items-center justify-center">
+                  <Briefcase className="w-4 h-4 sm:w-5 sm:h-5 text-[#0ea5e9]" />
+                </div>
+                {workSummary.pendingOffers > 0 && (
+                  <span className="px-1.5 sm:px-2 py-0.5 sm:py-1 bg-[#0ea5e9] text-white rounded-md text-xs font-bold">
+                    {workSummary.pendingOffers}
+                  </span>
+                )}
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold text-white mb-1">
                 {workSummary.pendingOffers}
-              </span>
-            )}
-          </div>
-          <div className="text-2xl sm:text-3xl font-bold text-white mb-1">
-            {workSummary.pendingOffers}
-          </div>
-          <div className="text-xs sm:text-sm text-slate-400">
-            Pending Offers
-          </div>
-        </motion.div>
+              </div>
+              <div className="text-xs sm:text-sm text-slate-400">
+                Pending Offers
+              </div>
+            </motion.div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.05 }}
-          onClick={onViewNeedsAction}
-          className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-3 sm:p-5 cursor-pointer hover:border-white/[0.12] transition-all group"
-        >
-          <div className="flex items-center justify-between mb-2 sm:mb-3">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-              <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5 text-red-400" />
-            </div>
-            {workSummary.needsAction > 0 && (
-              <span className="px-1.5 sm:px-2 py-0.5 sm:py-1 bg-red-500 text-white rounded-md text-xs font-bold">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.05 }}
+              onClick={onViewNeedsAction}
+              className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-3 sm:p-5 cursor-pointer hover:border-white/[0.12] transition-all group"
+            >
+              <div className="flex items-center justify-between mb-2 sm:mb-3">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-red-500/10 border border-red-500/20 flex items-center justify-center">
+                  <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5 text-red-400" />
+                </div>
+                {workSummary.needsAction > 0 && (
+                  <span className="px-1.5 sm:px-2 py-0.5 sm:py-1 bg-red-500 text-white rounded-md text-xs font-bold">
+                    {workSummary.needsAction}
+                  </span>
+                )}
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold text-white mb-1">
                 {workSummary.needsAction}
-              </span>
-            )}
-          </div>
-          <div className="text-2xl sm:text-3xl font-bold text-white mb-1">
-            {workSummary.needsAction}
-          </div>
-          <div className="text-xs sm:text-sm text-slate-400">Needs Action</div>
-        </motion.div>
+              </div>
+              <div className="text-xs sm:text-sm text-slate-400">
+                Needs Action
+              </div>
+            </motion.div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1 }}
-          onClick={onViewCampaigns}
-          className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-3 sm:p-5 cursor-pointer hover:border-white/[0.12] transition-all group col-span-2 lg:col-span-1"
-        >
-          <div className="flex items-center justify-between mb-2 sm:mb-3">
-            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-              <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
-            </div>
-          </div>
-          <div className="text-2xl sm:text-3xl font-bold text-white mb-1">
-            {workSummary.activeCampaigns}
-          </div>
-          <div className="text-xs sm:text-sm text-slate-400">
-            Active Campaigns
-          </div>
-        </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.1 }}
+              onClick={onViewCampaigns}
+              className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-3 sm:p-5 cursor-pointer hover:border-white/[0.12] transition-all group col-span-2 lg:col-span-1"
+            >
+              <div className="flex items-center justify-between mb-2 sm:mb-3">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
+                  <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
+                </div>
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold text-white mb-1">
+                {workSummary.activeCampaigns}
+              </div>
+              <div className="text-xs sm:text-sm text-slate-400">
+                Active Campaigns
+              </div>
+            </motion.div>
+          </>
       </div>
 
       {/* Next Deadline Card */}
@@ -230,11 +240,15 @@ export function Home({
         <h2 className="text-base sm:text-lg font-bold text-white mb-3 sm:mb-4">
           Engagement Overview
         </h2>
-        <EngagementChart
-          data={engagementData}
-          defaultMetric="engagements"
-          defaultRange="30d"
-        />
+        {engagementData.length === 0 ? (
+          <p className="text-sm text-slate-500">No engagement data yet.</p>
+        ) : (
+          <EngagementChart
+            data={engagementData}
+            defaultMetric="engagements"
+            defaultRange="30d"
+          />
+        )}
       </motion.div>
 
       {/* Priority List */}
@@ -259,7 +273,11 @@ export function Home({
                 <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-4">
                   <div className="flex items-start gap-3 flex-1 min-w-0 w-full">
                     <div
-                      className={`w-2 h-2 rounded-full flex-shrink-0 mt-1 ${item.urgent ? "bg-red-400 animate-pulse" : "bg-amber-400"}`}
+                      className={`w-2 h-2 rounded-full flex-shrink-0 mt-1 ${
+                        item.urgent
+                          ? "bg-red-400 animate-pulse"
+                          : "bg-amber-400"
+                      }`}
                     ></div>
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-semibold text-white mb-1 break-words">

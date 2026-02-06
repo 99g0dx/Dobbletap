@@ -11,7 +11,7 @@ import {
   Send,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { Campaign, type CampaignType } from "../App";
+import type { Campaign, CampaignType } from "../app-types";
 import { useState } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
 
@@ -42,7 +42,8 @@ export function Campaigns({
   currency,
 }: CampaignsProps) {
   const [activeTab, setActiveTab] = useState<TabType>("offers");
-  const [campaignTypeFilter, setCampaignTypeFilter] = useState<CampaignTypeFilter>("all");
+  const [campaignTypeFilter, setCampaignTypeFilter] =
+    useState<CampaignTypeFilter>("all");
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState("");
 
@@ -55,13 +56,13 @@ export function Campaigns({
       "approved",
       "ready_to_post",
       "posted_submitted",
-    ].includes(c.status),
+    ].includes(c.status)
   );
   const needsAction = campaigns.filter((c) =>
-    ["needs_revision", "ready_to_post"].includes(c.status),
+    ["needs_revision", "ready_to_post"].includes(c.status)
   );
   const completed = campaigns.filter((c) =>
-    ["posted_verified", "paid"].includes(c.status),
+    ["posted_verified", "paid"].includes(c.status)
   );
 
   const getTabCampaigns = () => {
@@ -81,7 +82,9 @@ export function Campaigns({
         break;
     }
     if (campaignTypeFilter === "all") return list;
-    return list.filter((c) => (c.campaignType ?? "request") === campaignTypeFilter);
+    return list.filter(
+      (c) => (c.campaignType ?? "request") === campaignTypeFilter
+    );
   };
 
   const handleSeedDemo = async () => {
@@ -112,12 +115,24 @@ export function Campaigns({
   const getCampaignTypeBadge = (c: Campaign) => {
     const type = c.campaignType ?? "request";
     if (type === "contest") {
-      return { label: "Contest", color: "bg-amber-500/10 text-amber-400 border-amber-500/20", icon: Trophy };
+      return {
+        label: "Contest",
+        color: "bg-amber-500/10 text-amber-400 border-amber-500/20",
+        icon: Trophy,
+      };
     }
     if (type === "sm_panel") {
-      return { label: "SM Panel", color: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20", icon: MessageCircle };
+      return {
+        label: "SM Panel",
+        color: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
+        icon: MessageCircle,
+      };
     }
-    return { label: "Request", color: "bg-[#0ea5e9]/10 text-[#0ea5e9] border-[#0ea5e9]/20", icon: Send };
+    return {
+      label: "Request",
+      color: "bg-[#0ea5e9]/10 text-[#0ea5e9] border-[#0ea5e9]/20",
+      icon: Send,
+    };
   };
 
   const getCampaignAmountLabel = (c: Campaign) => {
@@ -130,7 +145,11 @@ export function Campaigns({
   const getCampaignDateLabel = (c: Campaign) => {
     if (c.campaignType === "contest" && c.contestEndAt) {
       try {
-        return new Date(c.contestEndAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+        return new Date(c.contestEndAt).toLocaleDateString(undefined, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        });
       } catch {
         return c.deadline ?? "—";
       }
@@ -139,7 +158,7 @@ export function Campaigns({
   };
 
   const getWorkInMotionStep = (
-    status: string,
+    status: string
   ): { label: string; color: string } => {
     const steps: Record<string, { label: string; color: string }> = {
       offered: {
@@ -322,13 +341,17 @@ export function Campaigns({
       {/* Campaign Inbox */}
       <div>
         <div className="flex items-center justify-between mb-4 sm:mb-6">
-          <h1 className="text-xl sm:text-2xl font-bold text-white">
-            Campaigns
-          </h1>
+          <h1 className="text-xl sm:text-2xl font-bold text-white">My Work</h1>
           <div className="text-xs sm:text-sm text-slate-500">
             {campaignTypeFilter === "all"
               ? `${campaigns.length} total`
-              : `Showing ${getTabCampaigns().length} ${campaignTypeFilter === "request" ? "request" : campaignTypeFilter === "sm_panel" ? "SM Panel" : "contest"}`}
+              : `Showing ${getTabCampaigns().length} ${
+                  campaignTypeFilter === "request"
+                    ? "request"
+                    : campaignTypeFilter === "sm_panel"
+                    ? "SM Panel"
+                    : "contest"
+                }`}
           </div>
         </div>
 
@@ -352,10 +375,10 @@ export function Campaigns({
                   ? value === "all"
                     ? "bg-white text-black"
                     : value === "contest"
-                      ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                      : value === "sm_panel"
-                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                        : "bg-[#0ea5e9]/20 text-[#0ea5e9] border border-[#0ea5e9]/30"
+                    ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                    : value === "sm_panel"
+                    ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                    : "bg-[#0ea5e9]/20 text-[#0ea5e9] border border-[#0ea5e9]/30"
                   : "bg-white/[0.06] text-slate-400 border border-white/[0.06] hover:text-slate-300 hover:border-white/[0.1]"
               }`}
             >
@@ -460,12 +483,13 @@ export function Campaigns({
                 No campaigns here
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 mb-4">
-                {activeTab === "offers" && "New offers will appear here"}
+                {activeTab === "offers" &&
+                  "No offers yet — they'll appear here when a brand sends you one."}
                 {activeTab === "active" &&
-                  "Accepted campaigns will show up here"}
+                  "Accepted campaigns will show up here."}
                 {activeTab === "needsAction" && "All caught up!"}
                 {activeTab === "completed" &&
-                  "Completed campaigns will be listed here"}
+                  "Completed campaigns will be listed here."}
               </p>
               {activeTab === "offers" && onSeedDemo && (
                 <>
@@ -518,13 +542,20 @@ export function Campaigns({
                           </div>
                         </div>
                         <div className="flex items-center gap-2 mb-2 flex-wrap">
+                          {campaign.source === "dttracker" && (
+                            <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
+                              Managed via DTTracker
+                            </span>
+                          )}
                           <span
                             className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
                           >
                             {typeBadge.label}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(campaign.platform)}`}
+                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(
+                              campaign.platform
+                            )}`}
                           >
                             {campaign.platform}
                           </span>
@@ -557,13 +588,20 @@ export function Campaigns({
                           <h3 className="text-base font-semibold text-white group-hover:text-[#0ea5e9] transition-colors truncate">
                             {campaign.title}
                           </h3>
+                          {campaign.source === "dttracker" && (
+                            <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
+                              Managed via DTTracker
+                            </span>
+                          )}
                           <span
                             className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
                           >
                             {typeBadge.label}
                           </span>
                           <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(campaign.platform)}`}
+                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(
+                              campaign.platform
+                            )}`}
                           >
                             {campaign.platform}
                           </span>
@@ -577,7 +615,9 @@ export function Campaigns({
                           <span>{campaign.brand}</span>
                           <span className="flex items-center gap-1.5">
                             <Clock className="w-3.5 h-3.5" />
-                            {campaign.campaignType === "contest" ? "Ends " : "Due "}
+                            {campaign.campaignType === "contest"
+                              ? "Ends "
+                              : "Due "}
                             {getCampaignDateLabel(campaign)}
                           </span>
                         </div>

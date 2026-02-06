@@ -1,6 +1,6 @@
 import { DollarSign, Briefcase, Clock, CheckCircle2, Upload, TrendingUp, Share2, Copy, ArrowUpRight, ExternalLink, ChevronRight, Sparkles, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Campaign } from '../App';
+import type { Campaign } from "../app-types";
 import { Button } from './Button';
 import { useState } from 'react';
 

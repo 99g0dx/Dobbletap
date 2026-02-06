@@ -5,9 +5,6 @@ import {
 import { motion } from "motion/react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ManagedCreatorsList } from "./ManagedCreatorsList";
-import { AddCreatorModal } from "./AddCreatorModal";
-import { ManageCreatorModal } from "./ManageCreatorModal";
 import { useBanks } from "../hooks/useBanks";
 import { Currency, CURRENCIES } from "../utils/currency";
 import { CreatorProfile } from "./CreatorProfile";
@@ -70,23 +67,6 @@ interface ProfileProps {
   bankAccount?: BankAccountData;
   onSaveProfile?: (data: ProfileData) => void | Promise<void>;
   onSaveBankAccount?: (data: BankAccountData) => void | Promise<void>;
-  managedCreators?: ManagedCreatorData[];
-  onAddCreator?: (data: any) => void;
-  onUpdateCreator?: (
-    creatorId: string,
-    data: Partial<ManagedCreatorData>,
-  ) => void;
-  onDeleteCreator?: (creatorId: string) => void;
-  onAddSocialAccount?: (creatorId: string, account: any) => void;
-  onUpdateSocialAccount?: (
-    creatorId: string,
-    accountId: string,
-    data: any,
-  ) => void;
-  onDeleteSocialAccount?: (creatorId: string, accountId: string) => void;
-  onManageCreator?: (creatorId: string) => void;
-  onViewCampaigns?: (creatorId: string) => void;
-  accountType?: "creator" | "agency" | "brand";
   /** Creator Profile module (creators only) */
   creatorProfile?: CreatorProfileRow | null;
   creatorSocial?: CreatorSocialRow[];
@@ -104,6 +84,9 @@ interface ProfileProps {
   onLogout?: () => void;
   onSwitchToAdmin?: () => void;
   role?: string | null;
+  /** From Supabase auth user.email_confirmed_at */
+  emailVerified?: boolean;
+  onResendVerificationEmail?: () => void | Promise<void>;
 }
 
 export function Profile({
@@ -116,16 +99,6 @@ export function Profile({
   bankAccount,
   onSaveProfile = () => { },
   onSaveBankAccount = () => { },
-  managedCreators = [],
-  onAddCreator = () => { },
-  onUpdateCreator = () => { },
-  onDeleteCreator = () => { },
-  onAddSocialAccount = () => { },
-  onUpdateSocialAccount = () => { },
-  onDeleteSocialAccount = () => { },
-  onManageCreator = () => { },
-  onViewCampaigns = () => { },
-  accountType = "creator",
   creatorProfile = null,
   creatorSocial = [],
   creatorPackages = [],
@@ -136,16 +109,13 @@ export function Profile({
   onLogout,
   onSwitchToAdmin,
   role,
+  emailVerified,
+  onResendVerificationEmail,
 }: ProfileProps) {
   const [creatorTab, setCreatorTab] = useState<"creator" | "account">(
     "account",
   );
   const [showCalculator, setShowCalculator] = useState(false);
-  const [showAddCreatorModal, setShowAddCreatorModal] = useState(false);
-  const [showManageCreatorModal, setShowManageCreatorModal] = useState(false);
-  const [selectedCreatorId, setSelectedCreatorId] = useState<string | null>(
-    null,
-  );
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
   const [editMode, setEditMode] = useState(false);
   const { banks, loading: banksLoading } = useBanks();
@@ -321,7 +291,7 @@ export function Profile({
   };
 
   /** Creators: Creator Profile | Account tabs. Agencies: single page. */
-  if (accountType === "creator") {
+  {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <h1 className="text-2xl font-bold text-white mb-6">Profile</h1>
@@ -388,7 +358,6 @@ export function Profile({
               </div>
             </div>
             <ProfileAccountSections
-              accountType="creator"
               profile={profile}
               bankAccount={bankAccount}
               draftProfile={draftProfile}
@@ -414,8 +383,10 @@ export function Profile({
               userId={userId}
               creatorId={creatorId}
               onSaveCreatorProfile={
-                accountType === "creator" ? onSaveCreatorProfile : undefined
+                onSaveCreatorProfile
               }
+              emailVerified={emailVerified}
+              onResendVerificationEmail={onResendVerificationEmail}
             />
 
             {/* Account Management Actions */}
@@ -476,7 +447,6 @@ export function Profile({
         </div>
 
         <ProfileAccountSections
-          accountType={accountType}
           profile={profile}
           bankAccount={bankAccount}
           draftProfile={draftProfile}
@@ -498,24 +468,10 @@ export function Profile({
           banks={banks}
           banksLoading={banksLoading}
           currency={currency}
+          emailVerified={emailVerified}
+          onResendVerificationEmail={onResendVerificationEmail}
         />
 
-        {/* Managed Creators (agency only) */}
-        {accountType === "agency" && (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.4 }}
-            className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
-          >
-            <ManagedCreatorsList
-              creators={managedCreators}
-              onAddCreator={() => setShowAddCreatorModal(true)}
-              onManageCreator={handleManageCreator}
-              onViewCampaigns={onViewCampaigns}
-            />
-          </motion.div>
-        )}
 
         {/* Account Management Actions */}
         <div className="pt-6 border-t border-white/[0.06] space-y-3">
@@ -540,52 +496,6 @@ export function Profile({
         </div>
       </div>
 
-      {/* Agency Modals */}
-      {accountType === "agency" && (
-        <>
-          <AddCreatorModal
-            isOpen={showAddCreatorModal}
-            onClose={() => setShowAddCreatorModal(false)}
-            onSave={(data) => {
-              onAddCreator(data);
-              setShowAddCreatorModal(false);
-            }}
-            defaultCurrency={currency}
-          />
-          <ManageCreatorModal
-            isOpen={showManageCreatorModal}
-            onClose={handleCloseManageModal}
-            creator={selectedCreator}
-            onSave={(data) => {
-              if (selectedCreatorId) {
-                onUpdateCreator(selectedCreatorId, data);
-              }
-              handleCloseManageModal();
-            }}
-            onDelete={() => {
-              if (selectedCreatorId) {
-                onDeleteCreator(selectedCreatorId);
-              }
-              handleCloseManageModal();
-            }}
-            onAddSocialAccount={(account) => {
-              if (selectedCreatorId) {
-                onAddSocialAccount(selectedCreatorId, account);
-              }
-            }}
-            onUpdateSocialAccount={(accountId, data) => {
-              if (selectedCreatorId) {
-                onUpdateSocialAccount(selectedCreatorId, accountId, data);
-              }
-            }}
-            onDeleteSocialAccount={(accountId) => {
-              if (selectedCreatorId) {
-                onDeleteSocialAccount(selectedCreatorId, accountId);
-              }
-            }}
-          />
-        </>
-      )}
     </div>
   );
 }

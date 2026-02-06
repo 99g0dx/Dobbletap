@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import type { AccountData } from "../App";
+import type { AccountData } from "../app-types";
 import logo from "figma:asset/136d294c79c3778ac95b0b1978b968aedfe25bbd.png";
 
 interface SignupAccountPageProps {
@@ -27,7 +27,7 @@ export function SignupAccountPage({
     const newErrors: Record<string, string> = {};
 
     if (!fullName.trim()) newErrors.fullName = "Full name is required";
-    if (!brandName.trim()) newErrors.brandName = "Brand / Artist name is required";
+    if (!brandName.trim()) newErrors.brandName = "Display name is required";
     if (!email.trim()) newErrors.email = "Email is required";
     else if (!/\S+@\S+\.\S+/.test(email))
       newErrors.email = "Invalid email address";
@@ -105,13 +105,13 @@ export function SignupAccountPage({
               )}
             </div>
 
-            {/* Brand / Artist name */}
+            {/* Display name */}
             <div>
               <label
                 htmlFor="brandName"
                 className="block text-sm font-medium mb-2"
               >
-                Brand / Artist name
+                Display name
               </label>
               <input
                 type="text"
@@ -119,7 +119,7 @@ export function SignupAccountPage({
                 value={brandName}
                 onChange={(e) => setBrandName(e.target.value)}
                 className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[#0ea5e9] transition-all"
-                placeholder="Name shown on campaigns and to creators"
+                placeholder="Name shown on your profile"
               />
               {errors.brandName && (
                 <p className="text-red-400 text-xs mt-1">{errors.brandName}</p>

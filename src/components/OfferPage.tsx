@@ -1,4 +1,4 @@
-import { OfferData } from '../App';
+import type { OfferData } from "../app-types";
 import { Button } from './Button';
 import { Clock, Sparkles, Check } from 'lucide-react';
 import { motion } from 'motion/react';

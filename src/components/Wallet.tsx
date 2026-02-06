@@ -6,6 +6,7 @@ import {
   TrendingUp,
   CheckCircle2,
   AlertCircle,
+  HelpCircle,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { formatCurrency, Currency } from "../utils/currency";
@@ -36,10 +37,12 @@ interface WalletProps {
     lifetime: number;
   };
   transactions: Transaction[];
+  hasMoreTransactions?: boolean;
+  onLoadMoreTransactions?: () => void | Promise<void>;
   onWithdraw: (
     amount: number,
     note?: string,
-    opts?: { test?: boolean },
+    opts?: { test?: boolean }
   ) => void | Promise<void>;
   isAuthenticated: boolean;
   currency?: Currency;
@@ -50,6 +53,8 @@ interface WalletProps {
 export function Wallet({
   balance,
   transactions,
+  hasMoreTransactions = false,
+  onLoadMoreTransactions,
   onWithdraw,
   isAuthenticated,
   currency,
@@ -115,14 +120,21 @@ export function Wallet({
       {/* Header with Withdraw Button */}
       <div className="flex items-center justify-between mb-4 sm:mb-6 lg:mb-8">
         <h1 className="text-xl sm:text-2xl font-bold text-white">Wallet</h1>
-        <button
-          onClick={() => setShowWithdrawModal(true)}
-          disabled={!isAuthenticated}
-          className="px-3 sm:px-4 py-2 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-        >
-          <ArrowUpRight className="w-4 h-4" />
-          <span className="hidden sm:inline">Withdraw</span>
-        </button>
+        <div className="flex flex-col items-end gap-1">
+          <button
+            onClick={() => setShowWithdrawModal(true)}
+            disabled={!isAuthenticated || !bankAccount}
+            className="px-3 sm:px-4 py-2 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+          >
+            <ArrowUpRight className="w-4 h-4" />
+            <span className="hidden sm:inline">Withdraw</span>
+          </button>
+          {isAuthenticated && !bankAccount && (
+            <p className="text-xs text-slate-500">
+              Add bank details in Profile to withdraw.
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Withdraw Modal */}
@@ -260,8 +272,45 @@ export function Wallet({
                 </div>
               </motion.div>
             ))}
+            {hasMoreTransactions && onLoadMoreTransactions && (
+              <div className="pt-4">
+                <button
+                  type="button"
+                  onClick={onLoadMoreTransactions}
+                  className="w-full py-3 rounded-xl border border-white/[0.12] text-sm font-medium text-slate-300 hover:text-white hover:border-white/[0.2] transition-colors"
+                >
+                  Load more
+                </button>
+              </div>
+            )}
           </div>
         )}
+      </div>
+
+      {/* Support section */}
+      <div className="mt-8 pt-6 border-t border-white/[0.06]">
+        <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-amber-500/10 flex items-center justify-center flex-shrink-0">
+              <HelpCircle className="w-5 h-5 text-amber-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-white mb-1">
+                Having trouble withdrawing?
+              </h3>
+              <p className="text-sm text-slate-400 mb-3">
+                If you have issues with withdrawals, delayed payouts, or bank
+                details, contact support and we’ll help you out.
+              </p>
+              <a
+                href="mailto:support@dobbletap.com?subject=Withdrawal%20support"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 text-white text-sm font-medium hover:bg-white/15 border border-white/10 transition-colors"
+              >
+                Contact support
+              </a>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

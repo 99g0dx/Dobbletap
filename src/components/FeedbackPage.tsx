@@ -1,4 +1,4 @@
-import { FeedbackData } from '../App';
+import type { FeedbackData } from "../app-types";
 import { Button } from './Button';
 import { AlertCircle, Upload, MessageSquare } from 'lucide-react';
 import { motion } from 'motion/react';

@@ -1,5 +1,8 @@
+/**
+ * Tactical execution stats only. No cross-campaign benchmarking.
+ * Strategic analytics live in DTTracker. Do not add a Benchmarks tab.
+ */
 import {
-  TrendingUp,
   Eye,
   Heart,
   MessageCircle,
@@ -8,9 +11,19 @@ import {
   Clock,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
 import { InsightsOverview } from "./InsightsOverview";
+
+type RangeType = "7d" | "30d" | "90d";
+
+function getCutoffDate(range: RangeType): Date {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
+  d.setDate(d.getDate() - days);
+  return d;
+}
 
 interface InsightsProps {
   stats: {
@@ -49,7 +62,9 @@ interface InsightsProps {
   currency?: Currency;
 }
 
-type TabType = "overview" | "posts" | "earnings" | "benchmarks";
+type TabType = "overview" | "posts" | "earnings";
+
+const insightsPageTitle = () => "My Performance";
 
 export function Insights({
   stats,
@@ -58,6 +73,49 @@ export function Insights({
   currency,
 }: InsightsProps) {
   const [activeTab, setActiveTab] = useState<TabType>("overview");
+  const [dateRange, setDateRange] = useState<RangeType>("30d");
+  const pageTitle = insightsPageTitle();
+
+  const cutoff = useMemo(() => getCutoffDate(dateRange), [dateRange]);
+  const filteredEngagementData = useMemo(
+    () =>
+      engagementData.filter(
+        (d) => new Date(d.date).getTime() >= cutoff.getTime()
+      ),
+    [engagementData, cutoff]
+  );
+  const filteredPosts = useMemo(
+    () =>
+      posts.filter((p) => {
+        if (p.datePosted === "—") return true;
+        const t = new Date(p.datePosted).getTime();
+        return !Number.isNaN(t) && t >= cutoff.getTime();
+      }),
+    [posts, cutoff]
+  );
+  const filteredStats = useMemo(() => {
+    const totalViews = filteredPosts.reduce((s, p) => s + p.views, 0);
+    const totalEngagements = filteredPosts.reduce(
+      (s, p) => s + p.likes + p.comments + p.shares,
+      0
+    );
+    return {
+      postsSubmitted: filteredPosts.length,
+      postsApproved: filteredPosts.filter((p) => p.paymentStatus !== "locked")
+        .length,
+      postsPublished: filteredPosts.filter((p) => p.status === "verified")
+        .length,
+      totalViews,
+      totalEngagements,
+      avgViewsPerPost: filteredPosts.length
+        ? Math.round(totalViews / filteredPosts.length)
+        : 0,
+      engagementRate:
+        totalViews > 0 ? (totalEngagements / totalViews) * 100 : 0,
+      earningsUnlocked: stats.earningsUnlocked,
+      earningsPending: stats.earningsPending,
+    };
+  }, [filteredPosts, stats.earningsUnlocked, stats.earningsPending]);
 
   const getPlatformBadge = (platform: string) => {
     const colors =
@@ -113,7 +171,24 @@ export function Insights({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <h1 className="text-2xl font-bold text-white mb-8">Insights</h1>
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+        <h1 className="text-2xl font-bold text-white">{pageTitle}</h1>
+        <div className="flex items-center gap-1 bg-white/[0.03] border border-white/[0.06] rounded-lg p-1">
+          {(["7d", "30d", "90d"] as RangeType[]).map((r) => (
+            <button
+              key={r}
+              onClick={() => setDateRange(r)}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                dateRange === r
+                  ? "bg-white/[0.08] text-white"
+                  : "text-slate-500 hover:text-slate-300"
+              }`}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Tabs */}
       <div className="flex items-center gap-2 mb-6 border-b border-white/[0.06] pb-px">
@@ -165,29 +240,14 @@ export function Insights({
             />
           )}
         </button>
-        <button
-          onClick={() => setActiveTab("benchmarks")}
-          className={`px-4 py-2.5 text-sm font-medium transition-colors relative ${
-            activeTab === "benchmarks"
-              ? "text-white"
-              : "text-slate-400 hover:text-slate-300"
-          }`}
-        >
-          Benchmarks
-          {activeTab === "benchmarks" && (
-            <motion.div
-              layoutId="insightsTab"
-              className="absolute bottom-0 left-0 right-0 h-0.5 bg-white"
-            />
-          )}
-        </button>
       </div>
 
       {/* Overview Tab */}
       {activeTab === "overview" && (
         <InsightsOverview
-          metrics={stats}
-          engagementData={engagementData}
+          metrics={filteredStats}
+          engagementData={filteredEngagementData}
+          defaultRange={dateRange}
           secondaryInsights={{
             completionRate: 85,
             avgTimeToPost: 4,
@@ -200,13 +260,13 @@ export function Insights({
       {/* Posts Tab */}
       {activeTab === "posts" && (
         <div className="space-y-3">
-          {posts.length === 0 ? (
+          {filteredPosts.length === 0 ? (
             <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-12 text-center">
               <Eye className="w-12 h-12 text-slate-600 mx-auto mb-4" />
               <p className="text-sm text-slate-400">No posts yet</p>
             </div>
           ) : (
-            posts.map((post, index) => (
+            filteredPosts.map((post, index) => (
               <motion.div
                 key={post.id}
                 initial={{ opacity: 0, y: 10 }}
@@ -289,7 +349,7 @@ export function Insights({
                 </h3>
               </div>
               <div className="text-4xl font-bold text-emerald-400 mb-2">
-                {formatCurrency(stats.earningsUnlocked, currency)}
+                {formatCurrency(filteredStats.earningsUnlocked, currency)}
               </div>
               <p className="text-xs text-slate-500">Ready to withdraw</p>
             </div>
@@ -302,27 +362,13 @@ export function Insights({
                 </h3>
               </div>
               <div className="text-4xl font-bold text-amber-400 mb-2">
-                {formatCurrency(stats.earningsPending, currency)}
+                {formatCurrency(filteredStats.earningsPending, currency)}
               </div>
               <p className="text-xs text-slate-500">
                 Awaiting post verification
               </p>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Benchmarks Tab */}
-      {activeTab === "benchmarks" && (
-        <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-8 text-center">
-          <TrendingUp className="w-12 h-12 text-slate-600 mx-auto mb-4" />
-          <h3 className="text-base font-semibold text-white mb-2">
-            Benchmarks Coming Soon
-          </h3>
-          <p className="text-sm text-slate-400">
-            Compare your performance against tier medians and get rate
-            suggestions
-          </p>
         </div>
       )}
     </div>

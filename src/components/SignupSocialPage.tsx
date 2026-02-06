@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronLeft, Plus, X } from 'lucide-react';
-import type { SocialProfile } from '../App';
+import type { SocialProfile } from "../app-types";
 import logo from 'figma:asset/136d294c79c3778ac95b0b1978b968aedfe25bbd.png';
 
 interface SignupSocialPageProps {

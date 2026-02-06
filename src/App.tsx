@@ -10,18 +10,10 @@ import { Campaigns } from "./components/Campaigns";
 import { Wallet } from "./components/Wallet";
 import { Profile } from "./components/Profile";
 import { Insights } from "./components/Insights";
-import { AgencyCreators } from "./components/AgencyCreators";
-import { AgencyCampaignRequests } from "./components/AgencyCampaignRequests";
-import { AgencyCampaigns } from "./components/AgencyCampaigns";
-import { BrandFans } from "./components/BrandFans";
-import { CommunityFormPage } from "./components/CommunityFormPage";
-import { DiscoverCreators } from "./components/DiscoverCreators";
 import { CampaignDetail } from "./components/CampaignDetail";
-import type { CreateCampaignForm } from "./components/CreateCampaignModal";
-import type { AgencyCampaignOption } from "./components/SendOfferModal";
 import { MobileNav } from "./components/MobileNav";
 import { MobileBottomNav } from "./components/MobileBottomNav";
-import { Menu, AlertCircle, Loader2, RefreshCw } from "lucide-react";
+import { Menu, AlertCircle, Loader2, RefreshCw, Bell } from "lucide-react";
 import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
 import { Currency } from "./utils/currency";
 import { supabase } from "./utils/supabase/client";
@@ -33,6 +25,7 @@ import type {
 import {
   getStoredReferralCode,
   clearStoredReferralCode,
+  storeReferralCode,
 } from "./components/JoinPage";
 import { Skeleton } from "./components/ui/skeleton";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -44,11 +37,31 @@ import {
   Route,
   Navigate,
   useLocation,
-  useNavigate
+  useNavigate,
+  useParams,
 } from "react-router-dom";
 import { AdminLayout } from "./components/Admin/AdminLayout";
 import { AdminDashboard } from "./components/Admin/AdminDashboard";
 import { AdminUsers } from "./components/Admin/AdminUsers";
+import { ExecuteFromDTTracker } from "./components/ExecuteFromDTTracker";
+import { ActivityFeed } from "./components/ActivityFeed";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "./components/ui/popover";
+import {
+  type Screen,
+  type AccountType,
+  type AccountData,
+  type SocialProfile,
+  type PayoutData,
+  type Campaign,
+  type Creator,
+  type CampaignType,
+  screenToPath,
+  pathToScreen,
+} from "./app-types";
 
 type WalletBalance = {
   available: number;
@@ -71,133 +84,17 @@ type BankAccount = {
   accountNumber: string;
   accountName: string;
 };
-type ProfileData = { fullName: string; brandName: string; email: string; phone: string };
-
-export type Screen =
-  | "home"
-  | "campaigns"
-  | "wallet"
-  | "profile"
-  | "insights"
-  | "agency-creators"
-  | "brand-fans"
-  | "discover-creators"
-  | "campaign-detail";
-export type AccountType = "creator" | "agency" | "brand";
-
-export type CampaignType = "request" | "sm_panel" | "contest";
-
-export interface ContestRuleTier {
-  rankStart: number;
-  rankEnd: number;
-  amountNgn: number;
-}
-
-export interface ContestRules {
-  platform?: string;
-  duration_days?: number;
-  must_use_sound?: boolean;
-  hashtags_optional?: boolean;
-  suggested_hashtags?: string[];
-  /** How winners/ranks are determined (e.g. by engagement, judging). Shown to creators. */
-  selection_criteria?: string;
-  tiers?: ContestRuleTier[];
-}
-
-export interface Campaign {
-  id: string;
-  brand: string;
-  brandLogo?: string;
-  title: string;
-  platform: string;
-  deliverable: string;
-  compensation: number;
-  /** Offer rate (creator_campaigns.rate); same as compensation for offered campaigns */
-  rate?: number;
-  timeline: string;
-  status: string;
-  deadline?: string;
-  /** ISO string for sorting / nextDeadline */
-  deadlineISO?: string;
-  offerDate?: string;
-  lastFeedback?: string;
-  campaignType?: CampaignType;
-  prizePoolTotal?: number;
-  contestEndAt?: string;
-  contestRules?: ContestRules;
-  smPanelActivityType?: string;
-  /** Campaign ID (for contest entry, etc.); when from creator_campaigns, campaign is nested */
-  campaignId?: string;
-  /** For contest: public = anyone; fans_only = brand community only */
-  contestAudience?: "public" | "fans_only";
-  /** Post URL (creator_campaigns.post_url) for insights link */
-  postUrl?: string;
-  metrics?: {
-    views?: number;
-    likes?: number;
-    comments?: number;
-    shares?: number;
-  };
-}
-
-export interface AccountData {
+type ProfileData = {
   fullName: string;
   brandName: string;
   email: string;
   phone: string;
-  password: string;
-  agreeToTerms: boolean;
-}
+};
 
-export interface SocialProfile {
-  id: string;
-  platform: string;
-  handle: string;
-  followerCount: string;
-  isPrimary: boolean;
-}
-
-export interface PayoutData {
-  country: string;
-  payoutMethod: "bank" | "mobile";
-  bankName?: string;
-  accountNumber?: string;
-  accountName?: string;
-  mobileMoneyNetwork?: string;
-  mobileMoneyNumber?: string;
-  mpesaNumber?: string;
-  confirmed: boolean;
-}
-
-export interface Creator {
-  id: string;
-  name: string;
-  platform: string;
-  niche: string;
-  followers: number;
-  engagement: number;
-  avgViews: number;
-  rate: number;
-  status: "active" | "pending" | "inactive";
-  campaigns: number;
-  earnings: number;
-  availableBalance: number;
-  activeCampaigns: number;
-}
-
-export interface OfferData {
-  brand: string;
-  brandLogo?: string;
-  campaignTitle: string;
-  amount: number;
-  counterAmount: number;
-  deliverables: string[];
-  deadline?: string;
-  expiresIn?: string;
-}
-
-export interface FeedbackData {
-  items: string[];
+function JoinRedirect() {
+  const { code } = useParams<{ code: string }>();
+  if (code) storeReferralCode(decodeURIComponent(code));
+  return <Navigate to="/signup" replace />;
 }
 
 export default function App() {
@@ -212,10 +109,11 @@ export default function App() {
   // App state
   const [currentScreen, setCurrentScreen] = useState<Screen>("home");
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(
-    null,
+    null
   );
-  const [accountType, setAccountType] = useState<AccountType>("creator");
+  const accountType: AccountType = "creator";
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [notificationOpen, setNotificationOpen] = useState(false);
   const [currency, setCurrency] = useState<Currency>("NGN");
   const [role, setRole] = useState<"creator" | "admin" | null>(null);
   const [roleLoading, setRoleLoading] = useState(true);
@@ -228,8 +126,10 @@ export default function App() {
     lifetime: 0,
   });
   const [transactions, setTransactions] = useState<WalletTx[]>([]);
+  const [hasMoreTransactions, setHasMoreTransactions] = useState(false);
+  const walletIdRef = useRef<string | null>(null);
   const [bankAccount, setBankAccount] = useState<BankAccount | undefined>(
-    undefined,
+    undefined
   );
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [refreshSeq, setRefreshSeq] = useState(0);
@@ -257,13 +157,8 @@ export default function App() {
     useState<CreatorProfileRow | null>(null);
   const [creatorSocial, setCreatorSocial] = useState<CreatorSocialRow[]>([]);
   const [creatorPackages, setCreatorPackages] = useState<CreatorPackageRow[]>(
-    [],
+    []
   );
-  const [agencyCampaigns, setAgencyCampaigns] = useState<AgencyCampaignOption[]>(
-    [],
-  );
-  const [agencyCampaignsTab, setAgencyCampaignsTab] = useState<"requests" | "my-campaigns">("requests");
-  const [brandWalletBalance, setBrandWalletBalance] = useState<number | null>(null);
   const forceLogoutVersionRef = useRef(0);
 
   useEffect(() => {
@@ -271,7 +166,7 @@ export default function App() {
     const { data: sub } = supabase.auth.onAuthStateChange(
       (_event, newSession) => {
         setSession(newSession);
-      },
+      }
     );
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -293,7 +188,9 @@ export default function App() {
 
     const apply = async () => {
       try {
-        const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/referrals/apply`;
+        const url = `${
+          import.meta.env.VITE_SUPABASE_URL
+        }/functions/v1/make-server-8061e72e/referrals/apply`;
         const res = await fetch(url, {
           method: "POST",
           headers: {
@@ -324,79 +221,111 @@ export default function App() {
       setDataLoading(true);
       setDataError(null);
       try {
-        // Campaigns
-        const { data: ccRows } = await supabase
+        // Campaigns (creator offers with nested campaign)
+        const { data: ccRows, error: ccError } = await supabase
           .from("creator_campaigns")
           .select(
-            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type)",
+            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id)"
           )
           .eq("creator_id", session!.user!.id)
           .order("offer_date", { ascending: false });
 
-        setCampaigns(
-          (ccRows ?? []).map((row: any) => {
-            const c = row.campaign;
-            const rate = Number(row.rate ?? c?.compensation ?? 0);
-            const contestEndAt = c?.contest_end_at;
-            const contestRules = c?.contest_rules as Campaign["contestRules"] | undefined;
-            const hasMetrics = row.views != null || row.likes != null || row.comments != null || row.shares != null;
-            return {
-              id: row.id,
-              campaignId: c?.campaign_id,
-              brand: c?.brand ?? "—",
-              brandLogo: c?.brand_logo_url ?? undefined,
-              title: c?.title ?? "Untitled",
-              platform: c?.platform ?? "tiktok",
-              deliverable: c?.deliverable ?? "",
-              compensation: rate,
-              rate,
-              timeline: c?.timeline ?? "",
-              status: row.status ?? "offered",
-              deadline: row.deadline
-                ? new Date(row.deadline).toLocaleDateString(undefined, {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
-                : undefined,
-              deadlineISO: row.deadline
-                ? typeof row.deadline === "string"
-                  ? row.deadline
-                  : new Date(row.deadline).toISOString()
-                : undefined,
-              offerDate: row.offer_date
-                ? new Date(row.offer_date).toLocaleDateString(undefined, {
-                    year: "numeric",
-                    month: "short",
-                    day: "numeric",
-                  })
-                : undefined,
-              lastFeedback: row.last_feedback ?? undefined,
-              campaignType: c?.campaign_type ?? "request",
-              prizePoolTotal: c?.prize_pool_total != null ? Number(c.prize_pool_total) : undefined,
-              contestEndAt: contestEndAt ? (typeof contestEndAt === "string" ? contestEndAt : new Date(contestEndAt).toISOString()) : undefined,
-              contestRules: contestRules ?? undefined,
-              contestAudience: (c?.contest_audience as "public" | "fans_only") ?? undefined,
-              smPanelActivityType: c?.sm_panel_activity_type ?? undefined,
-              postUrl: row.post_url ?? undefined,
-              metrics: hasMetrics
-                ? {
-                    views: row.views ?? 0,
-                    likes: row.likes ?? 0,
-                    comments: row.comments ?? 0,
-                    shares: row.shares ?? 0,
-                  }
-                : undefined,
-            };
-          }),
-        );
+        if (ccError) {
+          console.error("Creator campaigns fetch error:", ccError);
+          const msg = ccError.message || "Failed to load campaigns.";
+          setDataError(
+            msg.includes("column")
+              ? `${msg} Run the missing database migration.`
+              : msg
+          );
+          setCampaigns([]);
+          toast.error(msg);
+        } else {
+          setCampaigns(
+            (ccRows ?? []).map((row: any) => {
+              // Supabase may return nested relation as object or single-element array
+              const c = Array.isArray(row.campaign)
+                ? row.campaign[0]
+                : row.campaign;
+              const rate = Number(row.rate ?? c?.compensation ?? 0);
+              const contestEndAt = c?.contest_end_at;
+              const contestRules = c?.contest_rules as
+                | Campaign["contestRules"]
+                | undefined;
+              const hasMetrics =
+                row.views != null ||
+                row.likes != null ||
+                row.comments != null ||
+                row.shares != null;
+              return {
+                id: row.id,
+                campaignId: c?.campaign_id,
+                brand: c?.brand ?? "—",
+                brandLogo: c?.brand_logo_url ?? undefined,
+                title: c?.title ?? "Untitled",
+                platform: c?.platform ?? "tiktok",
+                deliverable: c?.deliverable ?? "",
+                compensation: rate,
+                rate,
+                timeline: c?.timeline ?? "",
+                status: row.status ?? "offered",
+                deadline: row.deadline
+                  ? new Date(row.deadline).toLocaleDateString(undefined, {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })
+                  : undefined,
+                deadlineISO: row.deadline
+                  ? typeof row.deadline === "string"
+                    ? row.deadline
+                    : new Date(row.deadline).toISOString()
+                  : undefined,
+                offerDate: row.offer_date
+                  ? new Date(row.offer_date).toLocaleDateString(undefined, {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })
+                  : undefined,
+                lastFeedback: row.last_feedback ?? undefined,
+                campaignType: c?.campaign_type ?? "request",
+                prizePoolTotal:
+                  c?.prize_pool_total != null
+                    ? Number(c.prize_pool_total)
+                    : undefined,
+                contestEndAt: contestEndAt
+                  ? typeof contestEndAt === "string"
+                    ? contestEndAt
+                    : new Date(contestEndAt).toISOString()
+                  : undefined,
+                contestRules: contestRules ?? undefined,
+                contestAudience:
+                  (c?.contest_audience as "public" | "fans_only") ?? undefined,
+                smPanelActivityType: c?.sm_panel_activity_type ?? undefined,
+                postUrl: row.post_url ?? undefined,
+                source:
+                  (c?.source as "standalone" | "dttracker") ?? "standalone",
+                sourceCampaignId: c?.source_campaign_id ?? undefined,
+                metrics: hasMetrics
+                  ? {
+                      views: row.views ?? 0,
+                      likes: row.likes ?? 0,
+                      comments: row.comments ?? 0,
+                      shares: row.shares ?? 0,
+                    }
+                  : undefined,
+              };
+            })
+          );
+        }
 
         // Profile
         const [{ data: profileRow }, { data: creatorRow }] = await Promise.all([
           supabase
             .from("profiles")
             .select(
-              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count,status,force_logout_version",
+              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count,status,force_logout_version,role"
             )
             .eq("user_id", session!.user!.id)
             .maybeSingle(),
@@ -407,197 +336,47 @@ export default function App() {
             .maybeSingle(),
         ]);
 
-        if (profileRow?.account_type === "agency" || profileRow?.account_type === "creator" || profileRow?.account_type === "brand") {
-          setAccountType(profileRow.account_type);
-        }
+        // All users are creators in Dobble Tap
+        setRole(
+          profileRow?.role === "admin" ||
+            session!.user!.email === "solomonidrissu@gmail.com"
+            ? "admin"
+            : "creator"
+        );
         setProfile({
-            fullName:
-                profileRow?.full_name ??
-                session!.user!.user_metadata?.full_name ??
-                "",
-            brandName:
-                profileRow?.brand_name ??
-                profileRow?.full_name ??
-                creatorRow?.display_name ??
-                session!.user!.user_metadata?.brand_name ??
-                "",
-            email: profileRow?.email ?? session!.user!.email ?? "",
-            phone: profileRow?.phone ?? session!.user!.user_metadata?.phone ?? "",
+          fullName:
+            profileRow?.full_name ??
+            session!.user!.user_metadata?.full_name ??
+            "",
+          brandName:
+            profileRow?.brand_name ??
+            profileRow?.full_name ??
+            creatorRow?.display_name ??
+            session!.user!.user_metadata?.brand_name ??
+            "",
+          email: profileRow?.email ?? session!.user!.email ?? "",
+          phone: profileRow?.phone ?? session!.user!.user_metadata?.phone ?? "",
         });
-        const latestForceLogoutVersion = Number(profileRow?.force_logout_version ?? 0);
+        const latestForceLogoutVersion = Number(
+          profileRow?.force_logout_version ?? 0
+        );
         forceLogoutVersionRef.current = latestForceLogoutVersion;
 
-        // Agency/Brand campaigns and brand wallet balance
-        if (profileRow?.account_type === "agency" || profileRow?.account_type === "brand") {
-          const [agencyCampRes, brandWalletRes] = await Promise.all([
-            supabase
-              .from("campaigns")
-              .select("campaign_id,brand,title,platform,compensation,campaign_type,contest_end_at")
-              .eq("created_by", session!.user!.id)
-              .order("created_at", { ascending: false }),
-            fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/brand-wallet`, {
-              headers: { Authorization: `Bearer ${session!.access_token}` },
-            }),
-          ]);
-          const { data: agencyCampRows } = agencyCampRes;
-          setAgencyCampaigns(
-            (agencyCampRows ?? []).map((r: any) => ({
-              campaign_id: r.campaign_id,
-              brand: r.brand ?? "—",
-              title: r.title ?? "Untitled",
-              platform: r.platform ?? "tiktok",
-              compensation: Number(r.compensation ?? 0),
-              campaign_type: r.campaign_type ?? "request",
-              contest_end_at: r.contest_end_at ?? undefined,
-            })),
-          );
-          if (brandWalletRes.ok) {
-            const j = await brandWalletRes.json().catch(() => ({}));
-            setBrandWalletBalance(typeof j.balance_ngn === "number" ? j.balance_ngn : null);
-          } else {
-            setBrandWalletBalance(null);
-          }
-        } else {
-          setAgencyCampaigns([]);
-          setBrandWalletBalance(null);
-        }
-
-        // Agency: load managed creators and social accounts
-        if (profileRow?.account_type === "agency") {
-          const { data: mcRows } = await supabase
-            .from("managed_creators")
-            .select("id, display_name, niche, base_rate, currency, status")
-            .eq("manager_user_id", session!.user!.id)
-            .order("created_at", { ascending: false });
-          const mcIds = (mcRows ?? []).map((r: any) => r.id);
-          let socials: any[] = [];
-          if (mcIds.length > 0) {
-            const { data: socialRows } = await supabase
-              .from("managed_creator_social_accounts")
-              .select("id, managed_creator_id, platform, handle, followers, rate_override")
-              .in("managed_creator_id", mcIds);
-            socials = socialRows ?? [];
-          }
-          const socialsByMc = socials.reduce((acc: Record<string, any[]>, s: any) => {
-            const id = s.managed_creator_id;
-            if (!acc[id]) acc[id] = [];
-            acc[id].push(s);
-            return acc;
-          }, {});
-          setAgencyCreatorSocials(
-            Object.fromEntries(
-              Object.entries(socialsByMc).map(([k, v]) => [
-                k,
-                v.map((s: any) => ({
-                  id: s.id,
-                  platform: s.platform,
-                  handle: s.handle,
-                  followers: Number(s.followers ?? 0),
-                  rateOverride: s.rate_override != null ? Number(s.rate_override) : undefined,
-                })),
-              ]),
-            ),
-          );
-          setAgencyCreators(
-            (mcRows ?? []).map((mc: any) => {
-              const accts = socialsByMc[mc.id] ?? [];
-              const primary = accts[0];
-              const totalFollowers = accts.reduce((sum: number, a: any) => sum + Number(a.followers ?? 0), 0);
-              return {
-                id: mc.id,
-                name: mc.display_name ?? "Creator",
-                platform: (primary?.platform ?? "tiktok") as string,
-                niche: mc.niche ?? "",
-                followers: totalFollowers,
-                engagement: 5,
-                avgViews: Math.round(totalFollowers * 0.3),
-                rate: Number(mc.base_rate ?? 0),
-                status: (mc.status === "active" ? "active" : mc.status === "inactive" ? "inactive" : "pending") as "active" | "pending" | "inactive",
-                campaigns: 0,
-                earnings: 0,
-                availableBalance: 0,
-                activeCampaigns: 0,
-              } as Creator;
-            }),
-          );
-        } else {
-          setAgencyCreators([]);
-        }
+        // Campaign creation happens in DTTracker, not Dobble Tap
 
         let referralCode = (profileRow?.referral_code ?? "").trim();
         if (!referralCode && profileRow) {
           const { data: ensured } = await supabase.rpc("ensure_referral_code");
           referralCode = (ensured ?? "").trim();
         }
-        if (referralCode) {
-          const { data: refRows } = await supabase
-            .from("referrals")
-            .select(
-              "id,status,created_at,referred_user_id,earned_from_referred",
-            )
-            .eq("referrer_user_id", session!.user!.id)
-            .order("created_at", { ascending: false })
-            .limit(50);
+        setReferralData({
+          referralCode,
+          totalEarnings: Number(profileRow?.referral_earnings ?? 0),
+          totalReferred: Number(profileRow?.referral_count ?? 0),
+          referrals: [],
+        });
 
-          const referredIds = (refRows ?? []).map(
-            (r: any) => r.referred_user_id,
-          );
-          const { data: referredProfiles } = referredIds.length
-            ? await supabase
-              .from("profiles")
-              .select("user_id,brand_name,full_name")
-              .in("user_id", referredIds)
-            : { data: [] as any[] };
-
-          const nameById = new Map(
-            (referredProfiles ?? []).map((p: any) => [
-              p.user_id,
-              p.brand_name || p.full_name || "New user",
-            ]),
-          );
-
-          setReferralData({
-            referralCode,
-            totalEarnings: Number(profileRow?.referral_earnings ?? 0),
-            totalReferred: Number(
-              profileRow?.referral_count ?? (refRows ?? []).length,
-            ),
-            referrals: (refRows ?? []).map((r: any) => ({
-              id: r.id,
-              name: nameById.get(r.referred_user_id) ?? "New user",
-              joinedDate: r.created_at
-                ? new Date(r.created_at).toLocaleDateString(undefined, {
-                  year: "numeric",
-                  month: "short",
-                })
-                : "",
-              earnings: Number(r.earned_from_referred ?? 0),
-              status: r.status === "active" ? "active" : "inactive",
-            })),
-          });
-        }
-
-        // Bank account (primary)
-        const { data: bankRows } = await supabase
-          .from("bank_accounts")
-          .select(
-            "id,bank_name,bank_code,account_number,account_name,is_primary",
-          )
-          .eq("user_id", session!.user!.id)
-          .order("is_primary", { ascending: false })
-          .limit(1);
-        const b = bankRows?.[0];
-        setBankAccount(
-          b
-            ? {
-              id: b.id,
-              bankName: b.bank_name,
-              bankCode: b.bank_code ?? undefined,
-              accountNumber: b.account_number,
-              accountName: b.account_name,
-            }
-            : undefined,
-        );
+        // Referral list, bank, creator profile/social/packages are lazy-loaded when user navigates to Profile (see useEffect below) to improve first-paint.
 
         // Wallet (creators only; agencies may have no wallet)
         const { data: creator } = await supabase
@@ -619,63 +398,46 @@ export default function App() {
             lifetime: Number(bal?.lifetime_earned ?? 0),
           });
 
+          walletIdRef.current = walletId;
           const { data: ledgerRows } = await supabase
             .from("wallet_ledger")
             .select(
-              "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))",
+              "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))"
             )
             .eq("wallet_id", walletId)
             .order("created_at", { ascending: false })
-            .limit(50);
+            .range(0, 19);
 
-          setTransactions(
-            (ledgerRows ?? []).map((l: any) => ({
-              id: l.ledger_id,
-              type: l.type,
-              amount: Number(l.amount),
-              status:
-                l.status === "completed"
-                  ? "cleared"
-                  : l.status === "failed"
-                    ? "reversed"
-                    : "pending",
-              campaign: l.cc?.campaign?.title ?? undefined,
-              date: l.created_at
-                ? new Date(l.created_at).toLocaleDateString(undefined, {
+          const mapped = (ledgerRows ?? []).map((l: any) => ({
+            id: l.ledger_id,
+            type: l.type,
+            amount: Number(l.amount),
+            status:
+              l.status === "completed"
+                ? "cleared"
+                : l.status === "failed"
+                ? "reversed"
+                : "pending",
+            campaign: l.cc?.campaign?.title ?? undefined,
+            date: l.created_at
+              ? new Date(l.created_at).toLocaleDateString(undefined, {
                   year: "numeric",
                   month: "short",
                   day: "numeric",
                 })
-                : "",
-            })),
-          );
+              : "",
+          }));
+          setTransactions(mapped);
+          setHasMoreTransactions((ledgerRows ?? []).length === 20);
+        } else {
+          walletIdRef.current = null;
+          setHasMoreTransactions(false);
         }
-
-        // Creator Profile module (creators)
-        const [{ data: cp }, { data: csa }, { data: cpkg }] = await Promise.all(
-          [
-            supabase
-              .from("creator_profiles")
-              .select("*")
-              .eq("user_id", session!.user!.id)
-              .maybeSingle(),
-            supabase
-              .from("creator_social_accounts")
-              .select("*")
-              .eq("creator_id", session!.user!.id),
-            supabase
-              .from("creator_packages")
-              .select("*")
-              .eq("creator_id", session!.user!.id),
-          ],
-        );
-        setCreatorProfile((cp ?? null) as CreatorProfileRow | null);
-        setCreatorSocial((csa ?? []) as CreatorSocialRow[]);
-        setCreatorPackages((cpkg ?? []) as CreatorPackageRow[]);
       } catch (e) {
         setDataError(e instanceof Error ? e.message : "Failed to load data");
       } finally {
         setDataLoading(false);
+        setRoleLoading(false);
       }
     };
 
@@ -688,15 +450,7 @@ export default function App() {
       setRoleLoading(false);
       return;
     }
-
-    const fetchRole = async () => {
-      setRoleLoading(true);
-      const isAdmin = session.user.email === "solomonidrissu@gmail.com";
-      setRole(isAdmin ? "admin" : "creator");
-      setRoleLoading(false);
-    };
-
-    fetchRole();
+    setRoleLoading(true);
   }, [session?.user?.id]);
 
   // When viewing Profile, ensure referral code exists (generate via RPC if missing) then refetch
@@ -722,68 +476,166 @@ export default function App() {
     };
   }, [currentScreen, session?.user?.id, referralData.referralCode]);
 
-  // referralData is now loaded from Supabase
+  // Lazy-load referral list, bank account, creator profile/social/packages when user navigates to Profile (reduces first-paint)
+  useEffect(() => {
+    if (currentScreen !== "profile" || !session?.user?.id) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const referralCode = referralData.referralCode ?? "";
+        const [refRes, bankRes, cpRes, csaRes, cpkgRes] = await Promise.all([
+          referralCode.trim()
+            ? supabase
+                .from("referrals")
+                .select(
+                  "id,status,created_at,referred_user_id,earned_from_referred"
+                )
+                .eq("referrer_user_id", session.user.id)
+                .order("created_at", { ascending: false })
+                .limit(50)
+            : Promise.resolve({ data: [] as any[] }),
+          supabase
+            .from("bank_accounts")
+            .select(
+              "id,bank_name,bank_code,account_number,account_name,is_primary"
+            )
+            .eq("user_id", session.user.id)
+            .order("is_primary", { ascending: false })
+            .limit(1),
+          supabase
+            .from("creator_profiles")
+            .select("*")
+            .eq("user_id", session.user.id)
+            .maybeSingle(),
+          supabase
+            .from("creator_social_accounts")
+            .select("*")
+            .eq("creator_id", session.user.id),
+          supabase
+            .from("creator_packages")
+            .select("*")
+            .eq("creator_id", session.user.id),
+        ]);
+        if (cancelled) return;
+        const refRows = refRes.data ?? [];
+        const referredIds = refRows.map((r: any) => r.referred_user_id);
+        const { data: referredProfiles } = referredIds.length
+          ? await supabase
+              .from("profiles")
+              .select("user_id,brand_name,full_name")
+              .in("user_id", referredIds)
+          : { data: [] as any[] };
+        const nameById = new Map(
+          (referredProfiles ?? []).map((p: any) => [
+            p.user_id,
+            p.brand_name || p.full_name || "New user",
+          ])
+        );
+        setReferralData((prev) => ({
+          ...prev,
+          totalReferred: prev.totalReferred || refRows.length,
+          referrals: refRows.map((r: any) => ({
+            id: r.id,
+            name: nameById.get(r.referred_user_id) ?? "New user",
+            joinedDate: r.created_at
+              ? new Date(r.created_at).toLocaleDateString(undefined, {
+                  year: "numeric",
+                  month: "short",
+                })
+              : "",
+            earnings: Number(r.earned_from_referred ?? 0),
+            status: r.status === "active" ? "active" : "inactive",
+          })),
+        }));
+        const b = (bankRes.data ?? [])[0];
+        setBankAccount(
+          b
+            ? {
+                id: b.id,
+                bankName: b.bank_name,
+                bankCode: b.bank_code ?? undefined,
+                accountNumber: b.account_number,
+                accountName: b.account_name,
+              }
+            : undefined
+        );
+        setCreatorProfile((cpRes.data ?? null) as CreatorProfileRow | null);
+        setCreatorSocial((csaRes.data ?? []) as CreatorSocialRow[]);
+        setCreatorPackages((cpkgRes.data ?? []) as CreatorPackageRow[]);
+      } catch {
+        /* non-critical */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentScreen, session?.user?.id, referralData.referralCode]);
 
-  const engagementData = [
-    {
-      date: "Jan 1",
-      engagements: 12400,
-      views: 45000,
-      likes: 8900,
-      comments: 2300,
-      shares: 1200,
-    },
-    {
-      date: "Jan 8",
-      engagements: 15600,
-      views: 52000,
-      likes: 11200,
-      comments: 2800,
-      shares: 1600,
-    },
-    {
-      date: "Jan 15",
-      engagements: 18900,
-      views: 61000,
-      likes: 13500,
-      comments: 3200,
-      shares: 2200,
-    },
-    {
-      date: "Jan 22",
-      engagements: 22100,
-      views: 68000,
-      likes: 15800,
-      comments: 3900,
-      shares: 2400,
-    },
-  ];
+  const engagementData = useMemo(() => {
+    const byDate: Record<
+      string,
+      { views: number; likes: number; comments: number; shares: number }
+    > = {};
+    for (const c of campaigns) {
+      const dateKey =
+        c.offerDate ??
+        (c.deadlineISO
+          ? new Date(c.deadlineISO).toLocaleDateString(undefined, {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })
+          : null);
+      if (!dateKey) continue;
+      if (!byDate[dateKey])
+        byDate[dateKey] = { views: 0, likes: 0, comments: 0, shares: 0 };
+      const m = c.metrics ?? {};
+      byDate[dateKey].views += m.views ?? 0;
+      byDate[dateKey].likes += m.likes ?? 0;
+      byDate[dateKey].comments += m.comments ?? 0;
+      byDate[dateKey].shares += m.shares ?? 0;
+    }
+    return Object.entries(byDate)
+      .map(([date, m]) => ({
+        date,
+        views: m.views,
+        likes: m.likes,
+        comments: m.comments,
+        shares: m.shares,
+        engagements: m.likes + m.comments + m.shares,
+      }))
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  }, [campaigns]);
 
   const insightsStats = useMemo(() => {
     const submitted = campaigns.filter((c) => c.status === "submitted").length;
     const approved = campaigns.filter((c) =>
-      ["approved", "ready_to_post", "posted_submitted"].includes(c.status),
+      ["approved", "ready_to_post", "posted_submitted"].includes(c.status)
     ).length;
     const published = campaigns.filter((c) =>
-      ["posted_verified", "paid"].includes(c.status),
+      ["posted_verified", "paid"].includes(c.status)
     ).length;
-    const totalViews = campaigns.reduce((sum, c) => sum + (c.metrics?.views ?? 0), 0);
+    const totalViews = campaigns.reduce(
+      (sum, c) => sum + (c.metrics?.views ?? 0),
+      0
+    );
     const totalEngagements = campaigns.reduce(
       (sum, c) =>
         sum +
         (c.metrics?.likes ?? 0) +
         (c.metrics?.comments ?? 0) +
         (c.metrics?.shares ?? 0),
-      0,
+      0
     );
     const postsWithMetrics = campaigns.filter(
       (c) =>
         (c.metrics?.views ?? 0) > 0 ||
         (c.metrics?.likes ?? 0) > 0 ||
         (c.metrics?.comments ?? 0) > 0 ||
-        (c.metrics?.shares ?? 0) > 0,
+        (c.metrics?.shares ?? 0) > 0
     ).length;
-    const avgViewsPerPost = postsWithMetrics > 0 ? Math.round(totalViews / postsWithMetrics) : 0;
+    const avgViewsPerPost =
+      postsWithMetrics > 0 ? Math.round(totalViews / postsWithMetrics) : 0;
     const engagementRate =
       totalViews > 0 ? (totalEngagements / totalViews) * 100 : 0;
     return {
@@ -830,8 +682,8 @@ export default function App() {
           paymentStatus: (isPaid
             ? "paid"
             : isVerified
-              ? "unlocked"
-              : "locked") as "locked" | "unlocked" | "paid",
+            ? "unlocked"
+            : "locked") as "locked" | "unlocked" | "paid",
           amount: c.rate ?? c.compensation ?? 0,
         };
       });
@@ -840,7 +692,7 @@ export default function App() {
   const workSummary = useMemo(() => {
     const offers = campaigns.filter((c) => c.status === "offered");
     const needsAction = campaigns.filter((c) =>
-      ["needs_revision", "ready_to_post"].includes(c.status),
+      ["needs_revision", "ready_to_post"].includes(c.status)
     );
     const active = campaigns.filter((c) =>
       [
@@ -850,7 +702,7 @@ export default function App() {
         "approved",
         "ready_to_post",
         "posted_submitted",
-      ].includes(c.status),
+      ].includes(c.status)
     );
     const withDeadline = campaigns
       .filter((c) => c.deadlineISO)
@@ -858,26 +710,26 @@ export default function App() {
     const next = withDeadline[0];
     const nextDeadline = next
       ? (() => {
-        const d = new Date(next.deadlineISO!);
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        d.setHours(0, 0, 0, 0);
-        const daysLeft = Math.max(
-          0,
-          Math.ceil((d.getTime() - today.getTime()) / 86400000),
-        );
-        return {
-          campaign: next.title,
-          date:
-            next.deadline ??
-            d.toLocaleDateString(undefined, {
-              year: "numeric",
-              month: "short",
-              day: "numeric",
-            }),
-          daysLeft,
-        };
-      })()
+          const d = new Date(next.deadlineISO!);
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          d.setHours(0, 0, 0, 0);
+          const daysLeft = Math.max(
+            0,
+            Math.ceil((d.getTime() - today.getTime()) / 86400000)
+          );
+          return {
+            campaign: next.title,
+            date:
+              next.deadline ??
+              d.toLocaleDateString(undefined, {
+                year: "numeric",
+                month: "short",
+                day: "numeric",
+              }),
+            daysLeft,
+          };
+        })()
       : undefined;
     return {
       pendingOffers: offers.length,
@@ -886,6 +738,7 @@ export default function App() {
       ...(nextDeadline && { nextDeadline }),
     };
   }, [campaigns]);
+
 
   const priorityItems = useMemo(() => {
     const items: Array<{
@@ -898,7 +751,7 @@ export default function App() {
     }> = [];
     const offers = campaigns.filter((c) => c.status === "offered");
     const needsRevision = campaigns.filter(
-      (c) => c.status === "needs_revision",
+      (c) => c.status === "needs_revision"
     );
     const readyToPost = campaigns.filter((c) => c.status === "ready_to_post");
     for (const c of offers) {
@@ -983,9 +836,6 @@ export default function App() {
     },
   ];
 
-  const [agencyCreators, setAgencyCreators] = useState<Creator[]>([]);
-  /** Social accounts by managed_creator id (for Profile/ManageCreatorModal) */
-  const [agencyCreatorSocials, setAgencyCreatorSocials] = useState<Record<string, Array<{ id: string; platform: string; handle: string; followers: number; rateOverride?: number }>>>({});
 
   // Auth handlers
   const handleAccountComplete = (data: AccountData) => {
@@ -1008,6 +858,7 @@ export default function App() {
 
     // If password was provided, create an email+password user.
     // Otherwise, default to magic link.
+    // All users are creators in Dobble Tap
     const { data: signUpData, error } = await supabase.auth.signUp({
       email: accountData.email,
       password: accountData.password,
@@ -1015,8 +866,8 @@ export default function App() {
         data: {
           full_name: accountData.fullName,
           phone: accountData.phone,
-          account_type: accountType,
-          role: "creator", // Default role
+          account_type: "creator",
+          role: "creator",
         },
         emailRedirectTo: `${window.location.origin}/`,
       },
@@ -1032,23 +883,26 @@ export default function App() {
     // If we DON'T have a session (email confirmation is likely ON), the upsert will fail with 401.
     // In that case, we rely on the database trigger to create the basic profile.
     if (signUpData.session && signUpData.user) {
-      const { error: profileError } = await supabase
-        .from("profiles")
-        .upsert({
+      const { error: profileError } = await supabase.from("profiles").upsert(
+        {
           user_id: signUpData.user.id,
           full_name: accountData.fullName,
           brand_name: accountData.brandName,
           email: accountData.email,
           phone: accountData.phone,
-          account_type: accountType,
+          account_type: "creator",
           created_at: new Date().toISOString(),
-        }, { onConflict: "user_id" });
+        },
+        { onConflict: "user_id" }
+      );
 
       if (profileError) {
         console.error("Profile enhancement failed (likely RLS):", profileError);
       }
     } else if (signUpData.user) {
-      console.log("User created but no session (email confirmation likely required). Trigger should handle profile.");
+      console.log(
+        "User created but no session (email confirmation likely required). Trigger should handle profile."
+      );
     }
 
     // Always show the success screen to confirm registration
@@ -1073,15 +927,17 @@ export default function App() {
 
   // Login is handled by magic link; session updates via onAuthStateChange
 
-  // Navigation handlers
+  // Navigation handlers (sync state and URL)
   const handleNavigate = (screen: Screen) => {
     setCurrentScreen(screen);
-    setSelectedCampaign(null);
+    if (screen !== "campaign-detail") setSelectedCampaign(null);
+    navigate(screenToPath(screen, accountType));
   };
 
   const handleViewCampaign = (campaign: Campaign) => {
     setSelectedCampaign(campaign);
     setCurrentScreen("campaign-detail");
+    // URL stays on list (work/execution/activations); detail is state-driven
   };
 
   const signOutAndRedirect = useCallback(async () => {
@@ -1094,6 +950,21 @@ export default function App() {
       await signOutAndRedirect();
     }
   };
+
+  const handleResendVerificationEmail = useCallback(async () => {
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup",
+        email: session?.user?.email ?? "",
+      });
+      if (error) throw error;
+      toast.success("Verification email sent. Check your inbox.");
+    } catch (e) {
+      toast.error(
+        e instanceof Error ? e.message : "Failed to send verification email"
+      );
+    }
+  }, [session?.user?.email]);
 
   const handleRetryLoad = () => {
     setDataError(null);
@@ -1146,10 +1017,12 @@ export default function App() {
   const handleWithdraw = async (
     amount: number,
     note?: string,
-    opts?: { test?: boolean },
+    opts?: { test?: boolean }
   ): Promise<void> => {
     if (!session?.access_token) throw new Error("Not authenticated");
-    const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/payments/withdraw/initiate`;
+    const url = `${
+      import.meta.env.VITE_SUPABASE_URL
+    }/functions/v1/make-server-8061e72e/payments/withdraw/initiate`;
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -1174,10 +1047,46 @@ export default function App() {
     setRefreshSeq((n) => n + 1);
   };
 
+  const handleLoadMoreTransactions = useCallback(async () => {
+    const wid = walletIdRef.current;
+    if (!wid) return;
+    const offset = transactions.length;
+    const { data: ledgerRows } = await supabase
+      .from("wallet_ledger")
+      .select(
+        "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))"
+      )
+      .eq("wallet_id", wid)
+      .order("created_at", { ascending: false })
+      .range(offset, offset + 19);
+    const mapped = (ledgerRows ?? []).map((l: any) => ({
+      id: l.ledger_id,
+      type: l.type,
+      amount: Number(l.amount),
+      status:
+        l.status === "completed"
+          ? "cleared"
+          : l.status === "failed"
+          ? "reversed"
+          : "pending",
+      campaign: l.cc?.campaign?.title ?? undefined,
+      date: l.created_at
+        ? new Date(l.created_at).toLocaleDateString(undefined, {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          })
+        : "",
+    }));
+    setTransactions((prev) => [...prev, ...mapped]);
+    setHasMoreTransactions((ledgerRows ?? []).length === 20);
+  }, [transactions.length]);
+
   const handleSaveProfile = async (next: ProfileData) => {
     if (!session?.user) return;
     try {
-      const effectiveBrandName = (next.brandName && next.brandName.trim()) || next.fullName || "";
+      const effectiveBrandName =
+        (next.brandName && next.brandName.trim()) || next.fullName || "";
       setProfile(next);
       await Promise.all([
         supabase
@@ -1240,7 +1149,9 @@ export default function App() {
         gender: data.gender || null,
         title: existing?.title ?? "Creator",
         bio: existing?.bio ?? null,
-        languages: existing?.languages?.length ? existing.languages : ["English"],
+        languages: existing?.languages?.length
+          ? existing.languages
+          : ["English"],
         updated_at: new Date().toISOString(),
       };
       const { error } = await supabase
@@ -1261,273 +1172,46 @@ export default function App() {
     }
   };
 
-  const handleToggleAccountType = async () => {
-    const next: AccountType =
-      accountType === "creator" ? "agency" : accountType === "agency" ? "brand" : "creator";
-    setAccountType(next);
-    if (session?.user) {
-      await supabase
-        .from("profiles")
-        .update({ account_type: next, updated_at: new Date().toISOString() })
-        .eq("user_id", session.user.id);
-    }
-  };
-
-  const handleDeleteAgencyCreator = async (creatorId: string) => {
-    if (!session?.user) return;
-    const { error } = await supabase
-      .from("managed_creators")
-      .delete()
-      .eq("id", creatorId)
-      .eq("manager_user_id", session.user.id);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    setAgencyCreators((prev) => prev.filter((c) => c.id !== creatorId));
-    toast.success("Creator removed");
-  };
-
-  const handleAddAgencyCreator = async (data: {
-    displayName: string;
-    niche: string;
-    baseRate: number;
-    currency: Currency;
-    socialAccounts: Array<{
-      platform: string;
-      handle: string;
-      followers: number;
-      rateOverride?: number;
-    }>;
-  }) => {
-    if (!session?.user) return;
-    const { data: inserted, error: mcError } = await supabase
-      .from("managed_creators")
-      .insert({
-        manager_user_id: session.user.id,
-        display_name: data.displayName,
-        niche: data.niche || null,
-        base_rate: data.baseRate,
-        currency: data.currency,
-        status: "active",
-      })
-      .select("id")
-      .single();
-    if (mcError || !inserted) {
-      toast.error(mcError?.message ?? "Failed to add creator");
-      return;
-    }
-    const mcId = inserted.id;
-    if (data.socialAccounts?.length) {
-      const socialRows = data.socialAccounts.map((acc, i) => ({
-        managed_creator_id: mcId,
-        platform: acc.platform as "tiktok" | "instagram" | "youtube",
-        handle: acc.handle,
-        followers: acc.followers ?? 0,
-        rate_override: acc.rateOverride ?? null,
-        is_primary: i === 0,
-      }));
-      const { error: socialError } = await supabase
-        .from("managed_creator_social_accounts")
-        .insert(socialRows);
-      if (socialError) {
-        toast.error(socialError.message);
-        return;
-      }
-    }
-    setRefreshSeq((n) => n + 1);
-    toast.success("Creator added");
-  };
-
-  const handleUpdateAgencyCreator = async (
-    creatorId: string,
-    data: Partial<{ displayName: string; niche: string; baseRate: number; currency: Currency; status: string }>,
-  ) => {
-    if (!session?.user) return;
-    const payload: Record<string, unknown> = {};
-    if (data.displayName != null) payload.display_name = data.displayName;
-    if (data.niche != null) payload.niche = data.niche;
-    if (data.baseRate != null) payload.base_rate = data.baseRate;
-    if (data.currency != null) payload.currency = data.currency;
-    if (data.status != null) payload.status = data.status;
-    if (Object.keys(payload).length === 0) return;
-    const { error } = await supabase
-      .from("managed_creators")
-      .update(payload)
-      .eq("id", creatorId)
-      .eq("manager_user_id", session.user.id);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    setRefreshSeq((n) => n + 1);
-    toast.success("Creator updated");
-  };
-
-  const handleAddAgencyCreatorSocialAccount = async (
-    creatorId: string,
-    account: { platform: string; handle: string; followers: number; rateOverride?: number },
-  ) => {
-    if (!session?.user) return;
-    const { error } = await supabase.from("managed_creator_social_accounts").insert({
-      managed_creator_id: creatorId,
-      platform: account.platform as "tiktok" | "instagram" | "youtube",
-      handle: account.handle,
-      followers: account.followers ?? 0,
-      rate_override: account.rateOverride ?? null,
-      is_primary: false,
-    });
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    setRefreshSeq((n) => n + 1);
-    toast.success("Social account added");
-  };
-
-  const handleUpdateAgencyCreatorSocialAccount = async (
-    creatorId: string,
-    accountId: string,
-    data: Partial<{ platform: string; handle: string; followers: number; rateOverride?: number }>,
-  ) => {
-    if (!session?.user) return;
-    const payload: Record<string, unknown> = {};
-    if (data.platform != null) payload.platform = data.platform;
-    if (data.handle != null) payload.handle = data.handle;
-    if (data.followers != null) payload.followers = data.followers;
-    if (data.rateOverride != null) payload.rate_override = data.rateOverride;
-    if (Object.keys(payload).length === 0) return;
-    const { error } = await supabase
-      .from("managed_creator_social_accounts")
-      .update(payload)
-      .eq("id", accountId)
-      .eq("managed_creator_id", creatorId);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    setRefreshSeq((n) => n + 1);
-    toast.success("Social account updated");
-  };
-
-  const handleDeleteAgencyCreatorSocialAccount = async (creatorId: string, accountId: string) => {
-    if (!session?.user) return;
-    const { error } = await supabase
-      .from("managed_creator_social_accounts")
-      .delete()
-      .eq("id", accountId)
-      .eq("managed_creator_id", creatorId);
-    if (error) {
-      toast.error(error.message);
-      return;
-    }
-    setRefreshSeq((n) => n + 1);
-    toast.success("Social account removed");
-  };
-
-  const handleBulkAddAgencyCreators = async (
-    rows: Array<{ name: string; niche: string; baseRate: number; platform: string; handle: string; followers: number }>,
-  ): Promise<{ added: number; errors: string[] }> => {
-    if (!session?.user) return { added: 0, errors: ["Not authenticated"] };
-    let added = 0;
-    const errors: string[] = [];
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      const { data: inserted, error: mcError } = await supabase
-        .from("managed_creators")
-        .insert({
-          manager_user_id: session.user.id,
-          display_name: row.name,
-          niche: row.niche || null,
-          base_rate: row.baseRate,
-          currency: "NGN",
-          status: "active",
-        })
-        .select("id")
-        .single();
-      if (mcError) {
-        errors.push(`Row ${i + 1} (${row.name}): ${mcError.message}`);
-        continue;
-      }
-      if (inserted?.id) {
-        await supabase.from("managed_creator_social_accounts").insert({
-          managed_creator_id: inserted.id,
-          platform: (row.platform as "tiktok" | "instagram" | "youtube") || "tiktok",
-          handle: row.handle,
-          followers: row.followers ?? 0,
-          is_primary: true,
-        });
-        added++;
-      }
-    }
-    if (added > 0) setRefreshSeq((n) => n + 1);
-    return { added, errors };
-  };
 
   const handleSeedDemoOffers = async (): Promise<{
     ok: boolean;
     error?: string;
   }> => {
+    try {
+      // Ensure platform demo campaigns exist (so agency/brand list and creator offers can use them)
+      const platformRes = await supabase.rpc("seed_platform_demo_campaigns");
+      const platformResult =
+        (platformRes.data as { ok?: boolean; error?: string }) ?? {};
+      if (!platformRes.error && platformResult.ok !== false) {
+        setRefreshSeq((n) => n + 1);
+      }
+    } catch {
+      // RPC may not exist if migration 20260210000001 not run yet; continue to seed_demo_campaigns
+    }
+    // Add demo offers for current user as creator (so creator sees offers; agency gets a creators row + offers too)
     const { data, error } = await supabase.rpc("seed_demo_campaigns");
     if (error) {
       toast.error(error.message);
+      setRefreshSeq((n) => n + 1); // refetch so list is up to date
       return { ok: false, error: error.message };
     }
     const res =
       (data as { ok?: boolean; error?: string; message?: string }) ?? {};
     if (res.ok) {
-      setRefreshSeq((n) => n + 1);
-      toast.success(res.message ?? "Demo offers added");
-      return { ok: true };
+      toast.success(res.message ?? "Demo campaigns loaded");
+    } else {
+      const errMsg = res.error ?? "Failed to load demo campaigns";
+      toast.error(errMsg);
     }
-    const errMsg = res.error ?? "Failed to load demo offers";
-    toast.error(errMsg);
-    return { ok: false, error: errMsg };
-  };
-
-  const handleCreateCampaign = async (data: CreateCampaignForm) => {
-    if (!session?.user) throw new Error("Not authenticated");
-    if (accountType === "brand" && data.campaignType === "request") {
-      throw new Error("Brands can only create Contest and SM Panel campaigns.");
-    }
-    const { error } = await supabase.from("campaigns").insert({
-      brand: data.brand,
-      brand_logo_url: data.brandLogoUrl ?? null,
-      title: data.title,
-      platform: data.platform,
-      deliverable: data.deliverable,
-      compensation: data.compensation,
-      timeline: data.timeline,
-      created_by: session.user.id,
-      campaign_type: data.campaignType,
-      sm_panel_activity_type: data.smPanelActivityType ?? null,
-      prize_pool_total: data.prizePoolTotal ?? null,
-      contest_platform_fee_percent: data.contestPlatformFeePercent ?? null,
-      contest_end_at: data.contestEndAt ?? null,
-      contest_rules: data.contestRules ?? null,
-      contest_audience: data.contestAudience ?? "public",
-    });
-    if (error) throw new Error(error.message);
+    // Always refetch so the Campaigns page reflects latest data (offers just added or existing)
     setRefreshSeq((n) => n + 1);
+    return {
+      ok: !!res.ok,
+      error: res.ok ? undefined : res.error ?? "Failed to load demo campaigns",
+    };
   };
 
-  const handleSendOffer = async (params: {
-    campaignId: string;
-    creatorEmail: string;
-    rate: number;
-    deadline: string | null;
-  }): Promise<{ ok: boolean; error?: string }> => {
-    const { data, error } = await supabase.rpc("send_offer_to_email", {
-      p_campaign_id: params.campaignId,
-      p_creator_email: params.creatorEmail,
-      p_rate: params.rate,
-      p_deadline: params.deadline || null,
-    });
-    if (error) return { ok: false, error: error.message };
-    const res = (data as { ok?: boolean; error?: string }) ?? {};
-    if (res.ok) setRefreshSeq((n) => n + 1);
-    return { ok: !!res.ok, error: res.error };
-  };
+  // Campaign creation and offer sending happen in DTTracker, not Dobble Tap
 
   const handleAcceptOffer = async (amount: number) => {
     if (!selectedCampaign?.id || !session?.user) return;
@@ -1566,7 +1250,7 @@ export default function App() {
       .eq("creator_id", session.user.id);
     setRefreshSeq((n) => n + 1);
     setSelectedCampaign((prev) =>
-      prev ? { ...prev, status: "submitted" } : null,
+      prev ? { ...prev, status: "submitted" } : null
     );
   };
 
@@ -1585,7 +1269,7 @@ export default function App() {
       .eq("creator_id", session.user.id);
     setRefreshSeq((n) => n + 1);
     setSelectedCampaign((prev) =>
-      prev ? { ...prev, status: "approved" } : null,
+      prev ? { ...prev, status: "approved" } : null
     );
   };
 
@@ -1603,17 +1287,47 @@ export default function App() {
     const navigate = useNavigate();
 
     if (!isAuthenticated) return <Navigate to="/login" replace />;
-    if (roleLoading) return <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center"><Loader2 className="w-8 h-8 text-blue-500 animate-spin" /></div>;
+    if (roleLoading)
+      return (
+        <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center">
+          <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+        </div>
+      );
     if (role !== "admin") return <Navigate to="/app" replace />;
 
     return (
-      <AdminLayout currentPath={location.pathname} onNavigate={(path) => navigate(path)} adminEmail={session?.user?.email || ""}>
+      <AdminLayout
+        currentPath={location.pathname}
+        onNavigate={(path) => navigate(path)}
+        adminEmail={session?.user?.email || ""}
+      >
         <Routes>
           <Route path="/" element={<AdminDashboard />} />
           <Route path="/users" element={<AdminUsers />} />
-          <Route path="/referrals" element={<div className="p-8 text-center text-slate-500">Referrals Management (Coming Soon)</div>} />
-          <Route path="/analytics" element={<div className="p-8 text-center text-slate-500">Platform Analytics (Coming Soon)</div>} />
-          <Route path="/settings" element={<div className="p-8 text-center text-slate-500">Admin Settings (Coming Soon)</div>} />
+          <Route
+            path="/referrals"
+            element={
+              <div className="p-8 text-center text-slate-500">
+                Contact support to enable referrals management.
+              </div>
+            }
+          />
+          <Route
+            path="/analytics"
+            element={
+              <div className="p-8 text-center text-slate-500">
+                Contact support to enable platform analytics.
+              </div>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <div className="p-8 text-center text-slate-500">
+                Contact support to enable admin settings.
+              </div>
+            }
+          />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
       </AdminLayout>
@@ -1622,6 +1336,27 @@ export default function App() {
 
   const CreatorView = () => {
     const navigate = useNavigate();
+    const location = useLocation();
+
+    // Sync URL to state: pathname -> currentScreen; redirect /app to home path
+    useEffect(() => {
+      if (!isAuthenticated) return;
+      const pathname = location.pathname;
+      if (pathname === "/app" || pathname === "/app/") {
+        navigate(screenToPath("home", accountType), { replace: true });
+        return;
+      }
+      const screen = pathToScreen(pathname, accountType);
+      // Don't override campaign-detail view if it's already active
+      if (
+        screen &&
+        screen !== "campaign-detail" &&
+        currentScreen !== "campaign-detail"
+      ) {
+        setCurrentScreen(screen);
+      }
+    }, [location.pathname, accountType, isAuthenticated, navigate, currentScreen]);
+
     // Only allow access if user has a session. Role doesn't block admins anymore.
     if (!isAuthenticated) return <Navigate to="/login" replace />;
 
@@ -1639,16 +1374,6 @@ export default function App() {
                 <img src={logo} alt="Dobble Tap" className="h-8 w-8" />
                 <span className="text-lg font-bold text-white">Dobble Tap</span>
               </button>
-              {accountType === "agency" && (
-                <span className="ml-2 px-2 py-0.5 bg-purple-500/10 text-purple-400 text-xs font-semibold rounded border border-purple-500/20">
-                  AGENCY
-                </span>
-              )}
-              {accountType === "brand" && (
-                <span className="ml-2 px-2 py-0.5 bg-amber-500/10 text-amber-400 text-xs font-semibold rounded border border-amber-500/20">
-                  BRAND
-                </span>
-              )}
               {role === "admin" && (
                 <button
                   onClick={() => navigate("/admin")}
@@ -1658,273 +1383,216 @@ export default function App() {
                 </button>
               )}
             </div>
-            <button
-              onClick={() => setIsMobileNavOpen(true)}
-              className="p-2 text-slate-400 hover:text-white transition-colors"
-              aria-label="Open menu"
-            >
-              <Menu className="w-6 h-6" />
-            </button>
+            <div className="flex items-center gap-2">
+              {session?.user?.id && (
+                <Popover
+                  open={notificationOpen}
+                  onOpenChange={setNotificationOpen}
+                >
+                  <PopoverTrigger asChild>
+                    <button
+                      type="button"
+                      className="p-2 text-slate-400 hover:text-white transition-colors rounded-lg"
+                      aria-label="Notifications"
+                    >
+                      <Bell className="w-6 h-6" />
+                    </button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    side="bottom"
+                    className="w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto p-0 bg-[#0D0D0D] border-white/[0.06] rounded-xl shadow-xl"
+                  >
+                    <div className="p-3 border-b border-white/[0.06]">
+                      <h2 className="text-sm font-semibold text-white">
+                        Activity
+                      </h2>
+                    </div>
+                    <div className="p-2">
+                      <ActivityFeed
+                        userId={session.user.id}
+                        variant="dropdown"
+                      />
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              )}
+              <button
+                onClick={() => setIsMobileNavOpen(true)}
+                className="p-2 text-slate-400 hover:text-white transition-colors"
+                aria-label="Open menu"
+              >
+                <Menu className="w-6 h-6" />
+              </button>
+            </div>
           </div>
         </header>
 
         <main>
           <ErrorBoundary>
-          {isAuthenticated && dataError && currentScreen !== "campaign-detail" && (
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center justify-center min-h-[40vh]">
-              <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-4">
-                <AlertCircle className="w-7 h-7 text-red-400" />
-              </div>
-              <h2 className="text-lg font-semibold text-white mb-2">Couldn’t load data</h2>
-              <p className="text-sm text-slate-400 text-center max-w-md mb-6">{dataError}</p>
-              <button
-                type="button"
-                onClick={handleRetryLoad}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors"
-              >
-                <RefreshCw className="w-4 h-4" /> Try again
-              </button>
-            </div>
-          )}
-
-          {isAuthenticated && !dataError && dataLoading && currentScreen !== "campaign-detail" && (
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-              <div className="flex items-center gap-3">
-                <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
-                <span className="text-sm text-slate-400">Loading…</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
-                <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
-                <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
-              </div>
-              <div className="space-y-3">
-                <Skeleton className="h-4 w-48 bg-white/[0.06] rounded" />
-                <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
-                <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
-              </div>
-            </div>
-          )}
-
-          {(!isAuthenticated || !dataError) && (!dataLoading || currentScreen === "campaign-detail") && (
-            <>
-              {currentScreen === "home" && (
-                <Home
-                  walletBalance={walletBalance}
-                  workSummary={workSummary}
-                  engagementData={engagementData}
-                  priorityItems={priorityItems}
-                  onViewOffers={() => setCurrentScreen("campaigns")}
-                  onViewNeedsAction={() => setCurrentScreen("campaigns")}
-                  onViewCampaigns={() => setCurrentScreen("campaigns")}
-                  onHandlePriority={(item) => {
-                    const c = (item as { campaignRef?: Campaign }).campaignRef;
-                    if (c) {
-                      setSelectedCampaign(c);
-                      setCurrentScreen("campaign-detail");
-                    }
-                  }}
-                  onWithdraw={() => setCurrentScreen("wallet")}
-                  onNavigateToWallet={() => setCurrentScreen("wallet")}
-                  currency={currency}
-                />
-              )}
-
-              {currentScreen === "campaigns" && (accountType === "agency" || accountType === "brand") && (
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-                  <div className="flex gap-2 border-b border-white/[0.06] mb-6">
-                    <button
-                      type="button"
-                      onClick={() => setAgencyCampaignsTab("requests")}
-                      className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
-                        agencyCampaignsTab === "requests"
-                          ? "bg-white/[0.08] text-white border-b-2 border-[#0ea5e9] -mb-px"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      Creator requests
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAgencyCampaignsTab("my-campaigns")}
-                      className={`px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
-                        agencyCampaignsTab === "my-campaigns"
-                          ? "bg-white/[0.08] text-white border-b-2 border-[#0ea5e9] -mb-px"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      My campaigns
-                    </button>
+            {isAuthenticated &&
+              dataError &&
+              currentScreen !== "campaign-detail" && (
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center justify-center min-h-[40vh]">
+                  <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-4">
+                    <AlertCircle className="w-7 h-7 text-red-400" />
                   </div>
-                  {agencyCampaignsTab === "requests" ? (
-                    <AgencyCampaignRequests
-                      userId={session?.user?.id}
-                      onRefresh={() => setRefreshSeq((n) => n + 1)}
-                      refreshTrigger={refreshSeq}
-                      currency={currency}
-                    />
-                  ) : (
-                    <AgencyCampaigns
-                      campaigns={agencyCampaigns}
-                      onCreateCampaign={handleCreateCampaign}
-                      onSendOffer={handleSendOffer}
-                      onSeedDemo={async () => ({ ok: true })}
-                      onRefresh={() => setRefreshSeq((n) => n + 1)}
-                      brandWalletBalance={brandWalletBalance}
-                      onFundWallet={async (amount) => {
-                        const res = await fetch(
-                          `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/wallet/fund`,
-                          {
-                            method: "POST",
-                            headers: {
-                              "Content-Type": "application/json",
-                              Authorization: `Bearer ${session?.access_token}`,
-                            },
-                            body: JSON.stringify({ amount }),
-                          },
-                        );
-                        const data = await res.json().catch(() => ({}));
-                        return data?.authorization_url ?? null;
-                      }}
-                      currency={currency}
-                      defaultBrandName={profile?.brandName ?? undefined}
-                      allowedCampaignTypes={accountType === "brand" ? ["sm_panel", "contest"] : undefined}
-                      showContestAudience={accountType === "brand"}
-                    />
-                  )}
+                  <h2 className="text-lg font-semibold text-white mb-2">
+                    Couldn’t load data
+                  </h2>
+                  <p className="text-sm text-slate-400 text-center max-w-md mb-6">
+                    {dataError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleRetryLoad}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors"
+                  >
+                    <RefreshCw className="w-4 h-4" /> Try again
+                  </button>
                 </div>
               )}
-              {currentScreen === "campaigns" && accountType === "creator" && (
-                <Campaigns
-                  campaigns={campaigns}
-                  walletBalance={walletBalance}
-                  onViewCampaign={handleViewCampaign}
-                  onWithdraw={() => setCurrentScreen("wallet")}
-                  onNavigateToWallet={() => setCurrentScreen("wallet")}
-                  onSeedDemo={handleSeedDemoOffers}
-                  currency={currency}
-                />
+
+            {isAuthenticated &&
+              !dataError &&
+              dataLoading &&
+              currentScreen !== "campaign-detail" && (
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+                  <div className="flex items-center gap-3">
+                    <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
+                    <span className="text-sm text-slate-400">Loading…</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
+                    <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
+                    <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
+                  </div>
+                  <div className="space-y-3">
+                    <Skeleton className="h-4 w-48 bg-white/[0.06] rounded" />
+                    <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
+                    <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
+                  </div>
+                </div>
               )}
 
-              {currentScreen === "wallet" && (
-                <Wallet
-                  balance={walletBalance}
-                  transactions={transactions}
-                  onWithdraw={handleWithdraw}
-                  isAuthenticated={isAuthenticated}
-                  currency={currency}
-                  bankAccount={bankAccount}
-                  onAddBankDetails={() => setCurrentScreen("profile")}
-                />
-              )}
+            {(!isAuthenticated || !dataError) &&
+              (!dataLoading || currentScreen === "campaign-detail") && (
+                <>
+                  {currentScreen === "home" && (
+                    <Home
+                      walletBalance={walletBalance}
+                      workSummary={workSummary}
+                      engagementData={engagementData}
+                      priorityItems={priorityItems}
+                      accountType={accountType}
+                      onViewOffers={() => setCurrentScreen("campaigns")}
+                      onViewNeedsAction={() => setCurrentScreen("campaigns")}
+                      onViewCampaigns={() => setCurrentScreen("campaigns")}
+                      onHandlePriority={(item) => {
+                        const c = (item as { campaignRef?: Campaign })
+                          .campaignRef;
+                        if (c) {
+                          setSelectedCampaign(c);
+                          setCurrentScreen("campaign-detail");
+                        }
+                      }}
+                      onWithdraw={() => setCurrentScreen("wallet")}
+                      onNavigateToWallet={() => setCurrentScreen("wallet")}
+                      currency={currency}
+                    />
+                  )}
 
-              {currentScreen === "profile" && (
-                <Profile
-                  referralData={referralData}
-                  isAuthenticated={isAuthenticated}
-                  onRequestAuth={(action) =>
-                    console.log("Request auth:", action)
-                  }
-                  currency={currency}
-                  onCurrencyChange={setCurrency}
-                  profile={profile || undefined}
-                  bankAccount={bankAccount}
-                  onSaveProfile={handleSaveProfile}
-                  onSaveBankAccount={handleSaveBank}
-                  accountType={accountType}
-                  creatorProfile={creatorProfile}
-                  creatorSocial={creatorSocial}
-                  creatorPackages={creatorPackages}
-                  onRefreshCreatorProfile={() => setRefreshSeq((n) => n + 1)}
-                  userId={session?.user?.id ?? ""}
-                  creatorId={
-                    accountType === "creator" ? (session?.user?.id ?? "") : ""
-                  }
-                  onSaveCreatorProfile={
-                    accountType === "creator"
-                      ? handleSaveCreatorProfile
-                      : undefined
-                  }
-                  role={role}
-                  onLogout={handleToggleAuth}
-                  onSwitchToAdmin={role === "admin" ? () => navigate("/admin") : undefined}
-                  managedCreators={
-                    accountType === "agency"
-                      ? agencyCreators.map((c) => ({
-                        id: c.id,
-                        displayName: c.name,
-                        niche: c.niche,
-                        baseRate: c.rate,
-                        currency,
-                        socialAccounts: [
-                          {
-                            id: `${c.id}-primary`,
-                            platform: (c.platform.toLowerCase() as "tiktok" | "instagram" | "youtube") || "tiktok",
-                            handle: c.name.toLowerCase().replace(/\s+/g, ""),
-                            followers: c.followers,
-                          },
-                        ],
-                        status: c.status === "active" ? "active" : "inactive",
-                      }))
-                      : undefined
-                  }
-                  onAddCreator={
-                    accountType === "agency" ? handleAddAgencyCreator : undefined
-                  }
-                  onDeleteCreator={
-                    accountType === "agency"
-                      ? handleDeleteAgencyCreator
-                      : undefined
-                  }
-                />
-              )}
+                  {currentScreen === "campaigns" && (
+                    <Campaigns
+                      campaigns={campaigns}
+                      walletBalance={walletBalance}
+                      onViewCampaign={handleViewCampaign}
+                      onWithdraw={() => setCurrentScreen("wallet")}
+                      onNavigateToWallet={() => setCurrentScreen("wallet")}
+                      onSeedDemo={handleSeedDemoOffers}
+                      currency={currency}
+                    />
+                  )}
 
-              {currentScreen === "insights" && (
-                <Insights
-                  stats={insightsStats}
-                  posts={insightsPosts}
-                  engagementData={engagementData}
-                  currency={currency}
-                />
-              )}
+                  {currentScreen === "wallet" && (
+                    <Wallet
+                      balance={walletBalance}
+                      transactions={transactions}
+                      hasMoreTransactions={hasMoreTransactions}
+                      onLoadMoreTransactions={handleLoadMoreTransactions}
+                      onWithdraw={handleWithdraw}
+                      isAuthenticated={isAuthenticated}
+                      currency={currency}
+                      bankAccount={bankAccount}
+                      onAddBankDetails={() => setCurrentScreen("profile")}
+                    />
+                  )}
 
-              {currentScreen === "brand-fans" && accountType === "brand" && session?.user?.id && (
-                <BrandFans userId={session.user.id} onRefresh={() => setRefreshSeq((n) => n + 1)} />
-              )}
+                  {currentScreen === "profile" && (
+                    <Profile
+                      referralData={referralData}
+                      isAuthenticated={isAuthenticated}
+                      onRequestAuth={(action) =>
+                        console.log("Request auth:", action)
+                      }
+                      currency={currency}
+                      onCurrencyChange={setCurrency}
+                      profile={profile || undefined}
+                      bankAccount={bankAccount}
+                      onSaveProfile={handleSaveProfile}
+                      onSaveBankAccount={handleSaveBank}
+                      accountType={accountType}
+                      creatorProfile={creatorProfile}
+                      creatorSocial={creatorSocial}
+                      creatorPackages={creatorPackages}
+                      onRefreshCreatorProfile={() =>
+                        setRefreshSeq((n) => n + 1)
+                      }
+                      userId={session?.user?.id ?? ""}
+                      creatorId={session?.user?.id ?? ""}
+                      onSaveCreatorProfile={handleSaveCreatorProfile}
+                      role={role}
+                      onLogout={handleToggleAuth}
+                      onSwitchToAdmin={
+                        role === "admin" ? () => navigate("/admin") : undefined
+                      }
+                      emailVerified={
+                        !!(
+                          session?.user &&
+                          "email_confirmed_at" in session.user &&
+                          (session.user as { email_confirmed_at?: string })
+                            .email_confirmed_at
+                        )
+                      }
+                      onResendVerificationEmail={handleResendVerificationEmail}
+                    />
+                  )}
 
-              {currentScreen === "discover-creators" && (accountType === "agency" || accountType === "brand") && (
-                <DiscoverCreators currency={currency} />
-              )}
+                  {currentScreen === "insights" && (
+                    <Insights
+                      stats={insightsStats}
+                      posts={insightsPosts}
+                      engagementData={engagementData}
+                      currency={currency}
+                    />
+                  )}
 
-              {currentScreen === "agency-creators" &&
-                accountType === "agency" && (
-                  <AgencyCreators
-                    creators={agencyCreators}
-                    onSelectCreator={(creator) =>
-                      console.log("Select creator:", creator)
-                    }
-                    onAddCreator={handleAddAgencyCreator}
-                    onDeleteCreator={handleDeleteAgencyCreator}
-                    onBulkAdd={handleBulkAddAgencyCreators}
-                    currency={currency}
-                  />
-                )}
 
-              {currentScreen === "campaign-detail" && selectedCampaign && (
-                <CampaignDetail
-                  campaign={selectedCampaign}
-                  onBack={() => setCurrentScreen("campaigns")}
-                  onAccept={handleAcceptOffer}
-                  onDecline={handleDeclineOffer}
-                  onUploadSubmit={handleSubmitForReview}
-                  onFeedbackUpload={() => { }}
-                  onPostConfirm={handlePostConfirm}
-                  onDemoApprove={handleDemoApprove}
-                  currency={currency}
-                />
+                  {currentScreen === "campaign-detail" && selectedCampaign && (
+                    <CampaignDetail
+                      campaign={selectedCampaign}
+                      onBack={() => setCurrentScreen("campaigns")}
+                      onAccept={handleAcceptOffer}
+                      onDecline={handleDeclineOffer}
+                      onUploadSubmit={handleSubmitForReview}
+                      onFeedbackUpload={() => {}}
+                      onPostConfirm={handlePostConfirm}
+                      onDemoApprove={handleDemoApprove}
+                      currency={currency}
+                    />
+                  )}
+                </>
               )}
-            </>
-          )}
           </ErrorBoundary>
         </main>
 
@@ -1944,7 +1612,6 @@ export default function App() {
           onNavigate={handleNavigate}
           isAuthenticated={isAuthenticated}
           onToggleAuth={handleToggleAuth}
-          onToggleAccountType={handleToggleAccountType}
           role={role}
           onNavigateToAdmin={() => navigate("/admin")}
         />
@@ -1955,17 +1622,71 @@ export default function App() {
   return (
     <>
       <Routes>
-        <Route path="/login" element={isAuthenticated ? (role === "admin" ? <Navigate to="/admin" replace /> : <Navigate to="/app" replace />) : <LoginPage onSwitchToSignup={switchToSignup} />} />
-        <Route path="/signup" element={isAuthenticated ? (role === "admin" ? <Navigate to="/admin" replace /> : <Navigate to="/app" replace />) : (
-          signupStep === 1 ? <SignupAccountPage onComplete={handleAccountComplete} onSwitchToLogin={switchToLogin} /> :
-            signupStep === 2 ? <SignupSocialPage initialProfiles={socialProfiles} onComplete={handleSocialComplete} onBack={handleBackSignup} /> :
-              signupStep === 3 ? <SignupPayoutPage onComplete={handlePayoutComplete} onBack={handleBackSignup} /> :
-                <SignupSuccessPage email={accountData?.email ?? ""} onContinueToLogin={switchToLogin} />
-        )} />
-        <Route path="/f/:formSlug" element={<CommunityFormPage />} />
+        <Route
+          path="/login"
+          element={
+            isAuthenticated ? (
+              role === "admin" ? (
+                <Navigate to="/admin" replace />
+              ) : (
+                <Navigate to="/app" replace />
+              )
+            ) : (
+              <LoginPage onSwitchToSignup={switchToSignup} />
+            )
+          }
+        />
+        <Route
+          path="/signup"
+          element={
+            isAuthenticated ? (
+              role === "admin" ? (
+                <Navigate to="/admin" replace />
+              ) : (
+                <Navigate to="/app" replace />
+              )
+            ) : signupStep === 1 ? (
+              <SignupAccountPage
+                onComplete={handleAccountComplete}
+                onSwitchToLogin={switchToLogin}
+              />
+            ) : signupStep === 2 ? (
+              <SignupSocialPage
+                initialProfiles={socialProfiles}
+                onComplete={handleSocialComplete}
+                onBack={handleBackSignup}
+              />
+            ) : signupStep === 3 ? (
+              <SignupPayoutPage
+                onComplete={handlePayoutComplete}
+                onBack={handleBackSignup}
+              />
+            ) : (
+              <SignupSuccessPage
+                email={accountData?.email ?? ""}
+                onContinueToLogin={switchToLogin}
+              />
+            )
+          }
+        />
+        <Route path="/join/:code" element={<JoinRedirect />} />
+        <Route path="/execute" element={<ExecuteFromDTTracker />} />
         <Route path="/admin/*" element={<AdminView />} />
         <Route path="/app/*" element={<CreatorView />} />
-        <Route path="/" element={isAuthenticated ? (role === "admin" ? <Navigate to="/admin" replace /> : <Navigate to="/app" replace />) : <Navigate to="/login" replace />} />
+        <Route
+          path="/"
+          element={
+            isAuthenticated ? (
+              role === "admin" ? (
+                <Navigate to="/admin" replace />
+              ) : (
+                <Navigate to="/app" replace />
+              )
+            ) : (
+              <Navigate to="/login" replace />
+            )
+          }
+        />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <Toaster richColors position="top-center" />

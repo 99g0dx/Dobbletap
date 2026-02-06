@@ -14,10 +14,18 @@ export interface ContestPricingResult {
   forCreatorsNgn: number;
   currency: "NGN";
   /** Example tier breakdown (1st, 2nd, 3rd, 4th–5th, 6th–10th) for display */
-  suggestedTiers: { rankStart: number; rankEnd: number; amountNgn: number; label: string }[];
+  suggestedTiers: {
+    rankStart: number;
+    rankEnd: number;
+    amountNgn: number;
+    label: string;
+  }[];
 }
 
-const DEFAULT_PLATFORM_FEE_PERCENT = 20;
+const DEFAULT_PLATFORM_FEE_PERCENT = 10;
+
+/** Minimum prize pool (NGN) for contests. */
+export const MIN_PRIZE_POOL_NGN = 300_000;
 
 /** Percentage model: 1st 25%, 2nd 18%, 3rd 15%, 4th–5th 10% each, 6th–10th 4% each = 100%. */
 export const CONTEST_TIER_PERCENTS = [
@@ -67,7 +75,8 @@ export function calculateContestPricing(
   input: ContestPricingInput
 ): ContestPricingResult {
   const prizePoolNgn = Math.max(0, input.prizePoolNgn);
-  const platformFeePercent = input.platformFeePercent ?? DEFAULT_PLATFORM_FEE_PERCENT;
+  const platformFeePercent =
+    input.platformFeePercent ?? DEFAULT_PLATFORM_FEE_PERCENT;
   const platformFeeNgn = Math.round(prizePoolNgn * (platformFeePercent / 100));
   const forCreatorsNgn = Math.round(prizePoolNgn - platformFeeNgn);
 
@@ -91,13 +100,16 @@ const TIER_LABELS: Record<string, string> = {
   "6-10": "6th–10th",
 };
 
-function getSuggestedTiers(forCreatorsNgn: number): ContestPricingResult["suggestedTiers"] {
+function getSuggestedTiers(
+  forCreatorsNgn: number
+): ContestPricingResult["suggestedTiers"] {
   if (forCreatorsNgn <= 0) {
     return CONTEST_TIER_PERCENTS.map(({ rankStart, rankEnd }) => ({
       rankStart,
       rankEnd,
       amountNgn: 0,
-      label: TIER_LABELS[`${rankStart}-${rankEnd}`] ?? `${rankStart}–${rankEnd}`,
+      label:
+        TIER_LABELS[`${rankStart}-${rankEnd}`] ?? `${rankStart}–${rankEnd}`,
     }));
   }
   return CONTEST_TIER_PERCENTS.map(({ rankStart, rankEnd, percent }) => ({

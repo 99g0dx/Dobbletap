@@ -3,6 +3,8 @@ import { motion, AnimatePresence } from "motion/react";
 import { useState, useEffect } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
 
+const MIN_WITHDRAWAL_NGN = 1000;
+
 interface BankAccount {
   id: string;
   bankName: string;
@@ -19,7 +21,7 @@ interface WithdrawModalProps {
   onWithdraw: (
     amount: number,
     note?: string,
-    opts?: { test?: boolean },
+    opts?: { test?: boolean }
   ) => void | Promise<void>;
   onAddBankDetails: () => void;
 }
@@ -62,6 +64,13 @@ export function WithdrawModal({
 
     if (withdrawAmount > availableBalance) {
       setError("Amount exceeds available balance");
+      return;
+    }
+
+    if (currency === "NGN" && withdrawAmount < MIN_WITHDRAWAL_NGN) {
+      setError(
+        `Minimum withdrawal is ₦${MIN_WITHDRAWAL_NGN.toLocaleString("en-NG")}`
+      );
       return;
     }
 
@@ -134,10 +143,13 @@ export function WithdrawModal({
                         Bank details required
                       </div>
                       <p className="text-xs text-slate-400 mb-3">
-                        Add your bank account to receive withdrawals
+                        Add bank details in Profile to withdraw.
                       </p>
                       <button
-                        onClick={onAddBankDetails}
+                        onClick={() => {
+                          onAddBankDetails();
+                          onClose();
+                        }}
                         className="px-3 py-1.5 bg-white text-black rounded-lg text-xs font-semibold hover:bg-white/90 transition-colors"
                       >
                         Add Bank Details
@@ -175,6 +187,12 @@ export function WithdrawModal({
                     <label className="block text-xs text-slate-500 mb-2">
                       Withdrawal Amount
                     </label>
+                    {currency === "NGN" && (
+                      <p className="text-xs text-slate-500 mb-1">
+                        Minimum withdrawal: ₦
+                        {MIN_WITHDRAWAL_NGN.toLocaleString("en-NG")}
+                      </p>
+                    )}
                     <div className="relative">
                       <input
                         type="number"

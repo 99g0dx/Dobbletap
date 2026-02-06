@@ -1,9 +1,17 @@
-import { X, Trophy, ExternalLink, Check, XCircle, DollarSign } from "lucide-react";
+import {
+  X,
+  Trophy,
+  ExternalLink,
+  Check,
+  XCircle,
+  DollarSign,
+} from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "../utils/supabase/client";
 import { formatCurrency } from "../utils/currency";
+import { Skeleton } from "./ui/skeleton";
 
 export interface ContestEntryRow {
   id: string;
@@ -51,11 +59,15 @@ export function ContestEntriesManager({
       try {
         const { data: rows } = await supabase
           .from("contest_entries")
-          .select("id, campaign_id, creator_id, post_url, note, status, engagement_likes, engagement_views, rank, created_at")
+          .select(
+            "id, campaign_id, creator_id, post_url, note, status, engagement_likes, engagement_views, rank, created_at"
+          )
           .eq("campaign_id", campaignId)
           .order("created_at", { ascending: false });
 
-        const creatorIds = [...new Set((rows ?? []).map((r: any) => r.creator_id))];
+        const creatorIds = [
+          ...new Set((rows ?? []).map((r: any) => r.creator_id)),
+        ];
         let nameByCreatorId: Record<string, string> = {};
         if (creatorIds.length > 0) {
           const { data: creators } = await supabase
@@ -63,8 +75,11 @@ export function ContestEntriesManager({
             .select("creator_id, display_name")
             .in("creator_id", creatorIds);
           nameByCreatorId = (creators ?? []).reduce(
-            (acc, c: any) => ({ ...acc, [c.creator_id]: c.display_name ?? "Creator" }),
-            {},
+            (acc, c: any) => ({
+              ...acc,
+              [c.creator_id]: c.display_name ?? "Creator",
+            }),
+            {}
           );
         }
 
@@ -81,7 +96,7 @@ export function ContestEntriesManager({
             rank: r.rank ?? null,
             created_at: r.created_at,
             creatorName: nameByCreatorId[r.creator_id] ?? "Creator",
-          })),
+          }))
         );
       } catch {
         setEntries([]);
@@ -92,7 +107,10 @@ export function ContestEntriesManager({
     load();
   }, [campaignId]);
 
-  const updateStatus = async (entryId: string, status: "selected" | "rejected") => {
+  const updateStatus = async (
+    entryId: string,
+    status: "selected" | "rejected"
+  ) => {
     setUpdating(true);
     try {
       const { error } = await supabase
@@ -101,9 +119,11 @@ export function ContestEntriesManager({
         .eq("id", entryId);
       if (error) throw error;
       setEntries((prev) =>
-        prev.map((e) => (e.id === entryId ? { ...e, status } : e)),
+        prev.map((e) => (e.id === entryId ? { ...e, status } : e))
       );
-      toast.success(status === "selected" ? "Entry selected" : "Entry rejected");
+      toast.success(
+        status === "selected" ? "Entry selected" : "Entry rejected"
+      );
     } catch {
       toast.error("Failed to update");
     } finally {
@@ -117,7 +137,9 @@ export function ContestEntriesManager({
     if (rank == null && likes == null) return;
     setUpdating(true);
     try {
-      const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      const updates: Record<string, unknown> = {
+        updated_at: new Date().toISOString(),
+      };
       if (rank != null) updates.rank = rank;
       if (likes != null) updates.engagement_likes = likes;
       const { error } = await supabase
@@ -133,8 +155,8 @@ export function ContestEntriesManager({
                 rank: rank ?? e.rank,
                 engagement_likes: likes ?? e.engagement_likes,
               }
-            : e,
-        ),
+            : e
+        )
       );
       setRankEdit((prev) => ({ ...prev, [entryId]: undefined }));
       setLikesEdit((prev) => ({ ...prev, [entryId]: undefined }));
@@ -205,9 +227,18 @@ export function ContestEntriesManager({
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
             {loading ? (
-              <div className="text-center text-slate-400 py-8">Loading entries…</div>
+              <div className="space-y-3">
+                {[1, 2, 3, 4].map((i) => (
+                  <Skeleton
+                    key={i}
+                    className="h-20 rounded-xl bg-white/[0.06]"
+                  />
+                ))}
+              </div>
             ) : entries.length === 0 ? (
-              <div className="text-center text-slate-400 py-8">No entries yet.</div>
+              <div className="text-center text-slate-400 py-8">
+                No entries yet.
+              </div>
             ) : (
               <>
                 {hasEnded && selected.length > 0 && (
@@ -239,8 +270,8 @@ export function ContestEntriesManager({
                               entry.status === "selected"
                                 ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
                                 : entry.status === "rejected"
-                                  ? "bg-red-500/10 text-red-400 border-red-500/20"
-                                  : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                                ? "bg-red-500/10 text-red-400 border-red-500/20"
+                                : "bg-amber-500/10 text-amber-400 border-amber-500/20"
                             }`}
                           >
                             {entry.status.replace(/_/g, " ")}
@@ -305,7 +336,11 @@ export function ContestEntriesManager({
                             <input
                               type="number"
                               min={0}
-                              value={likesEdit[entry.id] ?? entry.engagement_likes ?? ""}
+                              value={
+                                likesEdit[entry.id] ??
+                                entry.engagement_likes ??
+                                ""
+                              }
                               onChange={(e) =>
                                 setLikesEdit((prev) => ({
                                   ...prev,

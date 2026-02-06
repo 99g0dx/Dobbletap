@@ -6,7 +6,7 @@ import {
   User,
   Users,
 } from "lucide-react";
-import type { AccountType, Screen } from "../App";
+import type { AccountType, Screen } from "../app-types";
 
 interface MobileBottomNavProps {
   currentScreen: Screen;
@@ -19,34 +19,37 @@ export function MobileBottomNav({
   accountType,
   onNavigate,
 }: MobileBottomNavProps) {
+  const navLabel = (screen: Screen, defaultLabel: string) => {
+    if (screen === "home") return "Work Hub";
+    if (screen === "campaigns") return "My Work";
+    if (screen === "insights") return "My Performance";
+    return defaultLabel;
+  };
   const navItems: Array<{
     screen: Screen;
     label: string;
     icon: any;
     show: boolean;
   }> = [
-    { screen: "home", label: "Home", icon: HomeIcon, show: true },
     {
-      screen: "agency-creators",
-      label: "Creators",
-      icon: Users,
-      show: accountType === "agency",
+      screen: "home",
+      label: navLabel("home", "Home"),
+      icon: HomeIcon,
+      show: true,
     },
     {
-      screen: "brand-fans",
-      label: "Community",
-      icon: Users,
-      show: accountType === "brand",
+      screen: "campaigns",
+      label: navLabel("campaigns", "Campaigns"),
+      icon: Briefcase,
+      show: true,
     },
-    {
-      screen: "discover-creators",
-      label: "Discover",
-      icon: Users,
-      show: accountType === "agency" || accountType === "brand",
-    },
-    { screen: "campaigns", label: "Campaigns", icon: Briefcase, show: true },
     { screen: "wallet", label: "Wallet", icon: WalletIcon, show: true },
-    { screen: "insights", label: "Insights", icon: TrendingUp, show: true },
+    {
+      screen: "insights",
+      label: navLabel("insights", "Insights"),
+      icon: TrendingUp,
+      show: true,
+    },
     { screen: "profile", label: "Profile", icon: User, show: true },
   ];
 
@@ -73,7 +76,9 @@ export function MobileBottomNav({
                 }`}
               >
                 <Icon
-                  className={`w-5 h-5 ${isActive ? "text-white" : "text-slate-500"}`}
+                  className={`w-5 h-5 ${
+                    isActive ? "text-white" : "text-slate-500"
+                  }`}
                 />
                 <span>{item.label}</span>
                 {isActive && (
