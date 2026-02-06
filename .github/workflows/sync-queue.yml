@@ -1,0 +1,23 @@
+name: Process DTTracker Sync Queue
+
+on:
+  schedule:
+    # Run every 5 minutes
+    - cron: "*/5 * * * *"
+  # Allow manual trigger from GitHub Actions UI
+  workflow_dispatch:
+
+jobs:
+  process-sync-queue:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Process Sync Queue
+        run: |
+          curl -X POST \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json" \
+            -w "\nHTTP Status: %{http_code}\n" \
+            https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/make-server-8061e72e/sync/process-queue
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
