@@ -174,20 +174,6 @@ export function Profile({
     );
   }, [draftProfile.brandName, draftProfile.fullName]);
 
-  const selectedCreator =
-    managedCreators.find((c) => c.id === selectedCreatorId) || null;
-
-  const handleManageCreator = (creatorId: string) => {
-    setSelectedCreatorId(creatorId);
-    setShowManageCreatorModal(true);
-    onManageCreator(creatorId);
-  };
-
-  const handleCloseManageModal = () => {
-    setShowManageCreatorModal(false);
-    setSelectedCreatorId(null);
-  };
-
   const baseUrl =
     typeof window !== "undefined"
       ? window.location.origin

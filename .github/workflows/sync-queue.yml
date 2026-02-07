@@ -13,11 +13,12 @@ jobs:
     steps:
       - name: Process Sync Queue
         run: |
-          curl -X POST \
+          curl -f -X POST \
             -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
             -H "Content-Type: application/json" \
             -w "\nHTTP Status: %{http_code}\n" \
             https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/make-server-8061e72e/sync/process-queue
+        # -f fails the job on 4xx/5xx so GitHub Actions marks the run as failed and notifies
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}

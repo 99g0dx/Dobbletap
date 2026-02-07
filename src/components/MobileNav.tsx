@@ -144,7 +144,7 @@ export function MobileNav({
                 }}
                 className="w-full px-4 py-2.5 bg-white/[0.05] text-slate-300 rounded-lg text-sm font-medium hover:bg-white/[0.08] transition-colors border border-white/[0.08]"
               >
-                {isAuthenticated ? "Account" : "Login"}
+                {isAuthenticated ? "Sign out" : "Login"}
               </button>
               {role === "admin" && onNavigateToAdmin && (
                 <button

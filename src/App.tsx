@@ -1215,6 +1215,7 @@ export default function App() {
 
   const handleAcceptOffer = async (amount: number) => {
     if (!selectedCampaign?.id || !session?.user) return;
+    const oldStatus = selectedCampaign.status;
     await supabase
       .from("creator_campaigns")
       .update({
@@ -1224,6 +1225,30 @@ export default function App() {
       })
       .eq("id", selectedCampaign.id)
       .eq("creator_id", session.user.id);
+    
+    // Sync status change to DTTracker
+    if (session.access_token) {
+      try {
+        const syncUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/sync/status-change`;
+        await fetch(syncUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            creatorCampaignId: selectedCampaign.id,
+            oldStatus: oldStatus || "offered",
+            newStatus: "accepted",
+          }),
+        }).catch((err) => {
+          console.error("[sync] Failed to sync accept offer:", err);
+        });
+      } catch (err) {
+        console.error("[sync] Error syncing accept offer:", err);
+      }
+    }
+    
     setRefreshSeq((n) => n + 1);
     setCurrentScreen("campaigns");
     setSelectedCampaign(null);
@@ -1231,11 +1256,36 @@ export default function App() {
 
   const handleDeclineOffer = async () => {
     if (!selectedCampaign?.id || !session?.user) return;
+    const oldStatus = selectedCampaign.status;
     await supabase
       .from("creator_campaigns")
       .update({ status: "cancelled", updated_at: new Date().toISOString() })
       .eq("id", selectedCampaign.id)
       .eq("creator_id", session.user.id);
+    
+    // Sync status change to DTTracker
+    if (session.access_token) {
+      try {
+        const syncUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/sync/status-change`;
+        await fetch(syncUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({
+            creatorCampaignId: selectedCampaign.id,
+            oldStatus: oldStatus || "offered",
+            newStatus: "cancelled",
+          }),
+        }).catch((err) => {
+          console.error("[sync] Failed to sync decline offer:", err);
+        });
+      } catch (err) {
+        console.error("[sync] Error syncing decline offer:", err);
+      }
+    }
+    
     setRefreshSeq((n) => n + 1);
     setCurrentScreen("campaigns");
     setSelectedCampaign(null);
@@ -1300,6 +1350,7 @@ export default function App() {
         currentPath={location.pathname}
         onNavigate={(path) => navigate(path)}
         adminEmail={session?.user?.email || ""}
+        onLogout={handleToggleAuth}
       >
         <Routes>
           <Route path="/" element={<AdminDashboard />} />

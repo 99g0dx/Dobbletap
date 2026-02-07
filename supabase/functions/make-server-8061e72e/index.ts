@@ -4,6 +4,15 @@ import { logger } from "npm:hono/logger";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import * as kv from "./kv_store.ts";
 import { getProvider, detectPlatform } from "./scrape-providers.ts";
+import {
+  syncToDTTracker,
+  queueForRetry,
+  processSyncQueue,
+  verifyDTTrackerSignature,
+  type SyncPayload,
+} from "../_shared/dobble-tap-sync.ts";
+import { verifyContestEntry } from "./verification-contest.ts";
+import { verifySMPanelSubmission } from "./verification-sm-panel.ts";
 
 const app = new Hono();
 
@@ -1004,6 +1013,436 @@ app.post("/make-server-8061e72e/admin/send-offer-bulk", async (c) => {
   }
 });
 
+// GET /make-server-8061e72e/admin/contest-entries
+app.get("/make-server-8061e72e/admin/contest-entries", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const status = c.req.query("status");
+    const campaignId = c.req.query("campaign_id");
+    const soundVerified = c.req.query("sound_verified");
+    const briefCompliance = c.req.query("brief_compliance");
+    const engagementVerified = c.req.query("engagement_verified");
+    const dateFrom = c.req.query("date_from");
+    const dateTo = c.req.query("date_to");
+    const sortBy = c.req.query("sort_by") || "created_at";
+    const sortDir = c.req.query("sort_dir") || "desc";
+
+    let query = supabase.from("contest_entries").select(
+      `
+        *,
+        campaigns:campaign_id (
+          title,
+          brand,
+          contest_rules
+        ),
+        creators:creator_id (
+          display_name
+        ),
+        profiles:creator_id (
+          email
+        )
+      `
+    );
+
+    if (status) {
+      const statuses = status.split(",");
+      query = query.in("verification_status", statuses);
+    }
+    if (campaignId) {
+      query = query.eq("campaign_id", campaignId);
+    }
+    if (soundVerified) {
+      query = query.eq("sound_verified", soundVerified === "true");
+    }
+    if (briefCompliance) {
+      query = query.eq("brief_compliance_status", briefCompliance);
+    }
+    if (engagementVerified) {
+      query = query.eq("engagement_verified", engagementVerified === "true");
+    }
+    if (dateFrom) {
+      query = query.gte("created_at", dateFrom);
+    }
+    if (dateTo) {
+      query = query.lte("created_at", dateTo);
+    }
+
+    query = query.order(sortBy, { ascending: sortDir === "asc" });
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    return c.json({ entries: data || [] });
+  } catch (err) {
+    console.error("Admin contest entries fetch error:", err);
+    return c.json({ error: "Failed to fetch contest entries" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/admin/contest-entries/:entryId/review
+app.post(
+  "/make-server-8061e72e/admin/contest-entries/:entryId/review",
+  async (c) => {
+    try {
+      const adminUser = await requireAdmin(c);
+      if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+      const entryId = c.req.param("entryId");
+      const { status, notes } = await c.req.json();
+
+      if (!status || !["approved", "rejected"].includes(status)) {
+        return c.json({ error: "Invalid status" }, 400);
+      }
+
+      const now = new Date().toISOString();
+
+      // Update contest entry
+      const { error: updateError } = await supabase
+        .from("contest_entries")
+        .update({
+          verification_status: status,
+          admin_reviewed_at: now,
+          admin_reviewer_id: adminUser.id,
+          admin_review_notes: notes || null,
+          updated_at: now,
+        })
+        .eq("id", entryId);
+
+      if (updateError) throw updateError;
+
+      // Insert verification result
+      const { error: insertError } = await supabase
+        .from("contest_entry_verification_results")
+        .insert({
+          contest_entry_id: entryId,
+          verification_type: "admin_review",
+          verification_method: "admin",
+          status: status === "approved" ? "pass" : "fail",
+          details_json: {
+            notes: notes || null,
+            decision: status,
+            reviewed_at: now,
+          },
+          verified_by: adminUser.id,
+          verified_at: now,
+        });
+
+      if (insertError) throw insertError;
+
+      return c.json({ ok: true, entry_id: entryId });
+    } catch (err) {
+      console.error("Admin contest entry review error:", err);
+      return c.json({ error: "Failed to update entry" }, 500);
+    }
+  }
+);
+
+// GET /make-server-8061e72e/admin/sm-panel-submissions
+app.get("/make-server-8061e72e/admin/sm-panel-submissions", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const status = c.req.query("status");
+    const campaignId = c.req.query("campaign_id");
+    const taskType = c.req.query("task_type");
+    const screenshotVerified = c.req.query("screenshot_verified");
+    const taskCompletedVerified = c.req.query("task_completed_verified");
+    const suspicious = c.req.query("suspicious");
+    const dateFrom = c.req.query("date_from");
+    const dateTo = c.req.query("date_to");
+    const sortBy = c.req.query("sort_by") || "created_at";
+    const sortDir = c.req.query("sort_dir") || "desc";
+
+    // First get SM panel campaign IDs
+    const { data: smPanelCampaigns, error: campaignError } = await supabase
+      .from("campaigns")
+      .select("campaign_id, sm_panel_activity_type")
+      .eq("campaign_type", "sm_panel");
+
+    if (campaignError) throw campaignError;
+
+    const smPanelCampaignIds =
+      smPanelCampaigns?.map((c) => c.campaign_id) || [];
+
+    if (smPanelCampaignIds.length === 0) {
+      return c.json({ submissions: [] });
+    }
+
+    let query = supabase
+      .from("creator_campaigns")
+      .select(
+        `
+        *,
+        campaigns:campaign_id (
+          title,
+          brand,
+          sm_panel_activity_type
+        ),
+        creators:creator_id (
+          display_name
+        ),
+        profiles:creator_id (
+          email
+        )
+      `
+      )
+      .in("campaign_id", smPanelCampaignIds);
+
+    if (status) {
+      const statuses = status.split(",");
+      query = query.in("sm_verification_status", statuses);
+    }
+    if (campaignId) {
+      query = query.eq("campaign_id", campaignId);
+    }
+    // Note: taskType filtering will be done after fetching since it's on campaigns table
+    if (screenshotVerified) {
+      query = query.eq("screenshot_verified", screenshotVerified === "true");
+    }
+    if (taskCompletedVerified) {
+      query = query.eq(
+        "task_completed_verified",
+        taskCompletedVerified === "true"
+      );
+    }
+    if (dateFrom) {
+      query = query.gte("created_at", dateFrom);
+    }
+    if (dateTo) {
+      query = query.lte("created_at", dateTo);
+    }
+
+    query = query.order(sortBy, { ascending: sortDir === "asc" });
+
+    const { data, error } = await query;
+    if (error) throw error;
+
+    // Filter by task type if specified
+    let filteredData = data || [];
+    if (taskType) {
+      filteredData = filteredData.filter((item: any) => {
+        const campaign = Array.isArray(item.campaigns)
+          ? item.campaigns[0]
+          : item.campaigns;
+        return campaign?.sm_panel_activity_type === taskType;
+      });
+    }
+
+    // Filter by suspicious flag if specified
+    if (suspicious === "true") {
+      filteredData = filteredData.filter((item: any) => {
+        return (
+          item.screenshot_authenticity_score !== null &&
+          item.screenshot_authenticity_score < 50
+        );
+      });
+    } else if (suspicious === "false") {
+      filteredData = filteredData.filter((item: any) => {
+        return (
+          item.screenshot_authenticity_score === null ||
+          item.screenshot_authenticity_score >= 50
+        );
+      });
+    }
+
+    return c.json({ submissions: filteredData });
+  } catch (err) {
+    console.error("Admin SM panel submissions fetch error:", err);
+    return c.json({ error: "Failed to fetch SM panel submissions" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/admin/sm-panel/:campaignId/review
+app.post(
+  "/make-server-8061e72e/admin/sm-panel/:campaignId/review",
+  async (c) => {
+    try {
+      const adminUser = await requireAdmin(c);
+      if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+      const campaignId = c.req.param("campaignId");
+      const { status, notes } = await c.req.json();
+
+      if (!status || !["verified", "rejected"].includes(status)) {
+        return c.json({ error: "Invalid status" }, 400);
+      }
+
+      const now = new Date().toISOString();
+
+      // Update creator_campaign
+      const { error: updateError } = await supabase
+        .from("creator_campaigns")
+        .update({
+          sm_verification_status: status,
+          admin_reviewed_at: now,
+          admin_reviewer_id: adminUser.id,
+          admin_review_notes: notes || null,
+          updated_at: now,
+        })
+        .eq("id", campaignId);
+
+      if (updateError) throw updateError;
+
+      // Insert verification result
+      const { error: insertError } = await supabase
+        .from("sm_panel_verification_results")
+        .insert({
+          creator_campaign_id: campaignId,
+          verification_type: "admin_review",
+          verification_method: "admin",
+          status: status === "verified" ? "pass" : "fail",
+          details_json: {
+            notes: notes || null,
+            decision: status,
+            reviewed_at: now,
+          },
+          verified_by: adminUser.id,
+          verified_at: now,
+        });
+
+      if (insertError) throw insertError;
+
+      return c.json({ ok: true, campaign_id: campaignId });
+    } catch (err) {
+      console.error("Admin SM panel review error:", err);
+      return c.json({ error: "Failed to update submission" }, 500);
+    }
+  }
+);
+
+// POST /make-server-8061e72e/admin/verify/contest-entry/:entryId
+app.post("/make-server-8061e72e/admin/verify/contest-entry/:entryId", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const entryId = c.req.param("entryId");
+
+    // Check if entry exists
+    const { data: entry, error: entryError } = await supabase
+      .from("contest_entries")
+      .select("id, verification_status")
+      .eq("id", entryId)
+      .single();
+
+    if (entryError || !entry) {
+      return c.json({ error: "Entry not found" }, 404);
+    }
+
+    // Create or update verification job
+    const { data: existingJob } = await supabase
+      .from("verification_jobs")
+      .select("job_id, status")
+      .eq("job_type", "contest_entry")
+      .eq("entity_id", entryId)
+      .maybeSingle();
+
+    if (existingJob && existingJob.status === "running") {
+      return c.json({ error: "Verification already in progress" }, 400);
+    }
+
+    // Insert or reset job
+    if (existingJob) {
+      await supabase
+        .from("verification_jobs")
+        .update({
+          status: "queued",
+          attempts: 0,
+          error_message: null,
+          started_at: null,
+          completed_at: null,
+        })
+        .eq("job_id", existingJob.job_id);
+    } else {
+      await supabase
+        .from("verification_jobs")
+        .insert({
+          job_type: "contest_entry",
+          entity_id: entryId,
+          status: "queued",
+          attempts: 0,
+        });
+    }
+
+    return c.json({
+      ok: true,
+      message: "Verification job queued",
+      entry_id: entryId,
+    });
+  } catch (err) {
+    console.error("Admin manual verify contest entry error:", err);
+    return c.json({ error: "Failed to queue verification" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/admin/verify/sm-panel/:submissionId
+app.post("/make-server-8061e72e/admin/verify/sm-panel/:submissionId", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const submissionId = c.req.param("submissionId");
+
+    // Check if submission exists
+    const { data: submission, error: submissionError } = await supabase
+      .from("creator_campaigns")
+      .select("id, sm_verification_status")
+      .eq("id", submissionId)
+      .single();
+
+    if (submissionError || !submission) {
+      return c.json({ error: "Submission not found" }, 404);
+    }
+
+    // Create or update verification job
+    const { data: existingJob } = await supabase
+      .from("verification_jobs")
+      .select("job_id, status")
+      .eq("job_type", "sm_panel")
+      .eq("entity_id", submissionId)
+      .maybeSingle();
+
+    if (existingJob && existingJob.status === "running") {
+      return c.json({ error: "Verification already in progress" }, 400);
+    }
+
+    // Insert or reset job
+    if (existingJob) {
+      await supabase
+        .from("verification_jobs")
+        .update({
+          status: "queued",
+          attempts: 0,
+          error_message: null,
+          started_at: null,
+          completed_at: null,
+        })
+        .eq("job_id", existingJob.job_id);
+    } else {
+      await supabase
+        .from("verification_jobs")
+        .insert({
+          job_type: "sm_panel",
+          entity_id: submissionId,
+          status: "queued",
+          attempts: 0,
+        });
+    }
+
+    return c.json({
+      ok: true,
+      message: "Verification job queued",
+      submission_id: submissionId,
+    });
+  } catch (err) {
+    console.error("Admin manual verify SM panel error:", err);
+    return c.json({ error: "Failed to queue verification" }, 500);
+  }
+});
+
 // POST /make-server-8061e72e/payments/paystack/webhook
 app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
   try {
@@ -1044,6 +1483,15 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
             processed_at: new Date().toISOString(),
           })
           .eq("id", (existing as { id?: string }).id);
+        // Get ledger entry to check for campaign association
+        const { data: ledgerEntry } = await supabase
+          .from("wallet_ledger")
+          .select("ledger_id,creator_campaign_id,amount,wallet_id")
+          .eq("reference", withdrawalRef)
+          .eq("type", "withdrawal")
+          .eq("status", "pending")
+          .maybeSingle();
+
         await supabase
           .from("wallet_ledger")
           .update({
@@ -1053,6 +1501,40 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
           .eq("reference", withdrawalRef)
           .eq("type", "withdrawal")
           .eq("status", "pending");
+
+        // Sync to DTTracker if withdrawal is related to a campaign
+        if (
+          ledgerEntry &&
+          (ledgerEntry as { creator_campaign_id?: string }).creator_campaign_id
+        ) {
+          const creatorCampaignId = (
+            ledgerEntry as { creator_campaign_id: string }
+          ).creator_campaign_id;
+          const payload: SyncPayload = {
+            eventType: "campaign_completed",
+            timestamp: new Date().toISOString(),
+            data: {
+              creatorCampaignId,
+              withdrawalId: (existing as { id?: string }).id,
+              withdrawalReference: withdrawalRef,
+              amount: (existing as { amount?: number }).amount,
+              status: "completed",
+              completedAt: new Date().toISOString(),
+            },
+          };
+
+          const syncResult = await syncToDTTracker(payload, supabase);
+          if (!syncResult.success) {
+            await queueForRetry(
+              payload,
+              "withdrawal",
+              (existing as { id?: string }).id ?? "",
+              syncResult.error ?? "Unknown error",
+              supabase
+            );
+          }
+        }
+
         console.log(`Withdrawal ${(existing as { id?: string }).id} completed`);
         return c.json({ status: "ok" });
       }
@@ -1130,12 +1612,55 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
           processed_at: new Date().toISOString(),
         })
         .eq("id", (existing as { id?: string }).id);
+      // Get ledger entry to check for campaign association
+      const { data: ledgerEntry } = await supabase
+        .from("wallet_ledger")
+        .select("ledger_id,creator_campaign_id,amount")
+        .eq("reference", reference)
+        .eq("type", "withdrawal")
+        .eq("status", "pending")
+        .maybeSingle();
+
       await supabase
         .from("wallet_ledger")
         .update({ status: "failed", completed_at: new Date().toISOString() })
         .eq("reference", reference)
         .eq("type", "withdrawal")
         .eq("status", "pending");
+
+      // Sync failure to DTTracker if withdrawal is related to a campaign
+      if (
+        ledgerEntry &&
+        (ledgerEntry as { creator_campaign_id?: string }).creator_campaign_id
+      ) {
+        const creatorCampaignId = (
+          ledgerEntry as { creator_campaign_id: string }
+        ).creator_campaign_id;
+        const payload: SyncPayload = {
+          eventType: "campaign_completed",
+          timestamp: new Date().toISOString(),
+          data: {
+            creatorCampaignId,
+            withdrawalId: (existing as { id?: string }).id,
+            withdrawalReference: reference,
+            status: "failed",
+            failureReason: reason,
+            failedAt: new Date().toISOString(),
+          },
+        };
+
+        const syncResult = await syncToDTTracker(payload, supabase);
+        if (!syncResult.success) {
+          await queueForRetry(
+            payload,
+            "withdrawal",
+            (existing as { id?: string }).id ?? "",
+            syncResult.error ?? "Unknown error",
+            supabase
+          );
+        }
+      }
+
       console.log(
         `Withdrawal ${(existing as { id?: string }).id} failed: ${reason}`
       );
@@ -1581,6 +2106,42 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
       .from("campaign_tokens")
       .update({ used: true })
       .eq("token", token);
+    
+    // Sync post submission to DTTracker
+    try {
+      const payload: SyncPayload = {
+        eventType: "post_submitted",
+        timestamp: new Date().toISOString(),
+        data: {
+          creatorCampaignId,
+          postUrl,
+          platform,
+          submittedAt: new Date().toISOString(),
+        },
+      };
+
+      const syncResult = await syncToDTTracker(payload, supabase);
+      if (!syncResult.success) {
+        await queueForRetry(
+          payload,
+          "creator_campaign",
+          creatorCampaignId,
+          syncResult.error ?? "Unknown error",
+          supabase
+        );
+      } else {
+        // Update sync timestamp
+        await supabase
+          .from("creator_campaigns")
+          .update({
+            last_synced_to_dttracker_at: new Date().toISOString(),
+          })
+          .eq("id", creatorCampaignId);
+      }
+    } catch (syncErr) {
+      console.error("[sync] Failed to sync post submission:", syncErr);
+    }
+    
     return c.json({
       success: true,
       message: "Post submitted successfully",
@@ -1810,6 +2371,1082 @@ app.post(
     }
   }
 );
+
+// POST /make-server-8061e72e/api/internal/process-verification-jobs
+app.post(
+  "/make-server-8061e72e/api/internal/process-verification-jobs",
+  async (c) => {
+    try {
+      if (CRON_SECRET) {
+        const secret = c.req.header("x-cron-secret");
+        if (secret !== CRON_SECRET) {
+          return c.json({ error: "Unauthorized" }, 401);
+        }
+      }
+
+      // Fetch queued verification jobs (limit batch size)
+      const { data: jobs, error: jobsError } = await supabase
+        .from("verification_jobs")
+        .select("*")
+        .eq("status", "queued")
+        .order("created_at", { ascending: true })
+        .limit(10);
+
+      if (jobsError) {
+        console.error("Error fetching verification jobs:", jobsError);
+        return c.json({ error: "Failed to fetch jobs" }, 500);
+      }
+
+      if (!jobs || jobs.length === 0) {
+        return c.json({ success: true, processed: 0, message: "No jobs to process" });
+      }
+
+      const results: Array<{
+        job_id: string;
+        status: string;
+        error?: string;
+      }> = [];
+
+      for (const job of jobs) {
+        const jobId = job.job_id as string;
+        const jobType = job.job_type as "contest_entry" | "sm_panel";
+        const entityId = job.entity_id as string;
+        const attempts = (job.attempts as number) || 0;
+        const maxAttempts = (job.max_attempts as number) || 3;
+
+        try {
+          // Mark job as running
+          await supabase
+            .from("verification_jobs")
+            .update({
+              status: "running",
+              started_at: new Date().toISOString(),
+              attempts: attempts + 1,
+            })
+            .eq("job_id", jobId);
+
+          if (jobType === "contest_entry") {
+            // Verify contest entry
+            const verificationResult = await verifyContestEntry(entityId);
+
+            // Update contest entry with verification results
+            await supabase
+              .from("contest_entries")
+              .update({
+                verification_status: verificationResult.overallStatus,
+                sound_verified: verificationResult.soundVerified,
+                sound_verification_method: verificationResult.soundVerificationMethod,
+                brief_compliance_status: verificationResult.briefComplianceStatus,
+                engagement_verified: verificationResult.engagementVerified,
+                engagement_verification_method: verificationResult.engagementVerificationMethod,
+                last_verified_at: new Date().toISOString(),
+                verification_attempts: attempts + 1,
+              })
+              .eq("id", entityId);
+
+            // Insert verification results
+            for (const result of verificationResult.results) {
+              await supabase
+                .from("contest_entry_verification_results")
+                .insert({
+                  contest_entry_id: entityId,
+                  verification_type: result.verificationType,
+                  verification_method: result.verificationType === "sound" ? "api" : result.verificationType === "engagement" ? "scraping" : "ai_analysis",
+                  status: result.status,
+                  confidence_score: result.confidenceScore,
+                  details_json: result.details,
+                  verified_at: new Date().toISOString(),
+                });
+            }
+
+            // Sync verification results to DTTracker
+            try {
+              const { data: entry } = await supabase
+                .from("contest_entries")
+                .select("id, campaign_id, creator_id, post_url")
+                .eq("id", entityId)
+                .single();
+
+              if (entry) {
+                const payload: SyncPayload = {
+                  eventType: "verification_completed",
+                  timestamp: new Date().toISOString(),
+                  data: {
+                    entryId: entityId,
+                    campaignId: entry.campaign_id,
+                    creatorId: entry.creator_id,
+                    postUrl: entry.post_url,
+                    verificationStatus: verificationResult.overallStatus,
+                    soundVerified: verificationResult.soundVerified,
+                    briefComplianceStatus: verificationResult.briefComplianceStatus,
+                    engagementVerified: verificationResult.engagementVerified,
+                    results: verificationResult.results.map((r) => ({
+                      type: r.verificationType,
+                      status: r.status,
+                      confidenceScore: r.confidenceScore,
+                    })),
+                  },
+                };
+
+                const syncResult = await syncToDTTracker(payload, supabase);
+                if (!syncResult.success) {
+                  await queueForRetry(
+                    payload,
+                    "contest_entry",
+                    entityId,
+                    syncResult.error ?? "Unknown error",
+                    supabase
+                  );
+                }
+              }
+            } catch (syncErr) {
+              console.error(`[sync] Failed to sync contest entry verification:`, syncErr);
+            }
+
+            // Mark job as completed
+            await supabase
+              .from("verification_jobs")
+              .update({
+                status: "completed",
+                completed_at: new Date().toISOString(),
+              })
+              .eq("job_id", jobId);
+
+            results.push({ job_id: jobId, status: "completed" });
+          } else if (jobType === "sm_panel") {
+            // Verify SM panel submission
+            const verificationResult = await verifySMPanelSubmission(entityId);
+
+            // Update creator_campaign with verification results
+            await supabase
+              .from("creator_campaigns")
+              .update({
+                sm_verification_status: verificationResult.overallStatus,
+                task_completed_verified: verificationResult.taskCompletedVerified,
+                task_verification_method: verificationResult.taskVerificationMethod,
+                screenshot_verified: verificationResult.screenshotVerified,
+                screenshot_authenticity_score: verificationResult.screenshotAuthenticityScore,
+                screenshot_verification_method: verificationResult.screenshotVerificationMethod,
+                last_verified_at: new Date().toISOString(),
+                verification_attempts: attempts + 1,
+              })
+              .eq("id", entityId);
+
+            // Insert verification results
+            for (const result of verificationResult.results) {
+              await supabase
+                .from("sm_panel_verification_results")
+                .insert({
+                  creator_campaign_id: entityId,
+                  verification_type: result.verificationType,
+                  verification_method: result.verificationType === "screenshot_authenticity" ? "image_analysis" : "api",
+                  status: result.status,
+                  confidence_score: result.confidenceScore,
+                  details_json: result.details,
+                  verified_at: new Date().toISOString(),
+                });
+            }
+
+            // Sync verification results to DTTracker
+            try {
+              const { data: submission } = await supabase
+                .from("creator_campaigns")
+                .select("id, campaign_id, creator_id")
+                .eq("id", entityId)
+                .single();
+
+              if (submission) {
+                const payload: SyncPayload = {
+                  eventType: "verification_completed",
+                  timestamp: new Date().toISOString(),
+                  data: {
+                    submissionId: entityId,
+                    creatorCampaignId: entityId,
+                    campaignId: submission.campaign_id,
+                    creatorId: submission.creator_id,
+                    verificationStatus: verificationResult.overallStatus,
+                    taskCompletedVerified: verificationResult.taskCompletedVerified,
+                    screenshotVerified: verificationResult.screenshotVerified,
+                    screenshotAuthenticityScore: verificationResult.screenshotAuthenticityScore,
+                    results: verificationResult.results.map((r) => ({
+                      type: r.verificationType,
+                      status: r.status,
+                      confidenceScore: r.confidenceScore,
+                    })),
+                  },
+                };
+
+                const syncResult = await syncToDTTracker(payload, supabase);
+                if (!syncResult.success) {
+                  await queueForRetry(
+                    payload,
+                    "creator_campaign",
+                    entityId,
+                    syncResult.error ?? "Unknown error",
+                    supabase
+                  );
+                }
+              }
+            } catch (syncErr) {
+              console.error(`[sync] Failed to sync SM panel verification:`, syncErr);
+            }
+
+            // Mark job as completed
+            await supabase
+              .from("verification_jobs")
+              .update({
+                status: "completed",
+                completed_at: new Date().toISOString(),
+              })
+              .eq("job_id", jobId);
+
+            results.push({ job_id: jobId, status: "completed" });
+          }
+        } catch (err) {
+          const errorMsg = err instanceof Error ? err.message : "Unknown error";
+          console.error(`Verification job ${jobId} error:`, err);
+
+          if (attempts + 1 >= maxAttempts) {
+            // Max attempts reached - mark as failed
+            await supabase
+              .from("verification_jobs")
+              .update({
+                status: "failed",
+                completed_at: new Date().toISOString(),
+                error_message: errorMsg,
+              })
+              .eq("job_id", jobId);
+
+            results.push({ job_id: jobId, status: "failed", error: errorMsg });
+          } else {
+            // Retry - mark as queued again
+            await supabase
+              .from("verification_jobs")
+              .update({
+                status: "queued",
+                started_at: null,
+                error_message: errorMsg,
+              })
+              .eq("job_id", jobId);
+
+            results.push({ job_id: jobId, status: "retry", error: errorMsg });
+          }
+        }
+      }
+
+      return c.json({ success: true, processed: jobs.length, results });
+    } catch (err) {
+      console.error("Process verification jobs error:", err);
+      return c.json({ error: "Internal server error" }, 500);
+    }
+  }
+);
+
+// POST /make-server-8061e72e/api/internal/cron/verification
+app.post("/make-server-8061e72e/api/internal/cron/verification", async (c) => {
+  try {
+    // Verify internal secret for cron jobs
+    const secret = c.req.header("x-cron-secret");
+    const cronSecret = Deno.env.get("CRON_SECRET");
+    if (cronSecret && secret !== cronSecret) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+
+    // Process verification jobs by calling the internal endpoint
+    // We'll process directly here instead of making HTTP call
+    const { data: jobs, error: jobsError } = await supabase
+      .from("verification_jobs")
+      .select("*")
+      .eq("status", "queued")
+      .order("created_at", { ascending: true })
+      .limit(10);
+
+    if (jobsError) {
+      console.error("Error fetching verification jobs:", jobsError);
+      return c.json({ error: "Failed to fetch jobs" }, 500);
+    }
+
+    if (!jobs || jobs.length === 0) {
+      return c.json({ success: true, processed: 0, message: "No jobs to process" });
+    }
+
+    const results: Array<{
+      job_id: string;
+      status: string;
+      error?: string;
+    }> = [];
+
+    for (const job of jobs) {
+      const jobId = job.job_id as string;
+      const jobType = job.job_type as "contest_entry" | "sm_panel";
+      const entityId = job.entity_id as string;
+      const attempts = (job.attempts as number) || 0;
+      const maxAttempts = (job.max_attempts as number) || 3;
+
+      try {
+        // Mark job as running
+        await supabase
+          .from("verification_jobs")
+          .update({
+            status: "running",
+            started_at: new Date().toISOString(),
+            attempts: attempts + 1,
+          })
+          .eq("job_id", jobId);
+
+        if (jobType === "contest_entry") {
+          const verificationResult = await verifyContestEntry(entityId);
+
+          await supabase
+            .from("contest_entries")
+            .update({
+              verification_status: verificationResult.overallStatus,
+              sound_verified: verificationResult.soundVerified,
+              sound_verification_method: verificationResult.soundVerificationMethod,
+              brief_compliance_status: verificationResult.briefComplianceStatus,
+              engagement_verified: verificationResult.engagementVerified,
+              engagement_verification_method: verificationResult.engagementVerificationMethod,
+              last_verified_at: new Date().toISOString(),
+              verification_attempts: attempts + 1,
+            })
+            .eq("id", entityId);
+
+          for (const result of verificationResult.results) {
+            await supabase
+              .from("contest_entry_verification_results")
+              .insert({
+                contest_entry_id: entityId,
+                verification_type: result.verificationType,
+                verification_method: result.verificationType === "sound" ? "api" : result.verificationType === "engagement" ? "scraping" : "ai_analysis",
+                status: result.status,
+                confidence_score: result.confidenceScore,
+                details_json: result.details,
+                verified_at: new Date().toISOString(),
+              });
+          }
+
+          await supabase
+            .from("verification_jobs")
+            .update({
+              status: "completed",
+              completed_at: new Date().toISOString(),
+            })
+            .eq("job_id", jobId);
+
+          results.push({ job_id: jobId, status: "completed" });
+        } else if (jobType === "sm_panel") {
+          const verificationResult = await verifySMPanelSubmission(entityId);
+
+          await supabase
+            .from("creator_campaigns")
+            .update({
+              sm_verification_status: verificationResult.overallStatus,
+              task_completed_verified: verificationResult.taskCompletedVerified,
+              task_verification_method: verificationResult.taskVerificationMethod,
+              screenshot_verified: verificationResult.screenshotVerified,
+              screenshot_authenticity_score: verificationResult.screenshotAuthenticityScore,
+              screenshot_verification_method: verificationResult.screenshotVerificationMethod,
+              last_verified_at: new Date().toISOString(),
+              verification_attempts: attempts + 1,
+            })
+            .eq("id", entityId);
+
+          for (const result of verificationResult.results) {
+            await supabase
+              .from("sm_panel_verification_results")
+              .insert({
+                creator_campaign_id: entityId,
+                verification_type: result.verificationType,
+                verification_method: result.verificationType === "screenshot_authenticity" ? "image_analysis" : "api",
+                status: result.status,
+                confidence_score: result.confidenceScore,
+                details_json: result.details,
+                verified_at: new Date().toISOString(),
+              });
+          }
+
+          await supabase
+            .from("verification_jobs")
+            .update({
+              status: "completed",
+              completed_at: new Date().toISOString(),
+            })
+            .eq("job_id", jobId);
+
+          results.push({ job_id: jobId, status: "completed" });
+        }
+      } catch (err) {
+        const errorMsg = err instanceof Error ? err.message : "Unknown error";
+        console.error(`Verification job ${jobId} error:`, err);
+
+        if (attempts + 1 >= maxAttempts) {
+          await supabase
+            .from("verification_jobs")
+            .update({
+              status: "failed",
+              completed_at: new Date().toISOString(),
+              error_message: errorMsg,
+            })
+            .eq("job_id", jobId);
+
+          results.push({ job_id: jobId, status: "failed", error: errorMsg });
+        } else {
+          await supabase
+            .from("verification_jobs")
+            .update({
+              status: "queued",
+              started_at: null,
+              error_message: errorMsg,
+            })
+            .eq("job_id", jobId);
+
+          results.push({ job_id: jobId, status: "retry", error: errorMsg });
+        }
+      }
+    }
+
+    // Cleanup old jobs
+    await supabase.rpc("cleanup_old_verification_jobs").catch(() => {});
+
+    return c.json({ success: true, processed: jobs.length, results });
+  } catch (err) {
+    console.error("Verification cron error:", err);
+    return c.json({ error: "Internal server error" }, 500);
+  }
+});
+
+// ============================================================================
+// DTTracker Sync Routes
+// ============================================================================
+
+// POST /make-server-8061e72e/sync/submission
+// Sync content submission to DTTracker when creator uploads
+app.post("/make-server-8061e72e/sync/submission", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      creatorCampaignId?: string;
+      assetId?: string;
+      version?: number;
+      assetUrl?: string;
+      note?: string;
+    };
+
+    const { creatorCampaignId, assetId, version, assetUrl, note } = body;
+    if (!creatorCampaignId || !assetId) {
+      return c.json({ error: "Missing creatorCampaignId or assetId" }, 400);
+    }
+
+    const payload: SyncPayload = {
+      eventType: "submission_created",
+      timestamp: new Date().toISOString(),
+      data: {
+        creatorCampaignId,
+        assetId,
+        version: version ?? 1,
+        assetUrl: assetUrl ?? null,
+        note: note ?? null,
+        submittedAt: new Date().toISOString(),
+        submittedBy: user.id,
+      },
+    };
+
+    const result = await syncToDTTracker(payload, supabase);
+
+    if (result.success && result.dttrackerId) {
+      // Update asset with DTTracker ID
+      await supabase
+        .from("assets")
+        .update({
+          dttracker_asset_id: result.dttrackerId,
+          synced_to_dttracker_at: new Date().toISOString(),
+        })
+        .eq("asset_id", assetId);
+    } else if (!result.success) {
+      // Queue for retry
+      await queueForRetry(
+        payload,
+        "asset",
+        assetId,
+        result.error ?? "Unknown error",
+        supabase
+      );
+    }
+
+    return c.json(result);
+  } catch (err) {
+    console.error("Submission sync error:", err);
+    return c.json({ error: "Failed to sync submission" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/sync/status-change
+// Sync status changes to DTTracker (accept/decline/complete)
+app.post("/make-server-8061e72e/sync/status-change", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      creatorCampaignId?: string;
+      oldStatus?: string;
+      newStatus?: string;
+    };
+
+    const { creatorCampaignId, oldStatus, newStatus } = body;
+    if (!creatorCampaignId || !newStatus) {
+      return c.json({ error: "Missing creatorCampaignId or newStatus" }, 400);
+    }
+
+    const payload: SyncPayload = {
+      eventType: "status_changed",
+      timestamp: new Date().toISOString(),
+      data: {
+        creatorCampaignId,
+        oldStatus: oldStatus ?? null,
+        newStatus,
+        changedBy: user.id,
+      },
+    };
+
+    const result = await syncToDTTracker(payload, supabase);
+
+    if (result.success) {
+      // Update sync timestamp
+      await supabase
+        .from("creator_campaigns")
+        .update({
+          last_synced_to_dttracker_at: new Date().toISOString(),
+        })
+        .eq("id", creatorCampaignId);
+    } else {
+      await queueForRetry(
+        payload,
+        "creator_campaign",
+        creatorCampaignId,
+        result.error ?? "Unknown error",
+        supabase
+      );
+    }
+
+    return c.json(result);
+  } catch (err) {
+    console.error("Status change sync error:", err);
+    return c.json({ error: "Failed to sync status change" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/sync/review-decision
+// Sync review decisions to DTTracker (approve/reject with feedback)
+app.post("/make-server-8061e72e/sync/review-decision", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      creatorCampaignId?: string;
+      assetId?: string;
+      decisionId?: string;
+      decision?: string;
+      feedback?: string;
+      reviewerType?: string;
+    };
+
+    const {
+      creatorCampaignId,
+      assetId,
+      decisionId,
+      decision,
+      feedback,
+      reviewerType,
+    } = body;
+    if (!creatorCampaignId || !decision) {
+      return c.json({ error: "Missing creatorCampaignId or decision" }, 400);
+    }
+
+    const payload: SyncPayload = {
+      eventType: "review_decision",
+      timestamp: new Date().toISOString(),
+      data: {
+        creatorCampaignId,
+        assetId: assetId ?? null,
+        decisionId: decisionId ?? null,
+        decision,
+        feedback: feedback ?? null,
+        reviewerType: reviewerType ?? "agency",
+        reviewedBy: user.id,
+      },
+    };
+
+    const result = await syncToDTTracker(payload, supabase);
+
+    if (result.success && result.dttrackerId && decisionId) {
+      // Update review decision with DTTracker ID
+      await supabase
+        .from("review_decisions")
+        .update({
+          dttracker_decision_id: result.dttrackerId,
+          synced_to_dttracker_at: new Date().toISOString(),
+        })
+        .eq("id", decisionId);
+    } else if (!result.success && decisionId) {
+      await queueForRetry(
+        payload,
+        "review_decision",
+        decisionId,
+        result.error ?? "Unknown error",
+        supabase
+      );
+    }
+
+    return c.json(result);
+  } catch (err) {
+    console.error("Review decision sync error:", err);
+    return c.json({ error: "Failed to sync review decision" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/sync/contest-entry-submitted
+// Sync contest entry post submission to DTTracker
+app.post("/make-server-8061e72e/sync/contest-entry-submitted", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      entryId?: string;
+      campaignId?: string;
+      creatorId?: string;
+      postUrl?: string;
+    };
+
+    const { entryId, campaignId, creatorId, postUrl } = body;
+    if (!entryId || !postUrl) {
+      return c.json({ error: "Missing entryId or postUrl" }, 400);
+    }
+
+    const payload: SyncPayload = {
+      eventType: "post_submitted",
+      timestamp: new Date().toISOString(),
+      data: {
+        entryId,
+        campaignId: campaignId ?? null,
+        creatorId: creatorId ?? null,
+        postUrl,
+        submittedAt: new Date().toISOString(),
+        submittedBy: user.id,
+      },
+    };
+
+    const result = await syncToDTTracker(payload, supabase);
+
+    if (!result.success) {
+      await queueForRetry(
+        payload,
+        "contest_entry",
+        entryId,
+        result.error ?? "Unknown error",
+        supabase
+      );
+    }
+
+    return c.json(result);
+  } catch (err) {
+    console.error("Contest entry post submitted sync error:", err);
+    return c.json({ error: "Failed to sync post submission" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/sync/post-submitted
+// Sync post URL submission to DTTracker
+app.post("/make-server-8061e72e/sync/post-submitted", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      creatorCampaignId?: string;
+      postUrl?: string;
+    };
+
+    const { creatorCampaignId, postUrl } = body;
+    if (!creatorCampaignId || !postUrl) {
+      return c.json({ error: "Missing creatorCampaignId or postUrl" }, 400);
+    }
+
+    const payload: SyncPayload = {
+      eventType: "post_submitted",
+      timestamp: new Date().toISOString(),
+      data: {
+        creatorCampaignId,
+        postUrl,
+        submittedAt: new Date().toISOString(),
+        submittedBy: user.id,
+      },
+    };
+
+    const result = await syncToDTTracker(payload, supabase);
+
+    if (result.success) {
+      await supabase
+        .from("creator_campaigns")
+        .update({
+          last_synced_to_dttracker_at: new Date().toISOString(),
+        })
+        .eq("id", creatorCampaignId);
+    } else {
+      await queueForRetry(
+        payload,
+        "creator_campaign",
+        creatorCampaignId,
+        result.error ?? "Unknown error",
+        supabase
+      );
+    }
+
+    return c.json(result);
+  } catch (err) {
+    console.error("Post submitted sync error:", err);
+    return c.json({ error: "Failed to sync post submission" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/sync/contest-entry-status-change
+// Sync contest entry status changes to DTTracker
+app.post("/make-server-8061e72e/sync/contest-entry-status-change", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      entryId?: string;
+      oldStatus?: string;
+      newStatus?: string;
+    };
+
+    const { entryId, oldStatus, newStatus } = body;
+    if (!entryId || !newStatus) {
+      return c.json({ error: "Missing entryId or newStatus" }, 400);
+    }
+
+    // Fetch entry details
+    const { data: entry } = await supabase
+      .from("contest_entries")
+      .select("id, campaign_id, creator_id, post_url")
+      .eq("id", entryId)
+      .single();
+
+    if (!entry) {
+      return c.json({ error: "Contest entry not found" }, 404);
+    }
+
+    const payload: SyncPayload = {
+      eventType: "status_changed",
+      timestamp: new Date().toISOString(),
+      data: {
+        entryId,
+        campaignId: entry.campaign_id,
+        creatorId: entry.creator_id,
+        postUrl: entry.post_url,
+        oldStatus: oldStatus ?? null,
+        newStatus,
+        changedBy: user.id,
+      },
+    };
+
+    const result = await syncToDTTracker(payload, supabase);
+
+    if (!result.success) {
+      await queueForRetry(
+        payload,
+        "contest_entry",
+        entryId,
+        result.error ?? "Unknown error",
+        supabase
+      );
+    }
+
+    return c.json(result);
+  } catch (err) {
+    console.error("Contest entry status change sync error:", err);
+    return c.json({ error: "Failed to sync status change" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/sync/process-queue
+// Process sync queue (called by cron or manually)
+app.post("/make-server-8061e72e/sync/process-queue", async (c) => {
+  try {
+    // Verify internal secret for cron jobs
+    const secret =
+      c.req.header("x-cron-secret") ??
+      c.req.header("x-internal-secret") ??
+      c.req.header("Authorization")?.replace("Bearer ", "");
+    const cronSecret = Deno.env.get("CRON_SECRET");
+
+    // Allow if no cron secret configured (dev mode) or if secret matches
+    if (cronSecret && secret !== cronSecret) {
+      // Also allow admin users
+      const user = await verifyAuth(c.req.header("Authorization"));
+      if (!user || !isAdminUser(user)) {
+        return c.json({ error: "Unauthorized" }, 401);
+      }
+    }
+
+    const result = await processSyncQueue(supabase);
+    return c.json(result);
+  } catch (err) {
+    console.error("Process sync queue error:", err);
+    return c.json({ error: "Failed to process sync queue" }, 500);
+  }
+});
+
+// GET /make-server-8061e72e/sync/queue-status
+// Get sync queue status (admin only)
+app.get("/make-server-8061e72e/sync/queue-status", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const { data: pending, error: pendingErr } = await supabase
+      .from("dobble_tap_sync_queue")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "pending");
+
+    const { data: failed, error: failedErr } = await supabase
+      .from("dobble_tap_sync_queue")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "failed");
+
+    const { data: recentFailed } = await supabase
+      .from("dobble_tap_sync_queue")
+      .select(
+        "id, event_type, entity_type, error_message, attempts, created_at"
+      )
+      .eq("status", "failed")
+      .order("created_at", { ascending: false })
+      .limit(10);
+
+    return c.json({
+      pending: pendingErr
+        ? 0
+        : (pending as unknown as { count: number })?.count ?? 0,
+      failed: failedErr
+        ? 0
+        : (failed as unknown as { count: number })?.count ?? 0,
+      recentFailed: recentFailed ?? [],
+    });
+  } catch (err) {
+    console.error("Sync queue status error:", err);
+    return c.json({ error: "Failed to get queue status" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/webhooks/dttracker
+// Webhook receiver for DTTracker events (inbound sync)
+app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
+  try {
+    const rawBody = await c.req.text();
+    const signature = c.req.header("x-dttracker-signature");
+    const secret = Deno.env.get("DTTRACKER_WEBHOOK_SECRET") ?? null;
+
+    if (!verifyDTTrackerSignature(rawBody, signature, secret)) {
+      console.warn("[webhook] Invalid DTTracker signature");
+      return c.json({ error: "Invalid signature" }, 401);
+    }
+
+    const body = JSON.parse(rawBody) as {
+      eventType?: string;
+      data?: Record<string, unknown>;
+    };
+
+    const { eventType, data } = body;
+    if (!eventType || !data) {
+      return c.json({ error: "Missing eventType or data" }, 400);
+    }
+
+    console.log(`[webhook] Received DTTracker event: ${eventType}`);
+
+    switch (eventType) {
+      case "campaign_created": {
+        // Create campaign in Dobble Tap
+        const {
+          dttrackerCampaignId,
+          brand,
+          brandLogoUrl,
+          title,
+          platform,
+          deliverable,
+          compensation,
+        } = data as {
+          dttrackerCampaignId?: string;
+          brand?: string;
+          brandLogoUrl?: string;
+          title?: string;
+          platform?: string;
+          deliverable?: string;
+          compensation?: number;
+        };
+
+        if (!brand || !title || !platform || !deliverable) {
+          return c.json({ error: "Missing required campaign fields" }, 400);
+        }
+
+        const { data: campaign, error: createErr } = await supabase
+          .from("campaigns")
+          .insert({
+            brand,
+            brand_logo_url: brandLogoUrl ?? null,
+            title,
+            platform,
+            deliverable,
+            compensation: compensation ?? 0,
+            source: "dttracker",
+            source_campaign_id: dttrackerCampaignId ?? null,
+          })
+          .select("campaign_id")
+          .single();
+
+        if (createErr) {
+          console.error("[webhook] Failed to create campaign:", createErr);
+          return c.json({ error: "Failed to create campaign" }, 500);
+        }
+
+        return c.json({
+          status: "ok",
+          campaignId: (campaign as { campaign_id: string }).campaign_id,
+        });
+      }
+
+      case "offer_sent": {
+        // Create offer for creator
+        const { dttrackerCampaignId, creatorEmail, rate, deadline } = data as {
+          dttrackerCampaignId?: string;
+          creatorEmail?: string;
+          rate?: number;
+          deadline?: string;
+        };
+
+        if (!dttrackerCampaignId || !creatorEmail) {
+          return c.json(
+            { error: "Missing dttrackerCampaignId or creatorEmail" },
+            400
+          );
+        }
+
+        // Find campaign by source_campaign_id
+        const { data: campaign } = await supabase
+          .from("campaigns")
+          .select("campaign_id")
+          .eq("source_campaign_id", dttrackerCampaignId)
+          .maybeSingle();
+
+        if (!campaign) {
+          return c.json({ error: "Campaign not found" }, 404);
+        }
+
+        // Find creator by email
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("user_id")
+          .eq("email", creatorEmail.toLowerCase())
+          .maybeSingle();
+
+        if (!profile) {
+          return c.json({ error: "Creator not found" }, 404);
+        }
+
+        // Create offer
+        const { error: offerErr } = await supabase
+          .from("creator_campaigns")
+          .upsert(
+            {
+              creator_id: (profile as { user_id: string }).user_id,
+              campaign_id: (campaign as { campaign_id: string }).campaign_id,
+              status: "offered",
+              rate: rate ?? 0,
+              deadline: deadline ? new Date(deadline).toISOString() : null,
+              offer_date: new Date().toISOString(),
+            },
+            {
+              onConflict: "creator_id,campaign_id",
+            }
+          );
+
+        if (offerErr) {
+          console.error("[webhook] Failed to create offer:", offerErr);
+          return c.json({ error: "Failed to create offer" }, 500);
+        }
+
+        return c.json({ status: "ok" });
+      }
+
+      case "activation_cancelled": {
+        // Cancel campaign assignment
+        const { creatorCampaignId, dttrackerCampaignId, creatorEmail } =
+          data as {
+            creatorCampaignId?: string;
+            dttrackerCampaignId?: string;
+            creatorEmail?: string;
+          };
+
+        if (creatorCampaignId) {
+          await supabase
+            .from("creator_campaigns")
+            .update({ status: "cancelled" })
+            .eq("id", creatorCampaignId);
+        } else if (dttrackerCampaignId && creatorEmail) {
+          // Find and cancel by dttracker campaign + creator email
+          const { data: campaign } = await supabase
+            .from("campaigns")
+            .select("campaign_id")
+            .eq("source_campaign_id", dttrackerCampaignId)
+            .maybeSingle();
+
+          const { data: profile } = await supabase
+            .from("profiles")
+            .select("user_id")
+            .eq("email", creatorEmail.toLowerCase())
+            .maybeSingle();
+
+          if (campaign && profile) {
+            await supabase
+              .from("creator_campaigns")
+              .update({ status: "cancelled" })
+              .eq(
+                "campaign_id",
+                (campaign as { campaign_id: string }).campaign_id
+              )
+              .eq("creator_id", (profile as { user_id: string }).user_id);
+          }
+        }
+
+        return c.json({ status: "ok" });
+      }
+
+      default:
+        console.log(`[webhook] Unhandled event type: ${eventType}`);
+        return c.json({
+          status: "ignored",
+          message: `Unknown event type: ${eventType}`,
+        });
+    }
+  } catch (err) {
+    console.error("DTTracker webhook error:", err);
+    return c.json({ error: "Webhook processing failed" }, 500);
+  }
+});
+
+// Health check for sync
+app.get("/make-server-8061e72e/sync/health", (c) => {
+  return c.json({
+    status: "ok",
+    dttracker_configured: !!Deno.env.get("DTTRACKER_API_URL"),
+    timestamp: new Date().toISOString(),
+  });
+});
 
 // Supabase forwards with pathname /functions/v1/<name>/... — strip prefix so Hono routes match
 async function handleRequest(req: Request): Promise<Response> {
