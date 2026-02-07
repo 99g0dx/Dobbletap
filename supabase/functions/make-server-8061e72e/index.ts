@@ -149,6 +149,110 @@ async function paystackRequest(path: string, init: RequestInit) {
   return json as Record<string, unknown>;
 }
 
+// -------------------------------------------------------------------
+// DTTracker activation helpers
+// -------------------------------------------------------------------
+
+type ContestTier = { rankStart: number; rankEnd: number; amountNgn: number };
+
+function normalizeText(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (Array.isArray(value)) {
+    const parts = value
+      .filter((v) => typeof v === "string")
+      .map((v) => v.trim())
+      .filter(Boolean);
+    return parts.length ? parts.join("\n") : null;
+  }
+  return null;
+}
+
+function normalizeId(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function normalizePlatform(value: unknown): string {
+  if (Array.isArray(value) && value.length > 0) {
+    const first = value.find((v) => typeof v === "string" && v.trim());
+    if (typeof first === "string") return first.trim().toLowerCase();
+  }
+  if (typeof value === "string" && value.trim()) {
+    return value.trim().toLowerCase();
+  }
+  return "tiktok";
+}
+
+function buildDeliverable(parts: Array<string | null | undefined>): string {
+  const text = parts
+    .map((p) => (p ? p.trim() : ""))
+    .filter(Boolean)
+    .join("\n\n");
+  return text || "Details to follow.";
+}
+
+function parsePrizeStructure(value: unknown): Record<number, number> | null {
+  let obj: unknown = value;
+  if (typeof value === "string") {
+    try {
+      obj = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== "object") return null;
+  const record: Record<number, number> = {};
+  for (const [rankKey, amountVal] of Object.entries(
+    obj as Record<string, unknown>
+  )) {
+    const rank = Number(rankKey);
+    const amount =
+      typeof amountVal === "number" ? amountVal : Number(amountVal);
+    if (Number.isFinite(rank) && Number.isFinite(amount)) {
+      record[rank] = amount;
+    }
+  }
+  return Object.keys(record).length ? record : null;
+}
+
+function buildContestTiers(prizeStructure: Record<number, number>): ContestTier[] {
+  const entries = Object.entries(prizeStructure)
+    .map(([rankKey, amount]) => ({
+      rank: Number(rankKey),
+      amount: Number(amount),
+    }))
+    .filter((entry) => Number.isFinite(entry.rank) && Number.isFinite(entry.amount))
+    .sort((a, b) => a.rank - b.rank);
+
+  const tiers: ContestTier[] = [];
+  for (const entry of entries) {
+    const last = tiers[tiers.length - 1];
+    if (
+      last &&
+      last.amountNgn === entry.amount &&
+      last.rankEnd + 1 === entry.rank
+    ) {
+      last.rankEnd = entry.rank;
+    } else {
+      tiers.push({
+        rankStart: entry.rank,
+        rankEnd: entry.rank,
+        amountNgn: entry.amount,
+      });
+    }
+  }
+  return tiers;
+}
+
 // GET /make-server-8061e72e/brand-wallet — balance for agency/brand (send-offer gating)
 app.get("/make-server-8061e72e/brand-wallet", async (c) => {
   try {
@@ -2114,8 +2218,8 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
         timestamp: new Date().toISOString(),
         data: {
           creatorCampaignId,
-          postUrl,
-          platform,
+          postUrl: post_url || null,
+          platform: platform || "tiktok",
           submittedAt: new Date().toISOString(),
         },
       };
@@ -2839,11 +2943,21 @@ app.post("/make-server-8061e72e/sync/submission", async (c) => {
       return c.json({ error: "Missing creatorCampaignId or assetId" }, 400);
     }
 
+    // Get DTTracker activation_id from campaign
+    const { data: creatorCampaign } = await supabase
+      .from("creator_campaigns")
+      .select("campaign:campaigns(source_campaign_id)")
+      .eq("id", creatorCampaignId)
+      .maybeSingle();
+
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+
     const payload: SyncPayload = {
       eventType: "submission_created",
       timestamp: new Date().toISOString(),
       data: {
-        creatorCampaignId,
+        // Use DTTracker's activation_id, not Dobbletap's internal ID
+        creatorCampaignId: dttrackerActivationId || creatorCampaignId,
         assetId,
         version: version ?? 1,
         assetUrl: assetUrl ?? null,
@@ -2900,11 +3014,21 @@ app.post("/make-server-8061e72e/sync/status-change", async (c) => {
       return c.json({ error: "Missing creatorCampaignId or newStatus" }, 400);
     }
 
+    // Get DTTracker activation_id from campaign
+    const { data: creatorCampaign } = await supabase
+      .from("creator_campaigns")
+      .select("campaign:campaigns(source_campaign_id)")
+      .eq("id", creatorCampaignId)
+      .maybeSingle();
+
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+
     const payload: SyncPayload = {
       eventType: "status_changed",
       timestamp: new Date().toISOString(),
       data: {
-        creatorCampaignId,
+        // Use DTTracker's activation_id, not Dobbletap's internal ID
+        creatorCampaignId: dttrackerActivationId || creatorCampaignId,
         oldStatus: oldStatus ?? null,
         newStatus,
         changedBy: user.id,
@@ -3252,60 +3376,185 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
     const signature = c.req.header("x-dttracker-signature");
     const secret = Deno.env.get("DTTRACKER_WEBHOOK_SECRET") ?? null;
 
-    if (!verifyDTTrackerSignature(rawBody, signature, secret)) {
+    if (!await verifyDTTrackerSignature(rawBody, signature, secret)) {
       console.warn("[webhook] Invalid DTTracker signature");
       return c.json({ error: "Invalid signature" }, 401);
     }
 
     const body = JSON.parse(rawBody) as {
       eventType?: string;
+      event_type?: string;
+      type?: string;
+      event?: string;
       data?: Record<string, unknown>;
     };
 
-    const { eventType, data } = body;
-    if (!eventType || !data) {
+    const rawEventType =
+      body.eventType ?? body.event_type ?? body.type ?? body.event;
+    const data = body.data;
+    if (!rawEventType || !data) {
       return c.json({ error: "Missing eventType or data" }, 400);
     }
+
+    const eventType = String(rawEventType)
+      .trim()
+      .toLowerCase()
+      .replace(/\./g, "_");
 
     console.log(`[webhook] Received DTTracker event: ${eventType}`);
 
     switch (eventType) {
-      case "campaign_created": {
-        // Create campaign in Dobble Tap
-        const {
-          dttrackerCampaignId,
+      case "campaign_created":
+      case "activation_created":
+      case "activation_updated": {
+        // Create or update campaign in Dobble Tap (supports DTTracker activations)
+        const payload = data as Record<string, unknown>;
+        const dttrackerCampaignId =
+          normalizeId(payload.dttrackerCampaignId) ??
+          normalizeId(payload.activation_id) ??
+          normalizeId(payload.activationId) ??
+          normalizeId(payload.campaign_id) ??
+          normalizeId(payload.campaignId) ??
+          normalizeId(payload.id);
+
+        if (!dttrackerCampaignId) {
+          return c.json({ error: "Missing DTTracker campaign id" }, 400);
+        }
+
+        const rawType =
+          (typeof payload.campaignType === "string"
+            ? payload.campaignType
+            : null) ??
+          (typeof payload.campaign_type === "string"
+            ? payload.campaign_type
+            : null) ??
+          (typeof payload.type === "string" ? payload.type : null);
+        const campaignType =
+          rawType === "contest" || rawType === "sm_panel" || rawType === "request"
+            ? rawType
+            : "request";
+
+        const brand =
+          normalizeText(payload.brand) ??
+          normalizeText(payload.brandName) ??
+          normalizeText(payload.brand_name) ??
+          normalizeText(payload.workspace_name) ??
+          "DTTracker";
+        const title =
+          normalizeText(payload.title) ??
+          normalizeText(payload.campaignTitle) ??
+          "Untitled campaign";
+        const platform = normalizePlatform(
+          payload.platform ?? payload.platforms ?? payload.primary_platform
+        );
+        const deliverable = buildDeliverable([
+          normalizeText(payload.deliverable),
+          normalizeText(payload.brief),
+          normalizeText(payload.instructions),
+          normalizeText(payload.requirements),
+        ]);
+
+        const compensationRaw =
+          payload.compensation ?? payload.base_rate ?? payload.payment_per_action;
+        const compensationNum = Number(compensationRaw);
+        const compensation = Number.isFinite(compensationNum)
+          ? compensationNum
+          : 0;
+
+        const deadlineRaw =
+          normalizeText(payload.deadline) ?? normalizeText(payload.contest_end_at);
+        let contestEndAt: string | null = null;
+        if (deadlineRaw) {
+          const parsed = new Date(deadlineRaw);
+          contestEndAt = Number.isFinite(parsed.getTime())
+            ? parsed.toISOString()
+            : null;
+        }
+
+        const prizePoolRaw =
+          payload.total_budget ?? payload.prize_pool_total ?? payload.prizePoolTotal;
+        const prizePoolNum = Number(prizePoolRaw);
+        const prizePoolTotal = Number.isFinite(prizePoolNum) ? prizePoolNum : null;
+
+        const prizeStructure = parsePrizeStructure(
+          payload.prize_structure ?? payload.prizeStructure
+        );
+        const tiers = prizeStructure ? buildContestTiers(prizeStructure) : [];
+
+        const visibility = normalizeText(payload.visibility);
+        const contestAudience =
+          visibility === "fans_only"
+            ? "fans_only"
+            : visibility === "public"
+            ? "public"
+            : null;
+
+        const contestRules =
+          campaignType === "contest"
+            ? {
+                platform,
+                selection_criteria:
+                  normalizeText(payload.judging_criteria) ??
+                  normalizeText(payload.selection_criteria) ??
+                  undefined,
+                tiers: tiers.length ? tiers : undefined,
+              }
+            : null;
+
+        const smPanelActivityType =
+          campaignType === "sm_panel"
+            ? normalizeText(payload.task_type)
+            : null;
+
+        const campaignPayload = {
           brand,
-          brandLogoUrl,
+          brand_logo_url:
+            normalizeText(payload.brandLogoUrl) ??
+            normalizeText(payload.brand_logo_url) ??
+            null,
           title,
           platform,
           deliverable,
           compensation,
-        } = data as {
-          dttrackerCampaignId?: string;
-          brand?: string;
-          brandLogoUrl?: string;
-          title?: string;
-          platform?: string;
-          deliverable?: string;
-          compensation?: number;
+          timeline: normalizeText(payload.timeline),
+          campaign_type: campaignType,
+          prize_pool_total: campaignType === "contest" ? prizePoolTotal : null,
+          contest_end_at: campaignType === "contest" ? contestEndAt : null,
+          contest_rules: contestRules,
+          contest_audience: campaignType === "contest" ? contestAudience : null,
+          sm_panel_activity_type: smPanelActivityType,
+          source: "dttracker",
+          source_campaign_id: dttrackerCampaignId,
+          updated_at: new Date().toISOString(),
         };
 
-        if (!brand || !title || !platform || !deliverable) {
-          return c.json({ error: "Missing required campaign fields" }, 400);
+        const { data: existing, error: findErr } = await supabase
+          .from("campaigns")
+          .select("campaign_id")
+          .eq("source", "dttracker")
+          .eq("source_campaign_id", dttrackerCampaignId)
+          .maybeSingle();
+
+        if (findErr) {
+          console.error("[webhook] Failed to lookup campaign:", findErr);
+          return c.json({ error: "Failed to lookup campaign" }, 500);
+        }
+
+        if (existing?.campaign_id) {
+          const { error: updateErr } = await supabase
+            .from("campaigns")
+            .update(campaignPayload)
+            .eq("campaign_id", existing.campaign_id);
+          if (updateErr) {
+            console.error("[webhook] Failed to update campaign:", updateErr);
+            return c.json({ error: "Failed to update campaign" }, 500);
+          }
+          return c.json({ status: "ok", campaignId: existing.campaign_id });
         }
 
         const { data: campaign, error: createErr } = await supabase
           .from("campaigns")
-          .insert({
-            brand,
-            brand_logo_url: brandLogoUrl ?? null,
-            title,
-            platform,
-            deliverable,
-            compensation: compensation ?? 0,
-            source: "dttracker",
-            source_campaign_id: dttrackerCampaignId ?? null,
-          })
+          .insert(campaignPayload)
           .select("campaign_id")
           .single();
 

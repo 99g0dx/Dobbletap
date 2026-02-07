@@ -2,8 +2,8 @@ import type { OfferData } from "../app-types";
 import { Button } from './Button';
 import { Clock, Sparkles, Check } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useState } from 'react';
-import { formatCurrency, Currency } from '../utils/currency';
+import { useEffect, useState } from 'react';
+import { formatCurrency, Currency, CURRENCIES, convertCurrency } from '../utils/currency';
 
 interface OfferPageProps {
   data: OfferData;
@@ -13,14 +13,39 @@ interface OfferPageProps {
 }
 
 export function OfferPage({ data, onAccept, onDecline, currency = 'NGN' }: OfferPageProps) {
-  const [negotiateAmount, setNegotiateAmount] = useState(data.counterAmount.toString());
   const [showNegotiateInput, setShowNegotiateInput] = useState(false);
+  const [selectedCurrency, setSelectedCurrency] = useState<Currency>(currency);
+  const [negotiateAmount, setNegotiateAmount] = useState(() =>
+    convertCurrency(data.counterAmount, 'NGN', currency).toString()
+  );
+  const currencyOptions: Currency[] = ['NGN', 'USD', 'GBP', 'EUR', 'ZAR'];
+  const displayAmount = convertCurrency(data.amount, 'NGN', currency);
+
+  useEffect(() => {
+    setSelectedCurrency(currency);
+    setNegotiateAmount(convertCurrency(data.counterAmount, 'NGN', currency).toString());
+  }, [currency, data.counterAmount]);
 
   const handleNegotiate = () => {
     const amount = parseFloat(negotiateAmount);
     if (!isNaN(amount) && amount > 0) {
-      onAccept(amount);
+      const amountInBaseCurrency =
+        selectedCurrency === 'NGN'
+          ? amount
+          : convertCurrency(amount, selectedCurrency, 'NGN');
+      onAccept(amountInBaseCurrency);
     }
+  };
+
+  const handleCurrencyChange = (nextCurrency: Currency) => {
+    if (nextCurrency === selectedCurrency) return;
+
+    const amount = parseFloat(negotiateAmount);
+    if (!isNaN(amount) && amount > 0) {
+      const converted = convertCurrency(amount, selectedCurrency, nextCurrency);
+      setNegotiateAmount(converted.toString());
+    }
+    setSelectedCurrency(nextCurrency);
   };
 
   return (
@@ -78,7 +103,7 @@ export function OfferPage({ data, onAccept, onDecline, currency = 'NGN' }: Offer
               <div className="text-center">
                 <div className="text-xs text-slate-500 uppercase tracking-widest mb-3">Compensation</div>
                 <div className="text-7xl sm:text-8xl font-bold text-white mb-2 tracking-tight">
-                  {formatCurrency(data.amount, currency)}
+                  {formatCurrency(displayAmount, currency)}
                 </div>
                 <div className="text-sm text-slate-400">One-time payment</div>
               </div>
@@ -156,7 +181,7 @@ export function OfferPage({ data, onAccept, onDecline, currency = 'NGN' }: Offer
           >
             <span className="flex items-center justify-center gap-2">
               <Check className="w-4 h-4" />
-              <span>Accept {formatCurrency(data.amount, currency)}</span>
+              <span>Accept {formatCurrency(displayAmount, currency)}</span>
             </span>
           </Button>
           
@@ -172,15 +197,33 @@ export function OfferPage({ data, onAccept, onDecline, currency = 'NGN' }: Offer
               <label className="block text-xs text-slate-400 font-medium mb-2">
                 Enter your counter offer
               </label>
-              <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg font-semibold">$</span>
-                <input
-                  type="number"
-                  value={negotiateAmount}
-                  onChange={(e) => setNegotiateAmount(e.target.value)}
-                  placeholder="Enter amount"
-                  className="w-full pl-8 pr-4 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-base text-white font-semibold placeholder-slate-600 focus:border-[#0ea5e9] focus:outline-none transition-colors"
-                />
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg font-semibold">
+                    {CURRENCIES[selectedCurrency].symbol}
+                  </span>
+                  <input
+                    type="number"
+                    value={negotiateAmount}
+                    onChange={(e) => setNegotiateAmount(e.target.value)}
+                    placeholder="Enter amount"
+                    className="w-full pl-8 pr-4 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-base text-white font-semibold placeholder-slate-600 focus:border-[#0ea5e9] focus:outline-none transition-colors"
+                  />
+                </div>
+                <div className="min-w-[92px]">
+                  <select
+                    value={selectedCurrency}
+                    onChange={(e) => handleCurrencyChange(e.target.value as Currency)}
+                    aria-label="Select currency"
+                    className="w-full px-3 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white font-semibold focus:border-[#0ea5e9] focus:outline-none transition-colors"
+                  >
+                    {currencyOptions.map((code) => (
+                      <option key={code} value={code} className="bg-[#0D0D0D]">
+                        {code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <div className="flex gap-2">
                 <button

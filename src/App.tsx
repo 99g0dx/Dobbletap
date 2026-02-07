@@ -15,7 +15,7 @@ import { MobileNav } from "./components/MobileNav";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { Menu, AlertCircle, Loader2, RefreshCw, Bell } from "lucide-react";
 import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
-import { Currency } from "./utils/currency";
+import { Currency, CURRENCIES } from "./utils/currency";
 import { supabase } from "./utils/supabase/client";
 import type {
   CreatorProfileRow,
@@ -114,9 +114,21 @@ export default function App() {
   const accountType: AccountType = "creator";
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
-  const [currency, setCurrency] = useState<Currency>("NGN");
+  const [currency, setCurrency] = useState<Currency>(() => {
+    if (typeof window === "undefined") return "NGN";
+    const stored = window.localStorage.getItem("dt_preferred_currency");
+    if (stored && stored in CURRENCIES) return stored as Currency;
+    return "NGN";
+  });
   const [role, setRole] = useState<"creator" | "admin" | null>(null);
   const [roleLoading, setRoleLoading] = useState(true);
+
+  const handleCurrencyChange = (nextCurrency: Currency) => {
+    setCurrency(nextCurrency);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("dt_preferred_currency", nextCurrency);
+    }
+  };
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [walletBalance, setWalletBalance] = useState<WalletBalance>({
@@ -230,6 +242,17 @@ export default function App() {
           .eq("creator_id", session!.user!.id)
           .order("offer_date", { ascending: false });
 
+        const nowIso = new Date().toISOString();
+        const { data: contestRows, error: contestError } = await supabase
+          .from("campaigns")
+          .select(
+            "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id,created_at"
+          )
+          .eq("campaign_type", "contest")
+          .eq("source", "dttracker")
+          .gt("contest_end_at", nowIso)
+          .order("created_at", { ascending: false });
+
         if (ccError) {
           console.error("Creator campaigns fetch error:", ccError);
           const msg = ccError.message || "Failed to load campaigns.";
@@ -241,58 +264,120 @@ export default function App() {
           setCampaigns([]);
           toast.error(msg);
         } else {
-          setCampaigns(
-            (ccRows ?? []).map((row: any) => {
-              // Supabase may return nested relation as object or single-element array
-              const c = Array.isArray(row.campaign)
-                ? row.campaign[0]
-                : row.campaign;
-              const rate = Number(row.rate ?? c?.compensation ?? 0);
-              const contestEndAt = c?.contest_end_at;
-              const contestRules = c?.contest_rules as
+          const formatDate = (value: string | number | Date | null | undefined) =>
+            value
+              ? new Date(value).toLocaleDateString(undefined, {
+                  year: "numeric",
+                  month: "short",
+                  day: "numeric",
+                })
+              : undefined;
+
+          const baseCampaigns = (ccRows ?? []).map((row: any) => {
+            // Supabase may return nested relation as object or single-element array
+            const c = Array.isArray(row.campaign) ? row.campaign[0] : row.campaign;
+            const rate = Number(row.rate ?? c?.compensation ?? 0);
+            const contestEndAt = c?.contest_end_at;
+            const contestRules = c?.contest_rules as
+              | Campaign["contestRules"]
+              | undefined;
+            const hasMetrics =
+              row.views != null ||
+              row.likes != null ||
+              row.comments != null ||
+              row.shares != null;
+            return {
+              id: row.id,
+              campaignId: c?.campaign_id,
+              brand: c?.brand ?? "—",
+              brandLogo: c?.brand_logo_url ?? undefined,
+              title: c?.title ?? "Untitled",
+              platform: c?.platform ?? "tiktok",
+              deliverable: c?.deliverable ?? "",
+              compensation: rate,
+              rate,
+              timeline: c?.timeline ?? "",
+              status: row.status ?? "offered",
+              deadline: formatDate(row.deadline),
+              deadlineISO: row.deadline
+                ? typeof row.deadline === "string"
+                  ? row.deadline
+                  : new Date(row.deadline).toISOString()
+                : undefined,
+              offerDate: formatDate(row.offer_date),
+              lastFeedback: row.last_feedback ?? undefined,
+              campaignType: c?.campaign_type ?? "request",
+              prizePoolTotal:
+                c?.prize_pool_total != null
+                  ? Number(c.prize_pool_total)
+                  : undefined,
+              contestEndAt: contestEndAt
+                ? typeof contestEndAt === "string"
+                  ? contestEndAt
+                  : new Date(contestEndAt).toISOString()
+                : undefined,
+              contestRules: contestRules ?? undefined,
+              contestAudience:
+                (c?.contest_audience as "public" | "fans_only") ?? undefined,
+              smPanelActivityType: c?.sm_panel_activity_type ?? undefined,
+              postUrl: row.post_url ?? undefined,
+              source:
+                (c?.source as "standalone" | "dttracker") ?? "standalone",
+              sourceCampaignId: c?.source_campaign_id ?? undefined,
+              metrics: hasMetrics
+                ? {
+                    views: row.views ?? 0,
+                    likes: row.likes ?? 0,
+                    comments: row.comments ?? 0,
+                    shares: row.shares ?? 0,
+                  }
+                : undefined,
+            };
+          });
+
+          if (contestError) {
+            console.warn("Contest campaigns fetch error:", contestError);
+          }
+
+          const existingCampaignIds = new Set(
+            baseCampaigns
+              .map((c) => c.campaignId)
+              .filter((id): id is string => !!id)
+          );
+
+          const extraContests = (contestRows ?? [])
+            .filter(
+              (row: any) =>
+                row?.campaign_id && !existingCampaignIds.has(row.campaign_id)
+            )
+            .map((row: any) => {
+              const contestEndAt = row.contest_end_at;
+              const contestRules = row.contest_rules as
                 | Campaign["contestRules"]
                 | undefined;
-              const hasMetrics =
-                row.views != null ||
-                row.likes != null ||
-                row.comments != null ||
-                row.shares != null;
               return {
-                id: row.id,
-                campaignId: c?.campaign_id,
-                brand: c?.brand ?? "—",
-                brandLogo: c?.brand_logo_url ?? undefined,
-                title: c?.title ?? "Untitled",
-                platform: c?.platform ?? "tiktok",
-                deliverable: c?.deliverable ?? "",
-                compensation: rate,
-                rate,
-                timeline: c?.timeline ?? "",
-                status: row.status ?? "offered",
-                deadline: row.deadline
-                  ? new Date(row.deadline).toLocaleDateString(undefined, {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })
+                id: `contest-${row.campaign_id}`,
+                campaignId: row.campaign_id,
+                brand: row.brand ?? "—",
+                brandLogo: row.brand_logo_url ?? undefined,
+                title: row.title ?? "Untitled",
+                platform: row.platform ?? "tiktok",
+                deliverable: row.deliverable ?? "",
+                compensation: Number(row.compensation ?? 0),
+                rate: Number(row.compensation ?? 0),
+                timeline: row.timeline ?? "",
+                status: "offered",
+                deadline: formatDate(contestEndAt),
+                deadlineISO: contestEndAt
+                  ? typeof contestEndAt === "string"
+                    ? contestEndAt
+                    : new Date(contestEndAt).toISOString()
                   : undefined,
-                deadlineISO: row.deadline
-                  ? typeof row.deadline === "string"
-                    ? row.deadline
-                    : new Date(row.deadline).toISOString()
-                  : undefined,
-                offerDate: row.offer_date
-                  ? new Date(row.offer_date).toLocaleDateString(undefined, {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })
-                  : undefined,
-                lastFeedback: row.last_feedback ?? undefined,
-                campaignType: c?.campaign_type ?? "request",
+                offerDate: formatDate(row.created_at),
+                campaignType: row.campaign_type ?? "contest",
                 prizePoolTotal:
-                  c?.prize_pool_total != null
-                    ? Number(c.prize_pool_total)
+                  row.prize_pool_total != null
+                    ? Number(row.prize_pool_total)
                     : undefined,
                 contestEndAt: contestEndAt
                   ? typeof contestEndAt === "string"
@@ -301,23 +386,15 @@ export default function App() {
                   : undefined,
                 contestRules: contestRules ?? undefined,
                 contestAudience:
-                  (c?.contest_audience as "public" | "fans_only") ?? undefined,
-                smPanelActivityType: c?.sm_panel_activity_type ?? undefined,
-                postUrl: row.post_url ?? undefined,
+                  (row.contest_audience as "public" | "fans_only") ?? undefined,
+                smPanelActivityType: row.sm_panel_activity_type ?? undefined,
                 source:
-                  (c?.source as "standalone" | "dttracker") ?? "standalone",
-                sourceCampaignId: c?.source_campaign_id ?? undefined,
-                metrics: hasMetrics
-                  ? {
-                      views: row.views ?? 0,
-                      likes: row.likes ?? 0,
-                      comments: row.comments ?? 0,
-                      shares: row.shares ?? 0,
-                    }
-                  : undefined,
+                  (row.source as "standalone" | "dttracker") ?? "standalone",
+                sourceCampaignId: row.source_campaign_id ?? undefined,
               };
-            })
-          );
+            });
+
+          setCampaigns([...baseCampaigns, ...extraContests]);
         }
 
         // Profile
@@ -1587,7 +1664,7 @@ export default function App() {
                         console.log("Request auth:", action)
                       }
                       currency={currency}
-                      onCurrencyChange={setCurrency}
+                      onCurrencyChange={handleCurrencyChange}
                       profile={profile || undefined}
                       bankAccount={bankAccount}
                       onSaveProfile={handleSaveProfile}

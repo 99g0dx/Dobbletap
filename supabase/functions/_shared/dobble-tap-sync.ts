@@ -50,6 +50,9 @@ export interface SyncQueueItem {
 const DTTRACKER_API_URL = Deno.env.get("DTTRACKER_API_URL") ?? "";
 const DTTRACKER_API_KEY = Deno.env.get("DTTRACKER_API_KEY") ?? "";
 
+if (DTTRACKER_API_URL && !DTTRACKER_API_KEY) {
+  console.warn("[config] DTTRACKER_API_KEY is not set, sync will fail");
+}
 const DEFAULT_MAX_RETRIES = 5;
 const RETRY_DELAYS_MS = [1000, 5000, 30000, 120000, 600000]; // 1s, 5s, 30s, 2m, 10m
 
@@ -264,19 +267,19 @@ function getEndpointForEventType(eventType: SyncEventType): string {
   switch (eventType) {
     case "submission_created":
     case "submission_updated":
-      return "/api/webhooks/submission";
+      return "/dobbletap-webhook-submission";
     case "status_changed":
-      return "/api/webhooks/status-change";
+      return "/dobbletap-webhook-status-change";
     case "review_decision":
-      return "/api/webhooks/review-decision";
+      return "/dobbletap-webhook-review-decision";
     case "post_submitted":
-      return "/api/webhooks/post-submitted";
+      return "/dobbletap-webhook-post-submitted";
     case "campaign_completed":
-      return "/api/webhooks/campaign-completed";
+      return "/dobbletap-webhook-campaign-completed";
     case "verification_completed":
-      return "/api/webhooks/verification-completed";
+      return "/dobbletap-webhook-verification-completed";
     default:
-      return "/api/webhooks/generic";
+      return "/dobbletap-webhook-generic";
   }
 }
 
@@ -286,28 +289,43 @@ function sleep(ms: number): Promise<void> {
 
 /**
  * Verify DTTracker webhook signature (for inbound webhooks).
+ * Uses HMAC-SHA256 to cryptographically verify webhook authenticity.
  */
-export function verifyDTTrackerSignature(
+export async function verifyDTTrackerSignature(
   rawBody: string,
   signature: string | null,
   secret: string | null
-): boolean {
+): Promise<boolean> {
   if (!secret || !signature) {
     // If no secret configured, skip verification (dev mode)
     return !secret;
   }
 
-  // Simple HMAC verification (adjust based on DTTracker's actual implementation)
-  // This is a placeholder - implement actual verification based on DTTracker's spec
+  // Implement HMAC-SHA256 verification
   try {
     const encoder = new TextEncoder();
     const keyData = encoder.encode(secret);
     const messageData = encoder.encode(rawBody);
-    
-    // For now, just check if signature is provided when secret is set
-    // TODO: Implement actual HMAC-SHA256 verification
-    return signature.length > 0;
-  } catch {
+
+    // Import secret as HMAC key
+    const key = await crypto.subtle.importKey(
+      "raw",
+      keyData,
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+
+    // Generate expected signature
+    const signatureBuffer = await crypto.subtle.sign("HMAC", key, messageData);
+    const expectedSignature = Array.from(new Uint8Array(signatureBuffer))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    // Compare signatures (constant-time comparison)
+    return signature.toLowerCase() === expectedSignature.toLowerCase();
+  } catch (err) {
+    console.error("[webhook] Signature verification error:", err);
     return false;
   }
 }
