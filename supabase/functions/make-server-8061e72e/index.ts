@@ -1606,19 +1606,25 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
           .eq("type", "withdrawal")
           .eq("status", "pending");
 
-        // Sync to DTTracker if withdrawal is related to a campaign
+        // Sync to DTTracker if withdrawal is related to a campaign (use DTTracker activation id)
         if (
           ledgerEntry &&
           (ledgerEntry as { creator_campaign_id?: string }).creator_campaign_id
         ) {
-          const creatorCampaignId = (
+          const creatorCampaignIdDobble = (
             ledgerEntry as { creator_campaign_id: string }
           ).creator_campaign_id;
+          const { data: ccRow } = await supabase
+            .from("creator_campaigns")
+            .select("campaign:campaigns(source_campaign_id)")
+            .eq("id", creatorCampaignIdDobble)
+            .maybeSingle();
+          const sourceCampaignId = (ccRow as any)?.campaign?.source_campaign_id;
           const payload: SyncPayload = {
             eventType: "campaign_completed",
             timestamp: new Date().toISOString(),
             data: {
-              creatorCampaignId,
+              creatorCampaignId: sourceCampaignId || creatorCampaignIdDobble,
               withdrawalId: (existing as { id?: string }).id,
               withdrawalReference: withdrawalRef,
               amount: (existing as { amount?: number }).amount,
@@ -1732,19 +1738,25 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
         .eq("type", "withdrawal")
         .eq("status", "pending");
 
-      // Sync failure to DTTracker if withdrawal is related to a campaign
+      // Sync failure to DTTracker if withdrawal is related to a campaign (use DTTracker activation id)
       if (
         ledgerEntry &&
         (ledgerEntry as { creator_campaign_id?: string }).creator_campaign_id
       ) {
-        const creatorCampaignId = (
+        const creatorCampaignIdDobble = (
           ledgerEntry as { creator_campaign_id: string }
         ).creator_campaign_id;
+        const { data: ccRow } = await supabase
+          .from("creator_campaigns")
+          .select("campaign:campaigns(source_campaign_id)")
+          .eq("id", creatorCampaignIdDobble)
+          .maybeSingle();
+        const sourceCampaignId = (ccRow as any)?.campaign?.source_campaign_id;
         const payload: SyncPayload = {
           eventType: "campaign_completed",
           timestamp: new Date().toISOString(),
           data: {
-            creatorCampaignId,
+            creatorCampaignId: sourceCampaignId || creatorCampaignIdDobble,
             withdrawalId: (existing as { id?: string }).id,
             withdrawalReference: reference,
             status: "failed",
@@ -2211,16 +2223,24 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
       .update({ used: true })
       .eq("token", token);
     
-    // Sync post submission to DTTracker
+    // Sync post submission to DTTracker (use DTTracker activation id = source_campaign_id)
     try {
+      const { data: ccRow } = await supabase
+        .from("creator_campaigns")
+        .select("creator_id, campaign:campaigns(source_campaign_id)")
+        .eq("id", creatorCampaignId)
+        .maybeSingle();
+      const sourceCampaignId = (ccRow as any)?.campaign?.source_campaign_id;
+      const creatorId = (ccRow as any)?.creator_id;
       const payload: SyncPayload = {
         eventType: "post_submitted",
         timestamp: new Date().toISOString(),
         data: {
-          creatorCampaignId,
+          creatorCampaignId: sourceCampaignId || creatorCampaignId,
           postUrl: post_url || null,
           platform: platform || "tiktok",
           submittedAt: new Date().toISOString(),
+          submittedBy: creatorId ?? undefined,
         },
       };
 
@@ -2576,6 +2596,7 @@ app.post(
                   eventType: "verification_completed",
                   timestamp: new Date().toISOString(),
                   data: {
+                    submissionId: entityId,
                     entryId: entityId,
                     campaignId: entry.campaign_id,
                     creatorId: entry.creator_id,
@@ -2651,23 +2672,24 @@ app.post(
                 });
             }
 
-            // Sync verification results to DTTracker
+            // Sync verification results to DTTracker (use DTTracker activation id for creatorCampaignId)
             try {
               const { data: submission } = await supabase
                 .from("creator_campaigns")
-                .select("id, campaign_id, creator_id")
+                .select("id, campaign_id, creator_id, campaign:campaigns(source_campaign_id)")
                 .eq("id", entityId)
                 .single();
 
               if (submission) {
+                const sourceCampaignId = (submission as any)?.campaign?.source_campaign_id;
                 const payload: SyncPayload = {
                   eventType: "verification_completed",
                   timestamp: new Date().toISOString(),
                   data: {
                     submissionId: entityId,
-                    creatorCampaignId: entityId,
-                    campaignId: submission.campaign_id,
-                    creatorId: submission.creator_id,
+                    creatorCampaignId: sourceCampaignId || entityId,
+                    campaignId: (submission as { campaign_id: string }).campaign_id,
+                    creatorId: (submission as { creator_id: string }).creator_id,
                     verificationStatus: verificationResult.overallStatus,
                     taskCompletedVerified: verificationResult.taskCompletedVerified,
                     screenshotVerified: verificationResult.screenshotVerified,
@@ -3090,11 +3112,18 @@ app.post("/make-server-8061e72e/sync/review-decision", async (c) => {
       return c.json({ error: "Missing creatorCampaignId or decision" }, 400);
     }
 
+    const { data: creatorCampaign } = await supabase
+      .from("creator_campaigns")
+      .select("campaign:campaigns(source_campaign_id)")
+      .eq("id", creatorCampaignId)
+      .maybeSingle();
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+
     const payload: SyncPayload = {
       eventType: "review_decision",
       timestamp: new Date().toISOString(),
       data: {
-        creatorCampaignId,
+        creatorCampaignId: dttrackerActivationId || creatorCampaignId,
         assetId: assetId ?? null,
         decisionId: decisionId ?? null,
         decision,
@@ -3200,11 +3229,18 @@ app.post("/make-server-8061e72e/sync/post-submitted", async (c) => {
       return c.json({ error: "Missing creatorCampaignId or postUrl" }, 400);
     }
 
+    const { data: creatorCampaign } = await supabase
+      .from("creator_campaigns")
+      .select("campaign:campaigns(source_campaign_id)")
+      .eq("id", creatorCampaignId)
+      .maybeSingle();
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+
     const payload: SyncPayload = {
       eventType: "post_submitted",
       timestamp: new Date().toISOString(),
       data: {
-        creatorCampaignId,
+        creatorCampaignId: dttrackerActivationId || creatorCampaignId,
         postUrl,
         submittedAt: new Date().toISOString(),
         submittedBy: user.id,
@@ -3296,6 +3332,185 @@ app.post("/make-server-8061e72e/sync/contest-entry-status-change", async (c) => 
   } catch (err) {
     console.error("Contest entry status change sync error:", err);
     return c.json({ error: "Failed to sync status change" }, 500);
+  }
+});
+
+// Parse Dobbletap follower_range (e.g. "1k-10k", "10k-50k") to numeric for DTTracker.
+function parseFollowerRangeToNumber(followerRange: string | null | undefined): number {
+  const DEFAULT = 5000;
+  if (!followerRange || typeof followerRange !== "string") return DEFAULT;
+  const s = followerRange.trim().toLowerCase().replace(/\s/g, "");
+  // Range: "1k-10k" -> midpoint 5500, "10k-50k" -> 30000, "50k-100k" -> 75000
+  const rangeMatch = s.match(/^(\d+(?:\.\d+)?)(k|m)?\-(\d+(?:\.\d+)?)(k|m)?$/);
+  if (rangeMatch) {
+    const [, low, lowUnit, high, highUnit] = rangeMatch;
+    const mult = (u: string) => (u === "k" ? 1000 : u === "m" ? 1_000_000 : 1);
+    const lowNum = parseFloat(low) * mult(lowUnit ?? "");
+    const highNum = parseFloat(high) * mult(highUnit ?? "");
+    return Math.round((lowNum + highNum) / 2);
+  }
+  // Single value: "10k", "100k+"
+  const singleMatch = s.match(/^(\d+(?:\.\d+)?)(k|m)?\+?$/);
+  if (singleMatch) {
+    const [, num, unit] = singleMatch;
+    const m = unit === "k" ? 1000 : unit === "m" ? 1_000_000 : 1;
+    return Math.round(parseFloat(num) * m);
+  }
+  const num = parseFloat(s.replace(/[^\d.]/g, ""));
+  if (!Number.isNaN(num)) return Math.round(num);
+  return DEFAULT;
+}
+
+// POST /make-server-8061e72e/sync/creator-sync
+// Sync creator data to DTTracker (one payload object per social account; batch 100)
+app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as { creatorIds?: string[] };
+    const requestedIds = body.creatorIds;
+    const isAdmin = isAdminUser(user);
+
+    let creatorIds: string[];
+    if (requestedIds && Array.isArray(requestedIds) && requestedIds.length > 0) {
+      if (!isAdmin) {
+        const allowed = requestedIds.filter((id) => id === user.id);
+        if (allowed.length === 0) return c.json({ error: "Forbidden: can only sync own creator" }, 403);
+        creatorIds = allowed;
+      } else {
+        creatorIds = requestedIds;
+      }
+    } else {
+      if (!isAdmin) return c.json({ error: "Forbidden: admin required to sync all creators" }, 403);
+      const { data: allCreators } = await supabase
+        .from("creators")
+        .select("creator_id")
+        .limit(100);
+      creatorIds = (allCreators ?? []).map((r: { creator_id: string }) => r.creator_id);
+    }
+
+    if (creatorIds.length === 0) {
+      return c.json({ synced: 0, failed: 0, errors: [], message: "No creators to sync" });
+    }
+
+    const { data: socialRows, error: socialErr } = await supabase
+      .from("creator_social_accounts")
+      .select("creator_id, platform, handle, follower_range")
+      .in("creator_id", creatorIds)
+      .in("platform", ["instagram", "tiktok", "youtube"]);
+
+    if (socialErr) {
+      console.error("Creator sync: fetch social accounts error", socialErr);
+      return c.json({ error: "Failed to fetch creator social accounts" }, 500);
+    }
+
+    if (!socialRows || socialRows.length === 0) {
+      return c.json({ synced: 0, failed: 0, errors: [], message: "No social accounts to sync" });
+    }
+
+    const creatorIdSet = [...new Set((socialRows as { creator_id: string }[]).map((r) => r.creator_id))];
+    const { data: creatorsRows } = await supabase
+      .from("creators")
+      .select("creator_id, display_name, niche")
+      .in("creator_id", creatorIdSet);
+    const { data: profilesRows } = await supabase
+      .from("profiles")
+      .select("user_id, email, phone, full_name")
+      .in("user_id", creatorIdSet);
+    const { data: creatorProfilesRows } = await supabase
+      .from("creator_profiles")
+      .select("user_id, bio, location, niches")
+      .in("user_id", creatorIdSet);
+
+    const byCreator = (creatorsRows ?? []).reduce(
+      (acc: Record<string, { display_name?: string; niche?: string }>, r: any) => {
+        acc[r.creator_id] = { display_name: r.display_name, niche: r.niche };
+        return acc;
+      },
+      {}
+    );
+    const byProfile = (profilesRows ?? []).reduce(
+      (acc: Record<string, { email?: string; phone?: string; full_name?: string }>, r: any) => {
+        acc[r.user_id] = { email: r.email, phone: r.phone, full_name: r.full_name };
+        return acc;
+      },
+      {}
+    );
+    const byCreatorProfile = (creatorProfilesRows ?? []).reduce(
+      (acc: Record<string, { bio?: string; location?: string; niches?: string[] }>, r: any) => {
+        acc[r.user_id] = { bio: r.bio, location: r.location, niches: r.niches };
+        return acc;
+      },
+      {}
+    );
+
+    const creators: Array<{
+      id: string;
+      handle: string;
+      platform: string;
+      follower_count: number;
+      email?: string;
+      phone?: string;
+      location?: string;
+      bio?: string;
+      categories?: string[];
+      verificationStatus?: string;
+    }> = [];
+
+    for (const row of socialRows as Array<{ creator_id: string; platform: string; handle: string; follower_range?: string }>) {
+      const cid = row.creator_id;
+      const cr = byCreator[cid];
+      const pr = byProfile[cid];
+      const cp = byCreatorProfile[cid];
+      let handle = (row.handle ?? "").trim();
+      if (handle && !handle.startsWith("@")) handle = `@${handle}`;
+      const categories: string[] = [];
+      if (cp?.niches?.length) categories.push(...cp.niches);
+      if (cr?.niche && !categories.includes(cr.niche)) categories.push(cr.niche);
+      creators.push({
+        id: cid,
+        handle: handle || `@unknown`,
+        platform: row.platform,
+        follower_count: parseFollowerRangeToNumber(row.follower_range),
+        email: pr?.email ?? undefined,
+        phone: pr?.phone ?? undefined,
+        location: cp?.location ?? undefined,
+        bio: cp?.bio ?? undefined,
+        categories: categories.length ? categories : undefined,
+        verificationStatus: "pending",
+      });
+    }
+
+    const BATCH_SIZE = 100;
+    let synced = 0;
+    let failed = 0;
+    const errors: string[] = [];
+
+    for (let i = 0; i < creators.length; i += BATCH_SIZE) {
+      const batch = creators.slice(i, i + BATCH_SIZE);
+      const payload: SyncPayload = {
+        eventType: "creator_sync",
+        timestamp: new Date().toISOString(),
+        creators: batch,
+      };
+      const result = await syncToDTTracker(payload, supabase);
+      if (result.success) synced += batch.length;
+      else {
+        failed += batch.length;
+        errors.push(result.error ?? "Unknown error");
+      }
+    }
+
+    return c.json({
+      synced,
+      failed,
+      total: creators.length,
+      errors: errors.length ? errors : undefined,
+    });
+  } catch (err) {
+    console.error("Creator sync error:", err);
+    return c.json({ error: "Failed to sync creators" }, 500);
   }
 });
 

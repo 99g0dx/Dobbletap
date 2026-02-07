@@ -16,12 +16,15 @@ export type SyncEventType =
   | "review_decision"
   | "post_submitted"
   | "campaign_completed"
-  | "verification_completed";
+  | "verification_completed"
+  | "creator_sync";
 
 export interface SyncPayload {
   eventType: SyncEventType;
   timestamp: string;
-  data: Record<string, unknown>;
+  data?: Record<string, unknown>;
+  /** For creator_sync: top-level creators array per DTTracker spec */
+  creators?: unknown[];
 }
 
 export interface SyncResult {
@@ -78,6 +81,11 @@ export async function syncToDTTracker(
   const endpoint = getEndpointForEventType(payload.eventType);
   const url = `${DTTRACKER_API_URL}${endpoint}`;
 
+  const body =
+    payload.eventType === "creator_sync" && Array.isArray(payload.creators)
+      ? { eventType: payload.eventType, timestamp: payload.timestamp, creators: payload.creators }
+      : payload;
+
   let lastError: string | null = null;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -89,7 +97,7 @@ export async function syncToDTTracker(
           "Authorization": `Bearer ${DTTRACKER_API_KEY}`,
           "X-Source": "dobble-tap",
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
 
       if (response.ok) {
@@ -265,6 +273,8 @@ export async function processSyncQueue(
 
 function getEndpointForEventType(eventType: SyncEventType): string {
   switch (eventType) {
+    case "creator_sync":
+      return "/creator-sync-from-dobbletap";
     case "submission_created":
     case "submission_updated":
       return "/dobbletap-webhook-submission";

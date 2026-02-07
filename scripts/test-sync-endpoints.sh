@@ -87,6 +87,22 @@ else
 fi
 echo ""
 
+# Test 5: Creator Sync (Dobbletap → DTTracker)
+echo -e "${GREEN}Test 5: Creator Sync${NC}"
+if [ -z "$AUTH_TOKEN" ]; then
+    echo -e "${YELLOW}⚠️  Skipping (no auth token provided)${NC}"
+else
+    echo "Call POST /sync/creator-sync with one or two creator UUIDs (creator_id = user_id)."
+    echo "Manual test (replace CREATOR_UUID with a real creator_id):"
+    echo "  curl -X POST \\"
+    echo "    -H \"Authorization: Bearer \$AUTH_TOKEN\" \\"
+    echo "    -H \"Content-Type: application/json\" \\"
+    echo "    -d '{\"creatorIds\": [\"CREATOR_UUID\"]}' \\"
+    echo "    ${BASE_URL}/sync/creator-sync"
+    echo "Verify in DTTracker: SELECT * FROM creators WHERE dobble_tap_creator_id IS NOT NULL;"
+fi
+echo ""
+
 echo -e "${GREEN}✅ Tests completed!${NC}"
 echo ""
 echo "For full testing, see DEPLOYMENT_GUIDE.md"

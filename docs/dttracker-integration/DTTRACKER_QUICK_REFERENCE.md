@@ -2,6 +2,10 @@
 
 **Auth**: `Authorization: Bearer 8f1e2f41a4f31059bfd8f35c7e1c72dceb324829e3a9ba49138a8fcf4fd46f0e`
 
+**Activation ID:** All outbound webhooks send **DTTracker’s activation id** (`campaigns.source_campaign_id`) as `creatorCampaignId`, not Dobbletap’s internal `creator_campaigns.id`. DTTracker should look up activations by this id.
+
+**Creator sync:** Dobbletap sends creator data to DTTracker via `POST /creator-sync-from-dobbletap` (body: `{ eventType, timestamp, creators }`). One payload object per social account; `follower_range` is mapped to numeric. See [DTTRACKER_INTEGRATION_STATUS.md](../../DTTRACKER_INTEGRATION_STATUS.md) for testing.
+
 ---
 
 ## 1. POST /api/webhooks/submission

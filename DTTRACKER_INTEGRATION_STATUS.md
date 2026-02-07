@@ -5,6 +5,8 @@
 DTTracker sync is **live**. In place today:
 
 - **Outbound events:** Content submission, status changes, review decisions, post submissions, and Paystack campaign completion events sync to DTTracker (including contest entries and verification).
+- **Creator sync:** Creator data is synced to DTTracker via `POST /sync/creator-sync` (one payload per social account; `follower_range` mapped to numeric). Triggered when creators save social accounts in Profile; admin can sync all or specific `creatorIds`.
+- **Activation ID:** All outbound webhooks that reference an activation send DTTracker’s **activation id** (`campaigns.source_campaign_id`) as `creatorCampaignId`, not Dobbletap’s `creator_campaigns.id`. This applies to: `post_submitted` (public submit and `/sync/post-submitted`), `sync/submission`, `sync/status-change`, `sync/review-decision`, `campaign_completed` (Paystack withdrawal success/failure), and `verification_completed` (SM panel and contest).
 - **Inbound webhook:** DTTracker can create campaigns, send offers, and cancel activations via `POST /webhooks/dttracker`.
 - **Sync queue:** `dobble_tap_sync_queue` with retries; `POST /sync/process-queue` and `GET /sync/queue-status` (admin).
 - **Cron:** GitHub Actions (or equivalent) calls `/sync/process-queue` on a schedule (e.g. every 5 minutes).
@@ -25,10 +27,11 @@ This document outlines what's implemented and serves as a reference for the DTTr
 - ✅ Environment variables: `DTTRACKER_API_URL`, `DTTRACKER_API_KEY`, `DTTRACKER_WEBHOOK_SECRET`
 
 ### 2. Outbound Sync Endpoints (Dobble Tap → DTTracker)
-- ✅ `POST /sync/submission` - Content submission sync
-- ✅ `POST /sync/status-change` - Status change sync (manual trigger)
-- ✅ `POST /sync/review-decision` - Review decision sync
-- ✅ `POST /sync/post-submitted` - Post URL submission sync (manual trigger)
+- ✅ `POST /sync/submission` - Content submission sync (sends `source_campaign_id` as `creatorCampaignId`)
+- ✅ `POST /sync/status-change` - Status change sync (sends `source_campaign_id` as `creatorCampaignId`)
+- ✅ `POST /sync/review-decision` - Review decision sync (sends `source_campaign_id` as `creatorCampaignId`)
+- ✅ `POST /sync/post-submitted` - Post URL submission sync (sends `source_campaign_id` as `creatorCampaignId`)
+- ✅ `POST /sync/creator-sync` - Creator data sync to DTTracker (body: `{ creatorIds?: string[] }`; admin can omit for “all” with limit)
 - ✅ `POST /sync/process-queue` - Process sync queue
 - ✅ `GET /sync/queue-status` - Queue status (admin)
 
@@ -243,3 +246,4 @@ All items below are implemented:
 6. Test sync queue retry mechanism
 7. Test webhook receiver (DTTracker → Dobble Tap)
 8. Test error handling and fallbacks
+9. **Creator sync:** Call `POST /sync/creator-sync` with `{ "creatorIds": ["<creator-uuid>"] }` (Bearer token); verify in DTTracker that creators appear (e.g. `SELECT ... FROM creators WHERE dobble_tap_creator_id IS NOT NULL`). See `scripts/test-sync-endpoints.sh` for a creator-sync test.
