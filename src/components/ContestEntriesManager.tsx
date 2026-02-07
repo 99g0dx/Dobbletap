@@ -113,11 +113,39 @@ export function ContestEntriesManager({
   ) => {
     setUpdating(true);
     try {
+      const entry = entries.find((e) => e.id === entryId);
+      const oldStatus = entry?.status || "pending_review";
+      
       const { error } = await supabase
         .from("contest_entries")
         .update({ status, updated_at: new Date().toISOString() })
         .eq("id", entryId);
       if (error) throw error;
+      
+      // Sync status change to DTTracker
+      try {
+        const { data: session } = await supabase.auth.getSession();
+        if (session?.session?.access_token) {
+          const syncUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/sync/contest-entry-status-change`;
+          await fetch(syncUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.session.access_token}`,
+            },
+            body: JSON.stringify({
+              entryId,
+              oldStatus,
+              newStatus: status,
+            }),
+          }).catch((err) => {
+            console.error("[sync] Failed to sync contest entry status change:", err);
+          });
+        }
+      } catch (syncErr) {
+        console.error("[sync] Error syncing contest entry status change:", syncErr);
+      }
+      
       setEntries((prev) =>
         prev.map((e) => (e.id === entryId ? { ...e, status } : e))
       );

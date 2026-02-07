@@ -207,6 +207,41 @@ export function CampaignDetail({
       const res = (data as { ok?: boolean; error?: string }) ?? {};
       if (error) throw new Error(error.message);
       if (res.ok) {
+        // Fetch the created entry to get its ID
+        const { data: session } = await supabase.auth.getSession();
+        if (session?.session?.user?.id) {
+          const { data: entry } = await supabase
+            .from("contest_entries")
+            .select("id")
+            .eq("campaign_id", campaign.campaignId)
+            .eq("creator_id", session.session.user.id)
+            .single();
+
+          // Sync contest entry submission to DTTracker
+          if (entry?.id && session.session.access_token) {
+            try {
+              const syncUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/sync/contest-entry-submitted`;
+              await fetch(syncUrl, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${session.session.access_token}`,
+                },
+                body: JSON.stringify({
+                  entryId: entry.id,
+                  campaignId: campaign.campaignId,
+                  creatorId: session.session.user.id,
+                  postUrl: contestPostUrl.trim(),
+                }),
+              }).catch((err) => {
+                console.error("[sync] Failed to sync contest entry submission:", err);
+              });
+            } catch (err) {
+              console.error("[sync] Error syncing contest entry submission:", err);
+            }
+          }
+        }
+
         toast.success("Entry submitted");
         setContestPostUrl("");
         setContestNote("");

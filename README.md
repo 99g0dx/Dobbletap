@@ -146,3 +146,38 @@ Schema-level guards add **profiles.status** (`active` / `banned`) and **profiles
 ### Production deployment
 
 See **[PRODUCTION_CHECKLIST.md](PRODUCTION_CHECKLIST.md)** for a full pre-launch checklist (env, migrations, Edge Function deploy, security, payments, and post-launch checks).
+
+## Quick Setup
+
+For a quick start, see **[QUICK_START.md](QUICK_START.md)**.
+
+For detailed setup instructions, see **[SETUP_GUIDE.md](SETUP_GUIDE.md)**.
+
+For implementation tracking, see **[IMPLEMENTATION_CHECKLIST.md](IMPLEMENTATION_CHECKLIST.md)**.
+
+## Setup Scripts
+
+Helper scripts are available in the `scripts/` directory:
+
+- `setup-migrations.sh` - Run database migrations
+- `deploy-edge-function.sh` - Deploy edge function
+- `verify-setup.sh` - Verify setup is correct
+
+See individual scripts for usage instructions.
+
+## Configuration Guides
+
+Configuration guides are available in the `scripts/` directory:
+
+- `edge-function-secrets-template.md` - Edge function secrets guide
+- `configure-paystack.md` - Paystack setup guide
+- `configure-apify.md` - Apify setup guide
+- `setup-cron-job.md` - Sync queue cron setup
+
+## Testing Guides
+
+Testing guides are available in the `scripts/` directory:
+
+- `test-admin-dashboard.md` - Admin dashboard testing
+- `test-creator-workflow.md` - Creator workflow testing
+- `test-email-verification.md` - Email verification testing

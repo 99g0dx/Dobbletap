@@ -65,7 +65,7 @@ SELECT
   'Create a dance video using the official sound. Hashtags optional.', 0,
   '14 days',
   'contest', 1500000, 20, NOW() + INTERVAL '14 days',
-  '{"platform": "tiktok", "duration_days": 14, "must_use_sound": true, "hashtags_optional": true, "suggested_hashtags": ["#SummerDanceChallenge", "#BeatDrop"], "selection_criteria": "Winners ranked by total likes on your entry post. Ties broken by comments.", "tiers": [{"rankStart": 1, "rankEnd": 1, "amountNgn": 300000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 225000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 180000}, {"rankStart": 4, "rankEnd": 5, "amountNgn": 120000}, {"rankStart": 6, "rankEnd": 10, "amountNgn": 60000}]}'::jsonb
+  '{"platform": "tiktok", "duration_days": 14, "must_use_sound": true, "hashtags_optional": true, "suggested_hashtags": ["#SummerDanceChallenge", "#BeatDrop"], "selection_criteria": "Winners ranked by total likes on your entry post. Ties broken by comments.", "tiers": [{"rankStart": 1, "rankEnd": 1, "amountNgn": 300000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 180000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 120000}, {"rankStart": 4, "rankEnd": 20, "amountNgn": 35294}]}'::jsonb
 WHERE NOT EXISTS (
   SELECT 1 FROM campaigns c
   WHERE c.brand = 'BeatDrop Records' AND c.title = 'Summer Dance Challenge' AND c.created_by IS NULL
@@ -80,7 +80,7 @@ SELECT
   'Post a Reel featuring your best homemade or restaurant dish. Hashtags optional.', 0,
   '21 days',
   'contest', 800000, 15, NOW() + INTERVAL '21 days',
-  '{"platform": "instagram", "duration_days": 21, "must_use_sound": false, "hashtags_optional": true, "suggested_hashtags": ["#SnapEatsContest", "#FoodReel"], "selection_criteria": "Top 10 by Reel likes. Must be original food content.", "tiers": [{"rankStart": 1, "rankEnd": 1, "amountNgn": 200000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 150000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 100000}, {"rankStart": 4, "rankEnd": 10, "amountNgn": 35000}]}'::jsonb
+  '{"platform": "instagram", "duration_days": 21, "must_use_sound": false, "hashtags_optional": true, "suggested_hashtags": ["#SnapEatsContest", "#FoodReel"], "selection_criteria": "Top 20 by Reel likes. Must be original food content.", "tiers": [{"rankStart": 1, "rankEnd": 1, "amountNgn": 170000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 102000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 68000}, {"rankStart": 4, "rankEnd": 20, "amountNgn": 20000}]}'::jsonb
 WHERE NOT EXISTS (
   SELECT 1 FROM campaigns c
   WHERE c.brand = 'SnapEats' AND c.title = 'Best Food Reel Contest' AND c.created_by IS NULL
@@ -95,7 +95,7 @@ SELECT
   'Share your best outfit of the day in a Reel or TikTok. Tag @StyleHubNG. Hashtags optional.', 0,
   '10 days',
   'contest', 500000, 20, NOW() + INTERVAL '10 days',
-  '{"platform": "instagram", "duration_days": 10, "must_use_sound": false, "hashtags_optional": true, "suggested_hashtags": ["#StyleHubOOTD", "#OOTDChallenge"], "selection_criteria": "Judged by our team on creativity and style fit. Top 5 win.", "tiers": [{"rankStart": 1, "rankEnd": 1, "amountNgn": 120000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 80000}, {"rankStart": 3, "rankEnd": 5, "amountNgn": 40000}]}'::jsonb
+  '{"platform": "instagram", "duration_days": 10, "must_use_sound": false, "hashtags_optional": true, "suggested_hashtags": ["#StyleHubOOTD", "#OOTDChallenge"], "selection_criteria": "Judged by our team on creativity and style fit. Top 20 win.", "tiers": [{"rankStart": 1, "rankEnd": 1, "amountNgn": 100000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 60000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 40000}, {"rankStart": 4, "rankEnd": 20, "amountNgn": 11765}]}'::jsonb
 WHERE NOT EXISTS (
   SELECT 1 FROM campaigns c
   WHERE c.brand = 'StyleHub' AND c.title = 'OOTD Challenge' AND c.created_by IS NULL
@@ -110,13 +110,29 @@ SET contest_rules = jsonb_set(
 )
 FROM (VALUES
   ('BeatDrop Records', 'Summer Dance Challenge', 'Winners ranked by total likes on your entry post. Ties broken by comments.'),
-  ('SnapEats', 'Best Food Reel Contest', 'Top 10 by Reel likes. Must be original food content.'),
-  ('StyleHub', 'OOTD Challenge', 'Judged by our team on creativity and style fit. Top 5 win.')
+  ('SnapEats', 'Best Food Reel Contest', 'Top 20 by Reel likes. Must be original food content.'),
+  ('StyleHub', 'OOTD Challenge', 'Judged by our team on creativity and style fit. Top 20 win.')
 ) AS v(brand, title, val)
 WHERE campaigns.created_by IS NULL
   AND campaigns.brand = v.brand AND campaigns.title = v.title
   AND campaigns.campaign_type = 'contest'
   AND (campaigns.contest_rules->>'selection_criteria' IS NULL OR campaigns.contest_rules->>'selection_criteria' = '');
+
+-- Update tiers for existing demo contest campaigns to new 20-place structure
+UPDATE campaigns
+SET contest_rules = jsonb_set(
+  contest_rules,
+  '{tiers}',
+  v.tiers::jsonb
+)
+FROM (VALUES
+  ('BeatDrop Records', 'Summer Dance Challenge', '[{"rankStart": 1, "rankEnd": 1, "amountNgn": 300000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 180000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 120000}, {"rankStart": 4, "rankEnd": 20, "amountNgn": 35294}]'::jsonb),
+  ('SnapEats', 'Best Food Reel Contest', '[{"rankStart": 1, "rankEnd": 1, "amountNgn": 170000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 102000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 68000}, {"rankStart": 4, "rankEnd": 20, "amountNgn": 20000}]'::jsonb),
+  ('StyleHub', 'OOTD Challenge', '[{"rankStart": 1, "rankEnd": 1, "amountNgn": 100000}, {"rankStart": 2, "rankEnd": 2, "amountNgn": 60000}, {"rankStart": 3, "rankEnd": 3, "amountNgn": 40000}, {"rankStart": 4, "rankEnd": 20, "amountNgn": 11765}]'::jsonb)
+) AS v(brand, title, tiers)
+WHERE campaigns.created_by IS NULL
+  AND campaigns.brand = v.brand AND campaigns.title = v.title
+  AND campaigns.campaign_type = 'contest';
 
 -- 3. Update seed_demo_campaigns to include sm_panel and 3 contest offers (7 total)
 CREATE OR REPLACE FUNCTION public.seed_demo_campaigns()
