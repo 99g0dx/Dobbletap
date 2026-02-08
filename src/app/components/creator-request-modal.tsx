@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '../../utils/supabase/client';
+import { withTokenRefresh } from '../../utils/api-retry';
 
 interface CreatorRequestModalProps {
   request: any;
@@ -34,17 +35,19 @@ export function CreatorRequestModal({ request, onClose, onSuccess }: CreatorRequ
     setLoading(true);
 
     try {
-      // Use Supabase client's functions.invoke() which handles auth automatically
-      const { data, error } = await supabase.functions.invoke(
-        'make-server-8061e72e/creator-requests/' + item.id + '/respond',
-        {
-          method: 'POST',
-          body: {
-            status: 'accepted',
-            quoted_amount: parseFloat(quotedAmount),
-            response_message: responseMessage || undefined,
-          },
-        }
+      // Wrap with token refresh retry to handle JWT timing issues
+      const { data, error } = await withTokenRefresh(() =>
+        supabase.functions.invoke(
+          'make-server-8061e72e/creator-requests/' + item.id + '/respond',
+          {
+            method: 'POST',
+            body: {
+              status: 'accepted',
+              quoted_amount: parseFloat(quotedAmount),
+              response_message: responseMessage || undefined,
+            },
+          }
+        )
       );
 
       if (error) {
@@ -66,16 +69,18 @@ export function CreatorRequestModal({ request, onClose, onSuccess }: CreatorRequ
     setLoading(true);
 
     try {
-      // Use Supabase client's functions.invoke() which handles auth automatically
-      const { data, error } = await supabase.functions.invoke(
-        'make-server-8061e72e/creator-requests/' + item.id + '/respond',
-        {
-          method: 'POST',
-          body: {
-            status: 'declined',
-            response_message: responseMessage || undefined,
-          },
-        }
+      // Wrap with token refresh retry to handle JWT timing issues
+      const { data, error } = await withTokenRefresh(() =>
+        supabase.functions.invoke(
+          'make-server-8061e72e/creator-requests/' + item.id + '/respond',
+          {
+            method: 'POST',
+            body: {
+              status: 'declined',
+              response_message: responseMessage || undefined,
+            },
+          }
+        )
       );
 
       if (error) {
