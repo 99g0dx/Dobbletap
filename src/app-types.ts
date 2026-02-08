@@ -10,7 +10,8 @@ export type Screen =
   | "profile"
   | "insights"
   | "campaign-detail"
-  | "activity";
+  | "activity"
+  | "creator-requests";
 
 export type AccountType = "creator";
 
@@ -22,6 +23,7 @@ const PATH_TO_SCREEN: Record<string, Screen> = {
   performance: "insights",
   profile: "profile",
   activity: "activity",
+  requests: "creator-requests",
 };
 
 /** Screen to path segment (after /app/) for creators */
@@ -33,6 +35,7 @@ const SCREEN_TO_PATH: Partial<Record<Screen, string>> = {
   profile: "profile",
   "campaign-detail": "work",
   activity: "activity",
+  "creator-requests": "requests",
 };
 
 export function screenToPath(

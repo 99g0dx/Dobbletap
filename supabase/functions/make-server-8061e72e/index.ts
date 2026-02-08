@@ -14,6 +14,8 @@ import {
 import { verifyContestEntry } from "./verification-contest.ts";
 import { verifySMPanelSubmission } from "./verification-sm-panel.ts";
 
+export const config = { verify_jwt: false, auth: false };
+
 const app = new Hono();
 
 app.use("*", cors());
@@ -71,14 +73,41 @@ async function updateAuthBanStatus(userId: string, banned: boolean) {
 }
 
 async function verifyAuth(authHeader: string | null) {
-  if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-  const token = authHeader.substring(7);
-  const {
-    data: { user },
-    error,
-  } = await supabase.auth.getUser(token);
-  if (error || !user) return null;
-  return user;
+  console.log("[verifyAuth] Starting auth verification");
+
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    console.error("[verifyAuth] Missing or invalid Authorization header");
+    return null;
+  }
+
+  // Extract the JWT token from the Bearer header
+  const token = authHeader.replace("Bearer ", "");
+  console.log("[verifyAuth] Extracted JWT token (first 20 chars):", token.substring(0, 20) + "...");
+
+  try {
+    // Use service role client to verify the user's JWT
+    // This is the standard Supabase Edge Function pattern
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser(token);
+
+    if (error) {
+      console.error("[verifyAuth] Error from getUser():", JSON.stringify(error));
+      return null;
+    }
+
+    if (!user) {
+      console.error("[verifyAuth] No user returned from getUser()");
+      return null;
+    }
+
+    console.log("[verifyAuth] ✓ User verified successfully:", user.id);
+    return user;
+  } catch (err) {
+    console.error("[verifyAuth] Exception during auth verification:", err);
+    return null;
+  }
 }
 
 async function requireAdmin(c: {
@@ -190,6 +219,15 @@ function normalizePlatform(value: unknown): string {
     return value.trim().toLowerCase();
   }
   return "tiktok";
+}
+
+function toIsoOrNull(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
 }
 
 function buildDeliverable(parts: Array<string | null | undefined>): string {
@@ -3814,16 +3852,34 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
 
       case "offer_sent": {
         // Create offer for creator
-        const { dttrackerCampaignId, creatorEmail, rate, deadline } = data as {
+        const {
+          dttrackerCampaignId,
+          activation_id,
+          creatorEmail,
+          creator_id,
+          rate,
+          amount,
+          deadline,
+          message,
+          activation_title
+        } = data as {
           dttrackerCampaignId?: string;
+          activation_id?: string;
           creatorEmail?: string;
+          creator_id?: string;
           rate?: number;
+          amount?: number;
           deadline?: string;
+          message?: string;
+          activation_title?: string;
         };
 
-        if (!dttrackerCampaignId || !creatorEmail) {
+        const campaignId = dttrackerCampaignId || activation_id;
+        const creatorIdentifier = creator_id || creatorEmail;
+
+        if (!campaignId || !creatorIdentifier) {
           return c.json(
-            { error: "Missing dttrackerCampaignId or creatorEmail" },
+            { error: "Missing campaign ID (dttrackerCampaignId/activation_id) or creator identifier (creator_id/creatorEmail)" },
             400
           );
         }
@@ -3832,22 +3888,64 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
         const { data: campaign } = await supabase
           .from("campaigns")
           .select("campaign_id")
-          .eq("source_campaign_id", dttrackerCampaignId)
+          .eq("source_campaign_id", campaignId)
           .maybeSingle();
 
         if (!campaign) {
+          console.warn(`[webhook] Campaign not found for DTTracker ID: ${campaignId}`);
           return c.json({ error: "Campaign not found" }, 404);
         }
 
-        // Find creator by email
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("user_id")
-          .eq("email", creatorEmail.toLowerCase())
-          .maybeSingle();
+        // Find creator by ID or email
+        let userId: string;
+        if (creator_id) {
+          // Direct lookup by creator_id (Dobbletap user ID)
+          userId = creator_id;
+        } else if (creatorEmail) {
+          // Lookup by email
+          const { data: profile } = await supabase
+            .from("profiles")
+            .select("user_id")
+            .eq("email", creatorEmail.toLowerCase())
+            .maybeSingle();
 
-        if (!profile) {
-          return c.json({ error: "Creator not found" }, 404);
+          if (!profile) {
+            console.warn(`[webhook] Creator not found for email: ${creatorEmail}`);
+            return c.json({ error: "Creator not found" }, 404);
+          }
+          userId = (profile as { user_id: string }).user_id;
+        } else {
+          return c.json({ error: "No creator identifier provided" }, 400);
+        }
+
+        // Ensure creator exists (prevent FK errors)
+        const { data: creatorRow, error: creatorErr } = await supabase
+          .from("creators")
+          .select("creator_id")
+          .eq("creator_id", userId)
+          .maybeSingle();
+        if (creatorErr) {
+          console.warn("[webhook] Creator lookup error:", creatorErr);
+        }
+        if (!creatorRow) {
+          const { data: profileRow } = await supabase
+            .from("profiles")
+            .select("full_name, brand_name, email")
+            .eq("user_id", userId)
+            .maybeSingle();
+          const displayName =
+            profileRow?.full_name ??
+            profileRow?.brand_name ??
+            profileRow?.email ??
+            "Creator";
+          await supabase.from("creators").upsert(
+            {
+              creator_id: userId,
+              display_name: displayName,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "creator_id" }
+          );
         }
 
         // Create offer
@@ -3855,11 +3953,11 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           .from("creator_campaigns")
           .upsert(
             {
-              creator_id: (profile as { user_id: string }).user_id,
+              creator_id: userId,
               campaign_id: (campaign as { campaign_id: string }).campaign_id,
               status: "offered",
-              rate: rate ?? 0,
-              deadline: deadline ? new Date(deadline).toISOString() : null,
+              rate: amount ?? rate ?? 0,
+              deadline: toIsoOrNull(deadline),
               offer_date: new Date().toISOString(),
             },
             {
@@ -3918,6 +4016,122 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
         return c.json({ status: "ok" });
       }
 
+      case "creator_request_created": {
+        // Brand requests specific creators to join a campaign
+        const {
+          request_id,
+          campaign_id: dttrackerCampaignId,
+          campaign_type,
+          campaign_brief,
+          deliverables,
+          posts_per_creator,
+          usage_rights,
+          deadline,
+          urgency,
+          contact_person_name,
+          contact_person_email,
+          contact_person_phone,
+          creator_ids,
+          total_creators,
+        } = data as {
+          request_id: string;
+          campaign_id?: string;
+          campaign_type: string;
+          campaign_brief: string;
+          deliverables: string[];
+          posts_per_creator: number;
+          usage_rights: string;
+          deadline: string;
+          urgency: string;
+          contact_person_name: string;
+          contact_person_email: string;
+          contact_person_phone?: string;
+          creator_ids: string[];
+          total_creators: number;
+        };
+
+        if (!request_id || !creator_ids || creator_ids.length === 0) {
+          return c.json(
+            { error: "Missing request_id or creator_ids" },
+            400
+          );
+        }
+
+        // Find linked campaign if provided
+        let linkedCampaignId: string | null = null;
+        if (dttrackerCampaignId) {
+          const { data: campaign } = await supabase
+            .from("campaigns")
+            .select("campaign_id")
+            .eq("source_campaign_id", dttrackerCampaignId)
+            .maybeSingle();
+
+          linkedCampaignId = campaign
+            ? (campaign as { campaign_id: string }).campaign_id
+            : null;
+        }
+
+        // Create the creator request
+        const { data: creatorRequest, error: requestError } = await supabase
+          .from("creator_requests")
+          .insert({
+            dttracker_request_id: request_id,
+            campaign_id: linkedCampaignId,
+            campaign_type,
+            campaign_brief,
+            deliverables,
+            posts_per_creator,
+            usage_rights,
+            deadline,
+            urgency,
+            contact_person_name,
+            contact_person_email,
+            contact_person_phone,
+            total_creators,
+          })
+          .select("id")
+          .single();
+
+        if (requestError) {
+          console.error("[webhook] Failed to create creator request:", requestError);
+          return c.json(
+            { error: "Failed to create creator request", detail: requestError.message },
+            500
+          );
+        }
+
+        const requestId = (creatorRequest as { id: string }).id;
+
+        // Create request items for each creator
+        const items = creator_ids.map((creatorId) => ({
+          request_id: requestId,
+          creator_id: creatorId,
+          status: "pending" as const,
+        }));
+
+        const { error: itemsError } = await supabase
+          .from("creator_request_items")
+          .insert(items);
+
+        if (itemsError) {
+          console.error("[webhook] Failed to create request items:", itemsError);
+          // Don't fail the whole request - request is created, items just failed
+          return c.json(
+            {
+              success: true,
+              dobble_tap_request_id: requestId,
+              warning: "Some creator assignments failed",
+            },
+            200
+          );
+        }
+
+        return c.json({
+          success: true,
+          dobble_tap_request_id: requestId,
+        });
+      }
+
       default:
         console.log(`[webhook] Unhandled event type: ${eventType}`);
         return c.json({
@@ -3926,8 +4140,216 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
         });
     }
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     console.error("DTTracker webhook error:", err);
-    return c.json({ error: "Webhook processing failed" }, 500);
+    return c.json({ error: "Webhook processing failed", detail: message }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/creator-requests/:id/respond
+// Creator responds to a DTTracker request item (accept/decline) and notifies DTTracker
+app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+
+    const requestItemId = c.req.param("id");
+    if (!requestItemId)
+      return c.json({ error: "Missing request item id" }, 400);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      status?: string;
+      quoted_amount?: number;
+      response_message?: string;
+    };
+
+    const status = body.status;
+    if (!status || !["accepted", "declined"].includes(status)) {
+      return c.json(
+        { error: 'Invalid status. Must be "accepted" or "declined"' },
+        400
+      );
+    }
+
+    const quotedAmount = Number(body.quoted_amount);
+    if (
+      status === "accepted" &&
+      (!Number.isFinite(quotedAmount) || quotedAmount <= 0)
+    ) {
+      return c.json(
+        {
+          error:
+            "quoted_amount is required and must be greater than 0 when accepting",
+        },
+        400
+      );
+    }
+
+    const { data: requestItem, error: fetchError } = await supabase
+      .from("creator_request_items")
+      .select(
+        `
+        id,
+        request_id,
+        creator_id,
+        status,
+        creator_requests (
+          id,
+          dttracker_request_id
+        )
+      `
+      )
+      .eq("id", requestItemId)
+      .maybeSingle();
+
+    if (fetchError || !requestItem) {
+      return c.json({ error: "Request item not found" }, 404);
+    }
+
+    if ((requestItem as { creator_id?: string }).creator_id !== user.id) {
+      return c.json({ error: "Forbidden - not your request" }, 403);
+    }
+
+    if ((requestItem as { status?: string }).status !== "pending") {
+      return c.json(
+        {
+          error: `Already responded with status: ${
+            (requestItem as { status?: string }).status ?? "unknown"
+          }`,
+        },
+        400
+      );
+    }
+
+    const respondedAt = new Date().toISOString();
+
+    const { error: updateError } = await supabase
+      .from("creator_request_items")
+      .update({
+        status,
+        quoted_amount: status === "accepted" ? quotedAmount : null,
+        response_message: body.response_message ?? null,
+        responded_at: respondedAt,
+        updated_at: respondedAt,
+      })
+      .eq("id", requestItemId);
+
+    if (updateError) {
+      console.error("Failed to update request item:", updateError);
+      return c.json(
+        { error: "Failed to update request", detail: updateError.message },
+        500
+      );
+    }
+
+    const { data: creatorRow } = await supabase
+      .from("creators")
+      .select("creator_id, dttracker_creator_id")
+      .eq("creator_id", user.id)
+      .maybeSingle();
+
+    const dttrackerCreatorId = (
+      creatorRow as { dttracker_creator_id?: string } | null
+    )?.dttracker_creator_id;
+
+    const dttrackerRequestId = (
+      (requestItem as { creator_requests?: { dttracker_request_id?: string } })
+        .creator_requests ?? {}
+    ).dttracker_request_id;
+
+    const dttrackerBaseUrl = Deno.env.get("DTTRACKER_API_URL") ?? "";
+    const dttrackerApiKey =
+      Deno.env.get("SYNC_API_KEY") ??
+      Deno.env.get("DTTRACKER_API_KEY") ??
+      "";
+    const dttrackerCallbackUrl =
+      Deno.env.get("DTTRACKER_CALLBACK_URL") ??
+      `${dttrackerBaseUrl.replace(/\/$/, "")}/creator-quote-callback`;
+    const callbackPayload = {
+      request_id: dttrackerRequestId ?? null,
+      creator_id: dttrackerCreatorId ?? null,
+      dobble_tap_creator_id: user.id,
+      status,
+      quoted_amount: status === "accepted" ? quotedAmount : undefined,
+      response_message: body.response_message ?? undefined,
+      responded_at: respondedAt,
+    };
+
+    if (dttrackerCallbackUrl && dttrackerApiKey && dttrackerRequestId) {
+      console.log(
+        "[dttracker-callback] Using key prefix:",
+        dttrackerApiKey.slice(0, 6)
+      );
+      try {
+        const makeHeaders = (authValue: string) => ({
+          "Content-Type": "application/json",
+          Authorization: authValue,
+          "X-Source": "dobble-tap",
+          "x-sync-api-key": dttrackerApiKey,
+          "x-api-key": dttrackerApiKey,
+          apikey: dttrackerApiKey,
+        });
+
+        let res = await fetch(dttrackerCallbackUrl, {
+          method: "POST",
+          headers: makeHeaders(`Bearer ${dttrackerApiKey}`),
+          body: JSON.stringify(callbackPayload),
+        });
+
+        if (res.status === 401) {
+          console.warn(
+            "[dttracker-callback] Bearer auth failed, retrying with raw key"
+          );
+          res = await fetch(dttrackerCallbackUrl, {
+            method: "POST",
+            headers: makeHeaders(dttrackerApiKey),
+            body: JSON.stringify(callbackPayload),
+          });
+        }
+
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          console.error("DTTracker callback failed:", res.status, text);
+          return c.json({
+            success: true,
+            message: "Response recorded successfully",
+            warning: "Failed to notify DTTracker - retry recommended",
+            status,
+            quoted_amount: status === "accepted" ? quotedAmount : undefined,
+          });
+        }
+      } catch (callbackError) {
+        console.error("DTTracker callback error:", callbackError);
+        return c.json({
+          success: true,
+          message: "Response recorded successfully",
+          warning: "Failed to notify DTTracker - retry recommended",
+          status,
+          quoted_amount: status === "accepted" ? quotedAmount : undefined,
+        });
+      }
+    } else if (!dttrackerRequestId) {
+      return c.json({
+        success: true,
+        message: "Response recorded successfully",
+        warning: "Missing DTTracker request id - callback skipped",
+        status,
+        quoted_amount: status === "accepted" ? quotedAmount : undefined,
+      });
+    }
+
+    return c.json({
+      success: true,
+      message: "Response sent successfully",
+      status,
+      quoted_amount: status === "accepted" ? quotedAmount : undefined,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("Creator request respond error:", err);
+    return c.json({ error: "Failed to respond to request", detail: message }, 500);
   }
 });
 

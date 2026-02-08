@@ -11,6 +11,7 @@ import { Wallet } from "./components/Wallet";
 import { Profile } from "./components/Profile";
 import { Insights } from "./components/Insights";
 import { CampaignDetail } from "./components/CampaignDetail";
+import { CreatorRequestsList } from "./app/components/creator-requests-list";
 import { MobileNav } from "./components/MobileNav";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { Menu, AlertCircle, Loader2, RefreshCw, Bell } from "lucide-react";
@@ -114,6 +115,8 @@ export default function App() {
   const accountType: AccountType = "creator";
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [creatorRequestPendingCount, setCreatorRequestPendingCount] =
+    useState(0);
   const [currency, setCurrency] = useState<Currency>(() => {
     if (typeof window === "undefined") return "NGN";
     const stored = window.localStorage.getItem("dt_preferred_currency");
@@ -226,6 +229,7 @@ export default function App() {
     if (!session?.user) {
       setDataLoading(false);
       setDataError(null);
+      setCreatorRequestPendingCount(0);
       return;
     }
 
@@ -509,6 +513,18 @@ export default function App() {
         } else {
           walletIdRef.current = null;
           setHasMoreTransactions(false);
+        }
+
+        const { count: pendingCount, error: pendingErr } = await supabase
+          .from("creator_request_items")
+          .select("id", { count: "exact", head: true })
+          .eq("creator_id", session!.user!.id)
+          .eq("status", "pending");
+        if (pendingErr) {
+          console.warn("Creator request count fetch error:", pendingErr);
+          setCreatorRequestPendingCount(0);
+        } else {
+          setCreatorRequestPendingCount(pendingCount ?? 0);
         }
       } catch (e) {
         setDataError(e instanceof Error ? e.message : "Failed to load data");
@@ -1705,6 +1721,17 @@ export default function App() {
                     />
                   )}
 
+                  {currentScreen === "creator-requests" && (
+                    <div className="min-h-screen bg-[#0A0A0A]">
+                      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                        <CreatorRequestsList
+                          userId={session?.user?.id ?? ""}
+                          onRequestsUpdated={() => setRefreshSeq((n) => n + 1)}
+                          onPendingCountChange={setCreatorRequestPendingCount}
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {currentScreen === "campaign-detail" && selectedCampaign && (
                     <CampaignDetail
@@ -1729,6 +1756,7 @@ export default function App() {
             currentScreen={currentScreen}
             accountType={accountType}
             onNavigate={handleNavigate}
+            pendingRequestsCount={creatorRequestPendingCount}
           />
         )}
 
@@ -1742,6 +1770,7 @@ export default function App() {
           onToggleAuth={handleToggleAuth}
           role={role}
           onNavigateToAdmin={() => navigate("/admin")}
+          pendingRequestsCount={creatorRequestPendingCount}
         />
       </div>
     );
@@ -1799,6 +1828,10 @@ export default function App() {
         />
         <Route path="/join/:code" element={<JoinRedirect />} />
         <Route path="/execute" element={<ExecuteFromDTTracker />} />
+        <Route
+          path="/creator-requests"
+          element={<Navigate to="/app/requests" replace />}
+        />
         <Route path="/admin/*" element={<AdminView />} />
         <Route path="/app/*" element={<CreatorView />} />
         <Route
