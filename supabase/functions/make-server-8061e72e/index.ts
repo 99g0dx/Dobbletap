@@ -3365,17 +3365,43 @@ function parseFollowerRangeToNumber(followerRange: string | null | undefined): n
 // Sync creator data to DTTracker (one payload object per social account; batch 100)
 app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
   try {
-    const user = await verifyAuth(c.req.header("Authorization"));
-    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    // Support both user auth (for individual creators) and CRON_SECRET (for admin/automated sync)
+    const cronSecret = Deno.env.get("CRON_SECRET");
+    const authHeader = c.req.header("Authorization");
+    const secret = c.req.header("X-Cron-Secret") || c.req.header("x-cron-secret") || c.req.query("secret");
+
+    console.log(`[creator-sync] cronSecret exists: ${!!cronSecret}, secret received: ${!!secret}`);
+    console.log(`[creator-sync] cronSecret length: ${cronSecret?.length}, secret length: ${secret?.length}`);
+    console.log(`[creator-sync] cronSecret start: ${cronSecret?.substring(0, 10)}..., secret start: ${secret?.substring(0, 10)}...`);
+    console.log(`[creator-sync] secret match: ${secret === cronSecret}`);
+
+    let isAdmin = false;
+    let userId: string | null = null;
+
+    // Check CRON_SECRET first (for automated/admin access)
+    if (cronSecret && secret && secret === cronSecret) {
+      console.log("[creator-sync] ✅ Authenticated with CRON_SECRET");
+      isAdmin = true;
+    } else {
+      // Otherwise require user authentication
+      console.log("[creator-sync] Checking user authentication...");
+      const user = await verifyAuth(authHeader);
+      if (!user) {
+        console.log("[creator-sync] ❌ User authentication failed");
+        return c.json({ error: "Unauthorized - CRON_SECRET or valid user token required" }, 401);
+      }
+      userId = user.id;
+      isAdmin = isAdminUser(user);
+      console.log(`[creator-sync] ✅ User authenticated: ${user.id}, isAdmin: ${isAdmin}`);
+    }
 
     const body = (await c.req.json().catch(() => ({}))) as { creatorIds?: string[] };
     const requestedIds = body.creatorIds;
-    const isAdmin = isAdminUser(user);
 
     let creatorIds: string[];
     if (requestedIds && Array.isArray(requestedIds) && requestedIds.length > 0) {
       if (!isAdmin) {
-        const allowed = requestedIds.filter((id) => id === user.id);
+        const allowed = requestedIds.filter((id) => id === userId);
         if (allowed.length === 0) return c.json({ error: "Forbidden: can only sync own creator" }, 403);
         creatorIds = allowed;
       } else {
@@ -3446,10 +3472,10 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
     );
 
     const creators: Array<{
-      id: string;
+      creator_id: string;
       handle: string;
       platform: string;
-      follower_count: number;
+      followerCount: number;
       email?: string;
       phone?: string;
       location?: string;
@@ -3469,10 +3495,10 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       if (cp?.niches?.length) categories.push(...cp.niches);
       if (cr?.niche && !categories.includes(cr.niche)) categories.push(cr.niche);
       creators.push({
-        id: cid,
+        creator_id: cid,  // DTTracker expects creator_id, not id
         handle: handle || `@unknown`,
         platform: row.platform,
-        follower_count: parseFollowerRangeToNumber(row.follower_range),
+        followerCount: parseFollowerRangeToNumber(row.follower_range),  // camelCase
         email: pr?.email ?? undefined,
         phone: pr?.phone ?? undefined,
         location: cp?.location ?? undefined,
@@ -3494,6 +3520,8 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
         timestamp: new Date().toISOString(),
         creators: batch,
       };
+      console.log(`[creator-sync] Syncing batch of ${batch.length} creators`);
+      console.log(`[creator-sync] Sample creator:`, JSON.stringify(batch[0]));
       const result = await syncToDTTracker(payload, supabase);
       if (result.success) synced += batch.length;
       else {
