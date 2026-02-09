@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '../../utils/supabase/client';
+import { StatusBadge } from './status-badge';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
 const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
@@ -190,6 +191,7 @@ export function CreatorRequestModal({ request, onClose, onSuccess }: CreatorRequ
           <div>
             <div className="flex items-center gap-2 mb-2 flex-wrap">
               <h3 className="text-2xl font-bold text-white">{request.campaign_type}</h3>
+              <StatusBadge status={item.status as 'pending' | 'accepted' | 'declined'} />
               <span
                 className={`px-3 py-1 rounded-full text-sm font-medium ${
                   request.urgency === 'high'
@@ -202,6 +204,53 @@ export function CreatorRequestModal({ request, onClose, onSuccess }: CreatorRequ
                 {request.urgency} priority
               </span>
             </div>
+
+            {/* Status-specific messaging */}
+            {item.status === 'accepted' && (
+              <div className="mt-4 p-4 bg-green-600/10 border border-green-600/20 rounded-lg">
+                <p className="text-lg font-semibold text-green-400 mb-2">
+                  🎉 Congratulations! Your quote was accepted!
+                </p>
+                <p className="text-sm text-slate-300">
+                  The brand has accepted your quote of ₦{item.quoted_amount?.toLocaleString()}.
+                  You can now start working on this campaign!
+                </p>
+              </div>
+            )}
+
+            {item.status === 'declined' && (
+              <div className="mt-4 p-4 bg-red-600/10 border border-red-600/20 rounded-lg">
+                <p className="text-lg font-semibold text-red-400 mb-2">
+                  Your quote was not accepted
+                </p>
+                <p className="text-sm text-slate-300 mb-3">
+                  The brand has declined your quote of ₦{item.quoted_amount?.toLocaleString()}.
+                  You can submit a revised quote if you'd like to work on this campaign.
+                </p>
+                <button
+                  onClick={() => {
+                    setMode('accept');
+                    setQuotedAmount('');
+                    setResponseMessage('');
+                  }}
+                  className="text-sm text-blue-400 hover:text-blue-300 font-medium"
+                >
+                  → Submit Revised Quote
+                </button>
+              </div>
+            )}
+
+            {item.status === 'pending' && (
+              <div className="mt-4 p-4 bg-yellow-600/10 border border-yellow-600/20 rounded-lg">
+                <p className="text-sm text-yellow-400 mb-1">
+                  ⏳ Waiting for brand response...
+                </p>
+                <p className="text-xs text-slate-400">
+                  Your quote of ₦{item.quoted_amount?.toLocaleString()} is under review.
+                  {item.responded_at && ` Submitted ${new Date(item.responded_at).toLocaleString()}`}
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Campaign Brief */}

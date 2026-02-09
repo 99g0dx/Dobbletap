@@ -1,92 +1,53 @@
-import * as React from "react";
+'use client';
 
-import { cn } from "./utils";
+import { HTMLAttributes, forwardRef } from 'react';
 
-function Card({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card"
-      className={cn(
-        "bg-card text-card-foreground flex flex-col gap-6 rounded-xl border",
-        className,
-      )}
-      {...props}
-    />
-  );
+interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  variant?: 'default' | 'success' | 'warning' | 'danger';
+  hover?: boolean;
 }
 
-function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-header"
-      className={cn(
-        "@container/card-header grid auto-rows-min grid-rows-[auto_auto] items-start gap-1.5 px-6 pt-6 has-data-[slot=card-action]:grid-cols-[1fr_auto] [.border-b]:pb-6",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+export const Card = forwardRef<HTMLDivElement, CardProps>(
+  ({ variant = 'default', hover = true, className = '', children, ...props }, ref) => {
+    const variants = {
+      default: 'bg-white/[0.02] border-white/[0.05]',
+      success: 'bg-green-600/10 border-green-600/20',
+      warning: 'bg-yellow-600/10 border-yellow-600/20',
+      danger: 'bg-red-600/10 border-red-600/20'
+    };
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <h4
-      data-slot="card-title"
-      className={cn("leading-none", className)}
-      {...props}
-    />
-  );
-}
+    const hoverStyles = hover ? 'hover:border-white/[0.1] transition-all' : '';
 
-function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <p
-      data-slot="card-description"
-      className={cn("text-muted-foreground", className)}
-      {...props}
-    />
-  );
-}
+    return (
+      <div
+        ref={ref}
+        className={`border rounded-lg p-4 ${variants[variant]} ${hoverStyles} ${className}`}
+        {...props}
+      >
+        {children}
+      </div>
+    );
+  }
+);
 
-function CardAction({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-action"
-      className={cn(
-        "col-start-2 row-span-2 row-start-1 self-start justify-self-end",
-        className,
-      )}
-      {...props}
-    />
-  );
-}
+Card.displayName = 'Card';
 
-function CardContent({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-content"
-      className={cn("px-6 [&:last-child]:pb-6", className)}
-      {...props}
-    />
-  );
-}
+export const CardHeader = ({ className = '', children }: HTMLAttributes<HTMLDivElement>) => (
+  <div className={`mb-3 ${className}`}>{children}</div>
+);
 
-function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="card-footer"
-      className={cn("flex items-center px-6 pb-6 [.border-t]:pt-6", className)}
-      {...props}
-    />
-  );
-}
+export const CardTitle = ({ className = '', children }: HTMLAttributes<HTMLHeadingElement>) => (
+  <h3 className={`text-lg font-semibold text-white ${className}`}>{children}</h3>
+);
 
-export {
-  Card,
-  CardHeader,
-  CardFooter,
-  CardTitle,
-  CardAction,
-  CardDescription,
-  CardContent,
-};
+export const CardDescription = ({ className = '', children }: HTMLAttributes<HTMLParagraphElement>) => (
+  <p className={`text-sm text-slate-400 ${className}`}>{children}</p>
+);
+
+export const CardContent = ({ className = '', children }: HTMLAttributes<HTMLDivElement>) => (
+  <div className={`${className}`}>{children}</div>
+);
+
+export const CardFooter = ({ className = '', children }: HTMLAttributes<HTMLDivElement>) => (
+  <div className={`mt-4 flex items-center gap-2 ${className}`}>{children}</div>
+);

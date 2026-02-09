@@ -4437,6 +4437,116 @@ app.get("/make-server-8061e72e/diagnostic/callback-config", (c) => {
   });
 });
 
+// Webhook endpoint to receive quote accept/decline notifications from DTTracker
+app.post("/make-server-8061e72e/webhooks/dttracker/quote-decision", async (c) => {
+  try {
+    console.log("[webhook] Quote decision webhook received");
+
+    // Validate SYNC_API_KEY
+    const authHeader = c.req.header("Authorization");
+    const syncApiKey = Deno.env.get("SYNC_API_KEY") ?? "";
+
+    if (!authHeader || !syncApiKey) {
+      console.error("[webhook] Missing authorization");
+      return c.json({ error: "Unauthorized - Missing credentials" }, 401);
+    }
+
+    // Check if auth header matches SYNC_API_KEY
+    const providedKey = authHeader.replace("Bearer ", "").trim();
+    if (providedKey !== syncApiKey) {
+      console.error("[webhook] Invalid SYNC_API_KEY");
+      return c.json({ error: "Unauthorized - Invalid key" }, 401);
+    }
+
+    // Parse webhook payload
+    const body = await c.req.json().catch(() => null);
+    if (!body) {
+      return c.json({ error: "Invalid JSON payload" }, 400);
+    }
+
+    console.log("[webhook] Payload received:", JSON.stringify(body));
+
+    const { eventType, data } = body;
+
+    // Validate event type
+    if (eventType !== "quote_reviewed") {
+      return c.json({ error: "Invalid event type", expected: "quote_reviewed" }, 400);
+    }
+
+    // Extract data
+    const {
+      dobble_tap_request_id,
+      dobble_tap_creator_id,
+      decision,
+      reviewed_at
+    } = data || {};
+
+    // Validate required fields
+    if (!dobble_tap_request_id || !dobble_tap_creator_id || !decision) {
+      return c.json({
+        error: "Missing required fields",
+        required: ["dobble_tap_request_id", "dobble_tap_creator_id", "decision"]
+      }, 400);
+    }
+
+    // Validate decision value
+    if (!["accepted", "declined"].includes(decision)) {
+      return c.json({
+        error: "Invalid decision value",
+        expected: "accepted or declined",
+        received: decision
+      }, 400);
+    }
+
+    console.log(`[webhook] Processing ${decision} for request ${dobble_tap_request_id}`);
+
+    // Update creator_request_items status
+    const { error: updateError } = await supabase
+      .from("creator_request_items")
+      .update({
+        status: decision,
+        updated_at: reviewed_at || new Date().toISOString()
+      })
+      .eq("request_id", dobble_tap_request_id)
+      .eq("creator_id", dobble_tap_creator_id);
+
+    if (updateError) {
+      console.error("[webhook] Failed to update creator_request_items:", updateError);
+      return c.json({
+        error: "Failed to update campaign status",
+        detail: updateError.message
+      }, 500);
+    }
+
+    console.log(`[webhook] Successfully updated status to: ${decision}`);
+
+    // TODO: Trigger notification system here
+    // await notifyCreator(dobble_tap_creator_id, {
+    //   type: decision === 'accepted' ? 'quote_accepted' : 'quote_declined',
+    //   campaignId: dobble_tap_request_id,
+    //   quotedAmount: quoted_amount,
+    //   reviewedAt: reviewed_at
+    // });
+
+    return c.json({
+      success: true,
+      message: `Quote ${decision} processed successfully`,
+      campaign_id: dobble_tap_request_id,
+      creator_id: dobble_tap_creator_id,
+      decision: decision,
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[webhook] Quote decision webhook error:", err);
+    return c.json({
+      error: "Internal server error",
+      detail: message
+    }, 500);
+  }
+});
+
 // Supabase forwards with pathname /functions/v1/<name>/... — strip prefix so Hono routes match
 async function handleRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
