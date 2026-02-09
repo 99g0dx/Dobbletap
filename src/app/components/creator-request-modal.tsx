@@ -3,7 +3,62 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { supabase } from '../../utils/supabase/client';
-import { withTokenRefresh } from '../../utils/api-retry';
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string;
+const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+/** When set, call respond via backend proxy (server/proxy.js) to avoid browser→gateway 401. */
+const respondProxyUrl = (import.meta.env.VITE_RESPOND_PROXY_URL as string) || '';
+
+/** Call respond endpoint: via proxy when configured (avoids 401), else directly to Supabase with retries. */
+async function respondWithToken(
+  itemId: string,
+  payload: { status: string; quoted_amount?: number; response_message?: string },
+  maxRetries = 2,
+  delayMs = 800
+): Promise<{ ok: boolean; data?: any; error?: string }> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+  if (!accessToken) return { ok: false, error: 'Not authenticated' };
+
+  if (respondProxyUrl) {
+    const res = await fetch(`${respondProxyUrl.replace(/\/$/, '')}/api/creator-respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ itemId, payload, accessToken }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: (data as { error?: string })?.error || res.statusText };
+    return { ok: true, data };
+  }
+
+  let lastRes: Response | null = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt > 0) {
+      await supabase.auth.refreshSession();
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+    const { data: s } = await supabase.auth.getSession();
+    const token = s?.session?.access_token;
+    if (!token) return { ok: false, error: 'Not authenticated' };
+    const url = `${supabaseUrl}/functions/v1/make-server-8061e72e/creator-requests/${itemId}/respond`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${anonKey}`,
+        apikey: anonKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    lastRes = res;
+    if (res.status === 401 && attempt < maxRetries) continue;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: (data as { error?: string })?.error || res.statusText };
+    return { ok: true, data };
+  }
+  const data = lastRes ? await lastRes.clone().json().catch(() => ({})) : {};
+  return { ok: false, error: (data as { error?: string })?.error || 'Unauthorized' };
+}
 
 interface CreatorRequestModalProps {
   request: any;
@@ -35,26 +90,26 @@ export function CreatorRequestModal({ request, onClose, onSuccess }: CreatorRequ
     setLoading(true);
 
     try {
-      // Wrap with token refresh retry to handle JWT timing issues
-      const { data, error } = await withTokenRefresh(() =>
-        supabase.functions.invoke(
-          'make-server-8061e72e/creator-requests/' + item.id + '/respond',
-          {
-            method: 'POST',
-            body: {
-              status: 'accepted',
-              quoted_amount: parseFloat(quotedAmount),
-              response_message: responseMessage || undefined,
-            },
-          }
-        )
-      );
-
-      if (error) {
-        console.error('Error submitting quote:', error);
-        throw new Error(error.message || 'Failed to submit quote');
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) {
+        toast.error('Please log in again to submit a quote');
+        setLoading(false);
+        return;
       }
+      await supabase.auth.refreshSession();
+      const result = await respondWithToken(item.id, {
+        status: 'accepted',
+        quoted_amount: parseFloat(quotedAmount),
+        response_message: responseMessage || undefined,
+      });
 
+      if (!result.ok) {
+        console.error('Error submitting quote:', result.error);
+        throw new Error(result.error || 'Failed to submit quote');
+      }
+      if ((result.data as { warning?: string })?.warning) {
+        toast.warning((result.data as { warning: string }).warning);
+      }
       toast.success('Quote submitted successfully!');
       onSuccess();
     } catch (error: any) {
@@ -69,25 +124,25 @@ export function CreatorRequestModal({ request, onClose, onSuccess }: CreatorRequ
     setLoading(true);
 
     try {
-      // Wrap with token refresh retry to handle JWT timing issues
-      const { data, error } = await withTokenRefresh(() =>
-        supabase.functions.invoke(
-          'make-server-8061e72e/creator-requests/' + item.id + '/respond',
-          {
-            method: 'POST',
-            body: {
-              status: 'declined',
-              response_message: responseMessage || undefined,
-            },
-          }
-        )
-      );
-
-      if (error) {
-        console.error('Error declining request:', error);
-        throw new Error(error.message || 'Failed to decline request');
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session) {
+        toast.error('Please log in again to decline');
+        setLoading(false);
+        return;
       }
+      await supabase.auth.refreshSession();
+      const result = await respondWithToken(item.id, {
+        status: 'declined',
+        response_message: responseMessage || undefined,
+      });
 
+      if (!result.ok) {
+        console.error('Error declining request:', result.error);
+        throw new Error(result.error || 'Failed to decline request');
+      }
+      if ((result.data as { warning?: string })?.warning) {
+        toast.warning((result.data as { warning: string }).warning);
+      }
       toast.success('Request declined');
       onSuccess();
     } catch (error: any) {

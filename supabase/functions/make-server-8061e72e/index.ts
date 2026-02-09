@@ -4150,6 +4150,14 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
 // Creator responds to a DTTracker request item (accept/decline) and notifies DTTracker
 app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
   try {
+    // #region agent log (backend: if you see this in Supabase logs, request reached handler; 401 then is from gateway)
+    const authHeader = c.req.header("Authorization");
+    console.log("[respond] REACHED", {
+      hasAuth: !!authHeader,
+      authPrefix: authHeader?.substring(0, 20) ?? "none",
+      id: c.req.param("id"),
+    });
+    // #endregion
     // TEMPORARY: Bypass JWT verification due to token refresh timing issues
     // Get user_id from request body instead
     const body = (await c.req.json().catch(() => ({}))) as {
@@ -4162,9 +4170,9 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
     let user: any = null;
 
     // Try JWT auth first (will fail with timing issues)
-    const authHeader = c.req.header("Authorization");
-    if (authHeader && authHeader.startsWith("Bearer ") && !body.user_id) {
-      user = await verifyAuth(authHeader);
+    const authHeaderForVerify = c.req.header("Authorization");
+    if (authHeaderForVerify && authHeaderForVerify.startsWith("Bearer ") && !body.user_id) {
+      user = await verifyAuth(authHeaderForVerify);
     }
 
     // Fallback: Get user from body.user_id or lookup from creator_request_items
@@ -4176,7 +4184,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
       // Look up the creator_request_item to get the creator_id
       const { data: itemData, error: itemError } = await supabase
         .from("creator_request_items")
-        .select("creator_id, creators(id, email, user_id)")
+        .select("creator_id")
         .eq("id", requestItemId)
         .single();
 
@@ -4186,9 +4194,10 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
       }
 
       // Use the creator from the item (they own this item, so they can respond to it)
+      // creator_id IS the user_id (references auth.users.id)
       user = {
-        id: itemData.creators?.user_id || itemData.creator_id,
-        email: itemData.creators?.email
+        id: itemData.creator_id,
+        email: null // Not needed for this operation
       };
 
       console.log("[respond] Using creator from item:", user.id);
@@ -4305,7 +4314,8 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
       creator_id: dttrackerCreatorId ?? null,
       dobble_tap_creator_id: user.id,
       status,
-      quoted_amount: status === "accepted" ? quotedAmount : undefined,
+      // Convert naira to kobo (multiply by 100) for DTTracker
+      quoted_amount: status === "accepted" ? quotedAmount * 100 : undefined,
       response_message: body.response_message ?? undefined,
       responded_at: respondedAt,
     };

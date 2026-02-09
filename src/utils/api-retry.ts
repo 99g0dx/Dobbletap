@@ -37,18 +37,26 @@ export async function withTokenRefresh<T>(
 
       if (is401 && retriesLeft > 0) {
         console.log('[auth-retry] Got 401, refreshing token and retrying...');
-
+        // #region agent log
+        fetch('http://127.0.0.1:7242/ingest/d4707379-29e8-434f-9fb9-cb5290ca932a',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'api-retry.ts:401-retry',message:'Got 401, attempting refresh',data:{retriesLeft,delayMs},timestamp:Date.now(),hypothesisId:'E',runId:'quote-submit'})}).catch(()=>{});
+        // #endregion
         try {
           // Force refresh the session
           const { data: sessionData, error: refreshError } =
             await supabase.auth.refreshSession();
 
           if (refreshError) {
+            // #region agent log
+            fetch('http://127.0.0.1:7242/ingest/d4707379-29e8-434f-9fb9-cb5290ca932a',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'api-retry.ts:refresh-failed',message:'Token refresh failed',data:{refreshError:refreshError?.message?.substring(0,60)},timestamp:Date.now(),hypothesisId:'E',runId:'quote-submit'})}).catch(()=>{});
+            // #endregion
             console.error('[auth-retry] Token refresh failed:', refreshError);
             throw error; // Re-throw original error
           }
 
           if (sessionData.session) {
+            // #region agent log
+            fetch('http://127.0.0.1:7242/ingest/d4707379-29e8-434f-9fb9-cb5290ca932a',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'api-retry.ts:refreshed',message:'Token refreshed, retrying',data:{tokenPrefix:sessionData.session?.access_token?.substring(0,12)},timestamp:Date.now(),hypothesisId:'E',runId:'quote-submit'})}).catch(()=>{});
+            // #endregion
             console.log('[auth-retry] Token refreshed successfully');
 
             // Wait for token to propagate to Edge Runtime

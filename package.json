@@ -61,6 +61,8 @@
       },
       "scripts": {
             "dev": "vite",
-            "build": "vite build"
+            "build": "vite build",
+            "proxy": "node server/proxy.js",
+            "cancel-out-respond": "node scripts/cancel-out-respond.mjs"
       }
 }
