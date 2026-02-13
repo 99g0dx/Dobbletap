@@ -32,6 +32,7 @@ import { Skeleton } from "./components/ui/skeleton";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toaster } from "./components/ui/sonner";
 import { toast } from "sonner";
+import { useVerificationStatus } from "./hooks/use-verification-status";
 import {
   BrowserRouter as Router,
   Routes,
@@ -44,6 +45,11 @@ import {
 import { AdminLayout } from "./components/Admin/AdminLayout";
 import { AdminDashboard } from "./components/Admin/AdminDashboard";
 import { AdminUsers } from "./components/Admin/AdminUsers";
+import { AdminReferrals } from "./components/Admin/AdminReferrals";
+import { AdminWithdrawals } from "./components/Admin/AdminWithdrawals";
+import { AdminAnalytics } from "./components/Admin/AdminAnalytics";
+import { AdminSettings } from "./components/Admin/AdminSettings";
+import { CampaignListView } from "./components/Admin/CampaignListView";
 import { ExecuteFromDTTracker } from "./components/ExecuteFromDTTracker";
 import { ActivityFeed } from "./components/ActivityFeed";
 import {
@@ -110,7 +116,7 @@ export default function App() {
   // App state
   const [currentScreen, setCurrentScreen] = useState<Screen>("home");
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(
-    null
+    null,
   );
   const accountType: AccountType = "creator";
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -144,7 +150,7 @@ export default function App() {
   const [hasMoreTransactions, setHasMoreTransactions] = useState(false);
   const walletIdRef = useRef<string | null>(null);
   const [bankAccount, setBankAccount] = useState<BankAccount | undefined>(
-    undefined
+    undefined,
   );
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [refreshSeq, setRefreshSeq] = useState(0);
@@ -172,16 +178,18 @@ export default function App() {
     useState<CreatorProfileRow | null>(null);
   const [creatorSocial, setCreatorSocial] = useState<CreatorSocialRow[]>([]);
   const [creatorPackages, setCreatorPackages] = useState<CreatorPackageRow[]>(
-    []
+    [],
   );
   const forceLogoutVersionRef = useRef(0);
+  const [withdrawalModeManual, setWithdrawalModeManual] = useState(true);
+  const [minWithdrawalAmount, setMinWithdrawalAmount] = useState<number>(5000);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange(
       (_event, newSession) => {
         setSession(newSession);
-      }
+      },
     );
     return () => sub.subscription.unsubscribe();
   }, []);
@@ -223,6 +231,35 @@ export default function App() {
     apply();
   }, [session?.access_token]);
 
+  // Fetch withdrawal mode and admin platform (min withdrawal, fee) for creator withdraw
+  useEffect(() => {
+    if (!session?.user) return;
+    let cancelled = false;
+    Promise.all([
+      supabase
+        .from("platform_settings")
+        .select("key, value")
+        .in("key", ["withdrawal_mode", "admin_platform"]),
+    ]).then(([res]) => {
+      if (cancelled || res.error) return;
+      const rows = res.data || [];
+      for (const row of rows) {
+        if (row.key === "withdrawal_mode") {
+          const manual = (row.value as { manual?: boolean } | null)?.manual;
+          setWithdrawalModeManual(manual !== false);
+        }
+        if (row.key === "admin_platform") {
+          const v = row.value as { min_withdrawal_amount?: number } | null;
+          if (typeof v?.min_withdrawal_amount === "number")
+            setMinWithdrawalAmount(v.min_withdrawal_amount);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id]);
+
   const isAuthenticated = !!session;
 
   useEffect(() => {
@@ -241,7 +278,7 @@ export default function App() {
         const { data: ccRows, error: ccError } = await supabase
           .from("creator_campaigns")
           .select(
-            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id)"
+            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,proof_asset_url,sm_verification_status,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id)",
           )
           .eq("creator_id", session!.user!.id)
           .order("offer_date", { ascending: false });
@@ -250,7 +287,7 @@ export default function App() {
         const { data: contestRows, error: contestError } = await supabase
           .from("campaigns")
           .select(
-            "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id,created_at"
+            "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id,created_at",
           )
           .eq("campaign_type", "contest")
           .eq("source", "dttracker")
@@ -263,12 +300,14 @@ export default function App() {
           setDataError(
             msg.includes("column")
               ? `${msg} Run the missing database migration.`
-              : msg
+              : msg,
           );
           setCampaigns([]);
           toast.error(msg);
         } else {
-          const formatDate = (value: string | number | Date | null | undefined) =>
+          const formatDate = (
+            value: string | number | Date | null | undefined,
+          ) =>
             value
               ? new Date(value).toLocaleDateString(undefined, {
                   year: "numeric",
@@ -279,7 +318,9 @@ export default function App() {
 
           const baseCampaigns = (ccRows ?? []).map((row: any) => {
             // Supabase may return nested relation as object or single-element array
-            const c = Array.isArray(row.campaign) ? row.campaign[0] : row.campaign;
+            const c = Array.isArray(row.campaign)
+              ? row.campaign[0]
+              : row.campaign;
             const rate = Number(row.rate ?? c?.compensation ?? 0);
             const contestEndAt = c?.contest_end_at;
             const contestRules = c?.contest_rules as
@@ -325,8 +366,9 @@ export default function App() {
                 (c?.contest_audience as "public" | "fans_only") ?? undefined,
               smPanelActivityType: c?.sm_panel_activity_type ?? undefined,
               postUrl: row.post_url ?? undefined,
-              source:
-                (c?.source as "standalone" | "dttracker") ?? "standalone",
+              proofAssetUrl: row.proof_asset_url ?? undefined,
+              smVerificationStatus: row.sm_verification_status ?? undefined,
+              source: (c?.source as "standalone" | "dttracker") ?? "standalone",
               sourceCampaignId: c?.source_campaign_id ?? undefined,
               metrics: hasMetrics
                 ? {
@@ -346,13 +388,13 @@ export default function App() {
           const existingCampaignIds = new Set(
             baseCampaigns
               .map((c) => c.campaignId)
-              .filter((id): id is string => !!id)
+              .filter((id): id is string => !!id),
           );
 
           const extraContests = (contestRows ?? [])
             .filter(
               (row: any) =>
-                row?.campaign_id && !existingCampaignIds.has(row.campaign_id)
+                row?.campaign_id && !existingCampaignIds.has(row.campaign_id),
             )
             .map((row: any) => {
               const contestEndAt = row.contest_end_at;
@@ -406,7 +448,7 @@ export default function App() {
           supabase
             .from("profiles")
             .select(
-              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count,status,force_logout_version,role"
+              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count,status,force_logout_version,role",
             )
             .eq("user_id", session!.user!.id)
             .maybeSingle(),
@@ -422,7 +464,7 @@ export default function App() {
           profileRow?.role === "admin" ||
             session!.user!.email === "solomonidrissu@gmail.com"
             ? "admin"
-            : "creator"
+            : "creator",
         );
         setProfile({
           fullName:
@@ -439,7 +481,7 @@ export default function App() {
           phone: profileRow?.phone ?? session!.user!.user_metadata?.phone ?? "",
         });
         const latestForceLogoutVersion = Number(
-          profileRow?.force_logout_version ?? 0
+          profileRow?.force_logout_version ?? 0,
         );
         forceLogoutVersionRef.current = latestForceLogoutVersion;
 
@@ -483,7 +525,7 @@ export default function App() {
           const { data: ledgerRows } = await supabase
             .from("wallet_ledger")
             .select(
-              "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))"
+              "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))",
             )
             .eq("wallet_id", walletId)
             .order("created_at", { ascending: false })
@@ -497,8 +539,8 @@ export default function App() {
               l.status === "completed"
                 ? "cleared"
                 : l.status === "failed"
-                ? "reversed"
-                : "pending",
+                  ? "reversed"
+                  : "pending",
             campaign: l.cc?.campaign?.title ?? undefined,
             date: l.created_at
               ? new Date(l.created_at).toLocaleDateString(undefined, {
@@ -581,7 +623,7 @@ export default function App() {
             ? supabase
                 .from("referrals")
                 .select(
-                  "id,status,created_at,referred_user_id,earned_from_referred"
+                  "id,status,created_at,referred_user_id,earned_from_referred",
                 )
                 .eq("referrer_user_id", session.user.id)
                 .order("created_at", { ascending: false })
@@ -590,7 +632,7 @@ export default function App() {
           supabase
             .from("bank_accounts")
             .select(
-              "id,bank_name,bank_code,account_number,account_name,is_primary"
+              "id,bank_name,bank_code,account_number,account_name,is_primary",
             )
             .eq("user_id", session.user.id)
             .order("is_primary", { ascending: false })
@@ -622,7 +664,7 @@ export default function App() {
           (referredProfiles ?? []).map((p: any) => [
             p.user_id,
             p.brand_name || p.full_name || "New user",
-          ])
+          ]),
         );
         setReferralData((prev) => ({
           ...prev,
@@ -650,7 +692,7 @@ export default function App() {
                 accountNumber: b.account_number,
                 accountName: b.account_name,
               }
-            : undefined
+            : undefined,
         );
         setCreatorProfile((cpRes.data ?? null) as CreatorProfileRow | null);
         setCreatorSocial((csaRes.data ?? []) as CreatorSocialRow[]);
@@ -662,7 +704,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentScreen, session?.user?.id, referralData.referralCode]);
+  }, [currentScreen, session?.user?.id, referralData.referralCode, refreshSeq]);
 
   const engagementData = useMemo(() => {
     const byDate: Record<
@@ -703,14 +745,14 @@ export default function App() {
   const insightsStats = useMemo(() => {
     const submitted = campaigns.filter((c) => c.status === "submitted").length;
     const approved = campaigns.filter((c) =>
-      ["approved", "ready_to_post", "posted_submitted"].includes(c.status)
+      ["approved", "ready_to_post", "posted_submitted"].includes(c.status),
     ).length;
     const published = campaigns.filter((c) =>
-      ["posted_verified", "paid"].includes(c.status)
+      ["posted_verified", "paid"].includes(c.status),
     ).length;
     const totalViews = campaigns.reduce(
       (sum, c) => sum + (c.metrics?.views ?? 0),
-      0
+      0,
     );
     const totalEngagements = campaigns.reduce(
       (sum, c) =>
@@ -718,14 +760,14 @@ export default function App() {
         (c.metrics?.likes ?? 0) +
         (c.metrics?.comments ?? 0) +
         (c.metrics?.shares ?? 0),
-      0
+      0,
     );
     const postsWithMetrics = campaigns.filter(
       (c) =>
         (c.metrics?.views ?? 0) > 0 ||
         (c.metrics?.likes ?? 0) > 0 ||
         (c.metrics?.comments ?? 0) > 0 ||
-        (c.metrics?.shares ?? 0) > 0
+        (c.metrics?.shares ?? 0) > 0,
     ).length;
     const avgViewsPerPost =
       postsWithMetrics > 0 ? Math.round(totalViews / postsWithMetrics) : 0;
@@ -775,8 +817,8 @@ export default function App() {
           paymentStatus: (isPaid
             ? "paid"
             : isVerified
-            ? "unlocked"
-            : "locked") as "locked" | "unlocked" | "paid",
+              ? "unlocked"
+              : "locked") as "locked" | "unlocked" | "paid",
           amount: c.rate ?? c.compensation ?? 0,
         };
       });
@@ -785,7 +827,7 @@ export default function App() {
   const workSummary = useMemo(() => {
     const offers = campaigns.filter((c) => c.status === "offered");
     const needsAction = campaigns.filter((c) =>
-      ["needs_revision", "ready_to_post"].includes(c.status)
+      ["needs_revision", "ready_to_post"].includes(c.status),
     );
     const active = campaigns.filter((c) =>
       [
@@ -795,7 +837,7 @@ export default function App() {
         "approved",
         "ready_to_post",
         "posted_submitted",
-      ].includes(c.status)
+      ].includes(c.status),
     );
     const withDeadline = campaigns
       .filter((c) => c.deadlineISO)
@@ -809,7 +851,7 @@ export default function App() {
           d.setHours(0, 0, 0, 0);
           const daysLeft = Math.max(
             0,
-            Math.ceil((d.getTime() - today.getTime()) / 86400000)
+            Math.ceil((d.getTime() - today.getTime()) / 86400000),
           );
           return {
             campaign: next.title,
@@ -832,7 +874,6 @@ export default function App() {
     };
   }, [campaigns]);
 
-
   const priorityItems = useMemo(() => {
     const items: Array<{
       id: string;
@@ -844,7 +885,7 @@ export default function App() {
     }> = [];
     const offers = campaigns.filter((c) => c.status === "offered");
     const needsRevision = campaigns.filter(
-      (c) => c.status === "needs_revision"
+      (c) => c.status === "needs_revision",
     );
     const readyToPost = campaigns.filter((c) => c.status === "ready_to_post");
     for (const c of offers) {
@@ -929,7 +970,6 @@ export default function App() {
     },
   ];
 
-
   // Auth handlers
   const handleAccountComplete = (data: AccountData) => {
     setAccountData(data);
@@ -986,7 +1026,7 @@ export default function App() {
           account_type: "creator",
           created_at: new Date().toISOString(),
         },
-        { onConflict: "user_id" }
+        { onConflict: "user_id" },
       );
 
       if (profileError) {
@@ -994,7 +1034,7 @@ export default function App() {
       }
     } else if (signUpData.user) {
       console.log(
-        "User created but no session (email confirmation likely required). Trigger should handle profile."
+        "User created but no session (email confirmation likely required). Trigger should handle profile.",
       );
     }
 
@@ -1054,7 +1094,7 @@ export default function App() {
       toast.success("Verification email sent. Check your inbox.");
     } catch (e) {
       toast.error(
-        e instanceof Error ? e.message : "Failed to send verification email"
+        e instanceof Error ? e.message : "Failed to send verification email",
       );
     }
   }, [session?.user?.email]);
@@ -1110,7 +1150,7 @@ export default function App() {
   const handleWithdraw = async (
     amount: number,
     note?: string,
-    opts?: { test?: boolean }
+    opts?: { test?: boolean },
   ): Promise<void> => {
     if (!session?.access_token) throw new Error("Not authenticated");
     const url = `${
@@ -1129,14 +1169,25 @@ export default function App() {
         note,
         bank_account_id: bankAccount?.id ?? null,
         test: opts?.test ?? false,
+        manual: withdrawalModeManual,
       }),
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      status?: string;
+      manual?: boolean;
+    };
     if (!res.ok) {
       toast.error(data?.error ?? "Withdrawal failed");
       throw new Error(data?.error ?? "Withdrawal failed");
     }
-    toast.success("Withdrawal initiated");
+    if (data.manual && data.status === "pending") {
+      toast.success(
+        "Withdrawal requested. You'll be paid manually within a few business days."
+      );
+    } else {
+      toast.success("Withdrawal initiated");
+    }
     setRefreshSeq((n) => n + 1);
   };
 
@@ -1147,7 +1198,7 @@ export default function App() {
     const { data: ledgerRows } = await supabase
       .from("wallet_ledger")
       .select(
-        "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))"
+        "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))",
       )
       .eq("wallet_id", wid)
       .order("created_at", { ascending: false })
@@ -1160,8 +1211,8 @@ export default function App() {
         l.status === "completed"
           ? "cleared"
           : l.status === "failed"
-          ? "reversed"
-          : "pending",
+            ? "reversed"
+            : "pending",
       campaign: l.cc?.campaign?.title ?? undefined,
       date: l.created_at
         ? new Date(l.created_at).toLocaleDateString(undefined, {
@@ -1174,6 +1225,41 @@ export default function App() {
     setTransactions((prev) => [...prev, ...mapped]);
     setHasMoreTransactions((ledgerRows ?? []).length === 20);
   }, [transactions.length]);
+
+  // Real-time verification status updates for SM Panel and Contests
+  useVerificationStatus({
+    creatorId: session?.user?.id ?? '',
+    onStatusChange: (update) => {
+      console.log('[App] Verification status changed:', update);
+
+      // Update campaigns state to reflect new status
+      setCampaigns(prevCampaigns =>
+        prevCampaigns.map(campaign => {
+          if (update.type === 'sm_panel' && campaign.id === update.campaignId) {
+            return {
+              ...campaign,
+              smVerificationStatus: update.newStatus,
+              status: update.campaignStatus || campaign.status,
+            };
+          }
+          if (update.type === 'contest' && campaign.campaignId === update.campaignId) {
+            return {
+              ...campaign,
+              // Contest verification status would be on the entry, not the campaign
+              // The notification is the main value here
+            };
+          }
+          return campaign;
+        })
+      );
+
+      // Trigger wallet refresh if payment processed
+      if (update.newStatus === 'verified' || update.campaignStatus === 'paid') {
+        console.log('[App] Payment processed, refreshing wallet');
+        setRefreshSeq(n => n + 1);
+      }
+    }
+  });
 
   const handleSaveProfile = async (next: ProfileData) => {
     if (!session?.user) return;
@@ -1265,7 +1351,6 @@ export default function App() {
     }
   };
 
-
   const handleSeedDemoOffers = async (): Promise<{
     ok: boolean;
     error?: string;
@@ -1300,7 +1385,9 @@ export default function App() {
     setRefreshSeq((n) => n + 1);
     return {
       ok: !!res.ok,
-      error: res.ok ? undefined : res.error ?? "Failed to load demo campaigns",
+      error: res.ok
+        ? undefined
+        : (res.error ?? "Failed to load demo campaigns"),
     };
   };
 
@@ -1318,7 +1405,7 @@ export default function App() {
       })
       .eq("id", selectedCampaign.id)
       .eq("creator_id", session.user.id);
-    
+
     // Sync status change to DTTracker
     if (session.access_token) {
       try {
@@ -1341,7 +1428,7 @@ export default function App() {
         console.error("[sync] Error syncing accept offer:", err);
       }
     }
-    
+
     setRefreshSeq((n) => n + 1);
     setCurrentScreen("campaigns");
     setSelectedCampaign(null);
@@ -1355,7 +1442,7 @@ export default function App() {
       .update({ status: "cancelled", updated_at: new Date().toISOString() })
       .eq("id", selectedCampaign.id)
       .eq("creator_id", session.user.id);
-    
+
     // Sync status change to DTTracker
     if (session.access_token) {
       try {
@@ -1378,7 +1465,7 @@ export default function App() {
         console.error("[sync] Error syncing decline offer:", err);
       }
     }
-    
+
     setRefreshSeq((n) => n + 1);
     setCurrentScreen("campaigns");
     setSelectedCampaign(null);
@@ -1393,7 +1480,7 @@ export default function App() {
       .eq("creator_id", session.user.id);
     setRefreshSeq((n) => n + 1);
     setSelectedCampaign((prev) =>
-      prev ? { ...prev, status: "submitted" } : null
+      prev ? { ...prev, status: "submitted" } : null,
     );
   };
 
@@ -1412,8 +1499,97 @@ export default function App() {
       .eq("creator_id", session.user.id);
     setRefreshSeq((n) => n + 1);
     setSelectedCampaign((prev) =>
-      prev ? { ...prev, status: "approved" } : null
+      prev ? { ...prev, status: "approved" } : null,
     );
+  };
+
+  const handleSmPanelSubmit = async (proofFile: File) => {
+    if (!selectedCampaign?.id || !session?.user) return;
+    try {
+      // 1. Upload proof screenshot
+      const fileExt = proofFile.name.split(".").pop() || "png";
+      const objectPath = `${session.user.id}/${selectedCampaign.id}/${Date.now()}.${fileExt}`;
+      const { error: uploadErr } = await supabase.storage
+        .from("proofs")
+        .upload(objectPath, proofFile, {
+          upsert: true,
+          contentType: proofFile.type,
+        });
+      if (uploadErr) {
+        console.error("[sm-panel] Storage upload error:", uploadErr);
+        toast.error(`Upload failed: ${uploadErr.message}`);
+        return;
+      }
+
+      const { data: signedUrlData, error: signedUrlErr } = await supabase.storage
+        .from("proofs")
+        .createSignedUrl(objectPath, 60 * 60 * 24 * 365); // 1 year
+      if (signedUrlErr || !signedUrlData?.signedUrl) {
+        console.error("[sm-panel] Signed URL error:", signedUrlErr);
+        toast.error("Failed to generate proof URL");
+        return;
+      }
+      const proofUrl = signedUrlData.signedUrl;
+
+      // 2. Update creator_campaigns
+      const oldStatus = selectedCampaign.status;
+      const { error: updateErr } = await supabase
+        .from("creator_campaigns")
+        .update({
+          status: "posted_submitted",
+          proof_asset_url: proofUrl,
+          sm_verification_status: "pending",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", selectedCampaign.id)
+        .eq("creator_id", session.user.id);
+      if (updateErr) {
+        console.error("[sm-panel] DB update error:", updateErr);
+        toast.error(`Failed to save: ${updateErr.message}`);
+        return;
+      }
+
+      // 3. Sync to DTTracker
+      if (session.access_token) {
+        try {
+          const syncUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/sync/status-change`;
+          await fetch(syncUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({
+              creatorCampaignId: selectedCampaign.id,
+              oldStatus: oldStatus || "accepted",
+              newStatus: "posted_submitted",
+            }),
+          }).catch((err) => {
+            console.error("[sync] Failed to sync SM panel submit:", err);
+          });
+        } catch (err) {
+          console.error("[sync] Error syncing SM panel submit:", err);
+        }
+      }
+
+      toast.success("Proof submitted for review");
+      setRefreshSeq((n) => n + 1);
+      setSelectedCampaign((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: "posted_submitted",
+              smVerificationStatus: "pending",
+              proofAssetUrl: proofUrl,
+            }
+          : null,
+      );
+    } catch (err) {
+      console.error("[sm-panel] Unexpected error:", err);
+      toast.error(
+        err instanceof Error ? err.message : "Failed to submit proof",
+      );
+    }
   };
 
   // Render auth flow
@@ -1449,29 +1625,20 @@ export default function App() {
           <Route path="/" element={<AdminDashboard />} />
           <Route path="/users" element={<AdminUsers />} />
           <Route
-            path="/referrals"
+            path="/campaigns"
             element={
-              <div className="p-8 text-center text-slate-500">
-                Contact support to enable referrals management.
-              </div>
+              <CampaignListView
+                campaignType="contest"
+                onSelectCampaign={(campaign) => {
+                  console.log("Selected campaign:", campaign);
+                }}
+              />
             }
           />
-          <Route
-            path="/analytics"
-            element={
-              <div className="p-8 text-center text-slate-500">
-                Contact support to enable platform analytics.
-              </div>
-            }
-          />
-          <Route
-            path="/settings"
-            element={
-              <div className="p-8 text-center text-slate-500">
-                Contact support to enable admin settings.
-              </div>
-            }
-          />
+          <Route path="/referrals" element={<AdminReferrals />} />
+          <Route path="/withdrawals" element={<AdminWithdrawals />} />
+          <Route path="/analytics" element={<AdminAnalytics />} />
+          <Route path="/settings" element={<AdminSettings />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
       </AdminLayout>
@@ -1499,7 +1666,7 @@ export default function App() {
       ) {
         setCurrentScreen(screen);
       }
-    }, [location.pathname, accountType, isAuthenticated, navigate, currentScreen]);
+    }, [location.pathname, accountType, isAuthenticated, navigate]);
 
     // Only allow access if user has a session. Role doesn't block admins anymore.
     if (!isAuthenticated) return <Navigate to="/login" replace />;
@@ -1640,8 +1807,8 @@ export default function App() {
                           setCurrentScreen("campaign-detail");
                         }
                       }}
-                      onWithdraw={() => setCurrentScreen("wallet")}
-                      onNavigateToWallet={() => setCurrentScreen("wallet")}
+                      onWithdraw={() => handleNavigate("wallet")}
+                      onNavigateToWallet={() => handleNavigate("wallet")}
                       currency={currency}
                     />
                   )}
@@ -1651,8 +1818,8 @@ export default function App() {
                       campaigns={campaigns}
                       walletBalance={walletBalance}
                       onViewCampaign={handleViewCampaign}
-                      onWithdraw={() => setCurrentScreen("wallet")}
-                      onNavigateToWallet={() => setCurrentScreen("wallet")}
+                      onWithdraw={() => handleNavigate("wallet")}
+                      onNavigateToWallet={() => handleNavigate("wallet")}
                       onSeedDemo={handleSeedDemoOffers}
                       currency={currency}
                     />
@@ -1669,6 +1836,7 @@ export default function App() {
                       currency={currency}
                       bankAccount={bankAccount}
                       onAddBankDetails={() => setCurrentScreen("profile")}
+                      minWithdrawalAmount={minWithdrawalAmount}
                     />
                   )}
 
@@ -1743,6 +1911,7 @@ export default function App() {
                       onFeedbackUpload={() => {}}
                       onPostConfirm={handlePostConfirm}
                       onDemoApprove={handleDemoApprove}
+                      onSmPanelSubmit={handleSmPanelSubmit}
                       currency={currency}
                     />
                   )}

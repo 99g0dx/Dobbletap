@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   Trophy,
   ExternalLink,
@@ -10,11 +10,13 @@ import {
   ChevronDown,
   Calendar,
   Search,
+  ArrowLeft,
 } from "lucide-react";
 import { supabase } from "../../utils/supabase/client";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "motion/react";
-import { VerificationDetailsModal } from "./VerificationDetailsModal";
+import { ContestComparisonModal } from "./ContestComparisonModal";
+import { CampaignListView } from "./CampaignListView";
 
 interface ContestEntry {
   id: string;
@@ -58,11 +60,13 @@ const ADMIN_FUNCTION_BASE = `${
 const ADMIN_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 
 export const ContestReviewPanel: React.FC = () => {
+  const [selectedCampaign, setSelectedCampaign] = useState<{
+    id: string;
+    title: string;
+    brand: string;
+  } | null>(null);
   const [entries, setEntries] = useState<ContestEntry[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [campaigns, setCampaigns] = useState<
-    Array<{ campaign_id: string; title: string; brand: string }>
-  >([]);
+  const [loading, setLoading] = useState(false);
   const [filters, setFilters] = useState<Filters>({
     verification_status: [],
     campaign_id: "",
@@ -83,18 +87,7 @@ export const ContestReviewPanel: React.FC = () => {
   const [reviewingEntry, setReviewingEntry] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
 
-  const fetchCampaigns = useCallback(async () => {
-    try {
-      const { data } = await supabase
-        .from("campaigns")
-        .select("campaign_id, title, brand")
-        .eq("campaign_type", "contest")
-        .order("created_at", { ascending: false });
-      setCampaigns(data || []);
-    } catch (error) {
-      console.error("Failed to fetch campaigns:", error);
-    }
-  }, []);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchEntries = useCallback(async () => {
     setLoading(true);
@@ -110,7 +103,9 @@ export const ContestReviewPanel: React.FC = () => {
       if (filters.verification_status.length > 0) {
         params.append("status", filters.verification_status.join(","));
       }
-      if (filters.campaign_id) {
+      if (selectedCampaign) {
+        params.append("campaign_id", selectedCampaign.id);
+      } else if (filters.campaign_id) {
         params.append("campaign_id", filters.campaign_id);
       }
       if (filters.sound_verified !== null) {
@@ -196,15 +191,18 @@ export const ContestReviewPanel: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [filters, sortBy]);
+  }, [filters, sortBy, selectedCampaign]);
 
   useEffect(() => {
-    fetchCampaigns();
-  }, [fetchCampaigns]);
-
-  useEffect(() => {
-    fetchEntries();
-  }, [fetchEntries]);
+    if (!selectedCampaign) return;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => {
+      fetchEntries();
+    }, 300);
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [selectedCampaign, fetchEntries]);
 
   const handleReview = async (
     entryId: string,
@@ -296,13 +294,41 @@ export const ContestReviewPanel: React.FC = () => {
     filters.date_to,
   ].filter(Boolean).length;
 
+  if (!selectedCampaign) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-2xl font-bold">Contest Review</h2>
+          <p className="text-slate-400 text-sm mt-1">
+            Select a contest to review its entries
+          </p>
+        </div>
+        <CampaignListView
+          campaignType="contest"
+          onSelectCampaign={(c) => setSelectedCampaign(c)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold">Contest Review</h2>
+          <button
+            onClick={() => {
+              setSelectedCampaign(null);
+              setEntries([]);
+              setSelectedEntries(new Set());
+            }}
+            className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors mb-2"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Campaigns
+          </button>
+          <h2 className="text-2xl font-bold">{selectedCampaign.title}</h2>
           <p className="text-slate-400 text-sm mt-1">
-            Review and verify contest entries
+            {selectedCampaign.brand}
           </p>
         </div>
         <div className="flex items-center gap-3">
@@ -379,25 +405,6 @@ export const ContestReviewPanel: React.FC = () => {
                   <option value="needs_review">Needs Review</option>
                   <option value="approved">Approved</option>
                   <option value="rejected">Rejected</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Campaign
-                </label>
-                <select
-                  value={filters.campaign_id}
-                  onChange={(e) =>
-                    setFilters({ ...filters, campaign_id: e.target.value })
-                  }
-                  className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-sm text-white"
-                >
-                  <option value="">All Campaigns</option>
-                  {campaigns.map((c) => (
-                    <option key={c.campaign_id} value={c.campaign_id}>
-                      {c.brand} - {c.title}
-                    </option>
-                  ))}
                 </select>
               </div>
               <div>
@@ -715,14 +722,15 @@ export const ContestReviewPanel: React.FC = () => {
         </div>
       )}
 
-      {reviewingEntry && (
-        <VerificationDetailsModal
-          entryId={reviewingEntry}
-          type="contest"
-          onClose={() => setReviewingEntry(null)}
-          onUpdate={fetchEntries}
-        />
-      )}
+      <AnimatePresence>
+        {reviewingEntry && (
+          <ContestComparisonModal
+            entryId={reviewingEntry}
+            onClose={() => setReviewingEntry(null)}
+            onUpdate={fetchEntries}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };

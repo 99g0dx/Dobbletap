@@ -13,6 +13,7 @@ import {
 } from "../_shared/dobble-tap-sync.ts";
 import { verifyContestEntry } from "./verification-contest.ts";
 import { verifySMPanelSubmission } from "./verification-sm-panel.ts";
+import { sendEmail, offerEmailHtml, quoteDecisionEmailHtml } from "./email.ts";
 
 export const config = { verify_jwt: false, auth: false };
 
@@ -23,7 +24,7 @@ app.use("*", logger(console.log));
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
 );
 
 const ADMIN_EMAIL = (
@@ -56,7 +57,7 @@ async function bumpForceLogoutVersion(userId: string) {
 
 async function updateProfileStatus(
   userId: string,
-  status: "active" | "banned"
+  status: "active" | "banned",
 ) {
   const { error } = await supabase
     .from("profiles")
@@ -82,7 +83,10 @@ async function verifyAuth(authHeader: string | null) {
 
   // Extract the JWT token from the Bearer header
   const token = authHeader.replace("Bearer ", "");
-  console.log("[verifyAuth] Extracted JWT token (first 20 chars):", token.substring(0, 20) + "...");
+  console.log(
+    "[verifyAuth] Extracted JWT token (first 20 chars):",
+    token.substring(0, 20) + "...",
+  );
 
   try {
     // Use service role client to verify the user's JWT
@@ -93,7 +97,10 @@ async function verifyAuth(authHeader: string | null) {
     } = await supabase.auth.getUser(token);
 
     if (error) {
-      console.error("[verifyAuth] Error from getUser():", JSON.stringify(error));
+      console.error(
+        "[verifyAuth] Error from getUser():",
+        JSON.stringify(error),
+      );
       return null;
     }
 
@@ -136,7 +143,7 @@ function toHex(bytes: Uint8Array): string {
 
 async function verifyPaystackSignature(
   rawBody: string,
-  signatureHeader: string | null
+  signatureHeader: string | null,
 ): Promise<boolean> {
   const secret = Deno.env.get("PAYSTACK_SECRET_KEY") ?? "";
   if (!secret || !signatureHeader) return false;
@@ -145,12 +152,12 @@ async function verifyPaystackSignature(
     new TextEncoder().encode(secret),
     { name: "HMAC", hash: "SHA-512" },
     false,
-    ["sign"]
+    ["sign"],
   );
   const sig = await crypto.subtle.sign(
     "HMAC",
     key,
-    new TextEncoder().encode(rawBody)
+    new TextEncoder().encode(rawBody),
   );
   const expected = toHex(new Uint8Array(sig));
   return expected === signatureHeader;
@@ -250,7 +257,7 @@ function parsePrizeStructure(value: unknown): Record<number, number> | null {
   if (!obj || typeof obj !== "object") return null;
   const record: Record<number, number> = {};
   for (const [rankKey, amountVal] of Object.entries(
-    obj as Record<string, unknown>
+    obj as Record<string, unknown>,
   )) {
     const rank = Number(rankKey);
     const amount =
@@ -262,13 +269,17 @@ function parsePrizeStructure(value: unknown): Record<number, number> | null {
   return Object.keys(record).length ? record : null;
 }
 
-function buildContestTiers(prizeStructure: Record<number, number>): ContestTier[] {
+function buildContestTiers(
+  prizeStructure: Record<number, number>,
+): ContestTier[] {
   const entries = Object.entries(prizeStructure)
     .map(([rankKey, amount]) => ({
       rank: Number(rankKey),
       amount: Number(amount),
     }))
-    .filter((entry) => Number.isFinite(entry.rank) && Number.isFinite(entry.amount))
+    .filter(
+      (entry) => Number.isFinite(entry.rank) && Number.isFinite(entry.amount),
+    )
     .sort((a, b) => a.rank - b.rank);
 
   const tiers: ContestTier[] = [];
@@ -300,7 +311,7 @@ app.get("/make-server-8061e72e/brand-wallet", async (c) => {
       "get_or_create_brand_wallet",
       {
         p_user_id: user.id,
-      }
+      },
     );
     if (rpcErr || !walletId)
       return c.json({ error: "Failed to get brand wallet" }, 500);
@@ -368,7 +379,7 @@ app.get("/make-server-8061e72e/wallet", async (c) => {
     const { data: ledger, error: ledErr } = await supabase
       .from("wallet_ledger")
       .select(
-        "ledger_id,type,amount,currency,status,reference,note,created_at,completed_at,creator_campaign_id"
+        "ledger_id,type,amount,currency,status,reference,note,created_at,completed_at,creator_campaign_id",
       )
       .eq("wallet_id", walletId)
       .order("created_at", { ascending: false })
@@ -491,7 +502,7 @@ app.post(
       if (!creatorCampaignId && !ledgerId) {
         return c.json(
           { error: "Provide creator_campaign_id or ledger_id" },
-          400
+          400,
         );
       }
 
@@ -522,11 +533,12 @@ app.post(
       console.error("Creator earning complete error:", err);
       return c.json({ error: "Failed to complete earning" }, 500);
     }
-  }
+  },
 );
 
 // POST /make-server-8061e72e/payments/withdraw/initiate
 // Body may include test: true for demo withdrawal (skips Paystack, marks completed immediately).
+// Body may include manual: true for manual payout (no Paystack; admin marks as paid later).
 app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
   try {
     const user = await verifyAuth(c.req.header("Authorization"));
@@ -537,6 +549,7 @@ app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
       note?: string;
       bank_account_id?: string;
       test?: boolean;
+      manual?: boolean;
     };
     const {
       amount,
@@ -544,6 +557,7 @@ app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
       note,
       bank_account_id,
       test: isTest,
+      manual: isManual,
     } = body;
     if (!amount || amount <= 0) return c.json({ error: "Invalid amount" }, 400);
     const walletId = await getWalletIdForUser(user.id);
@@ -556,14 +570,14 @@ app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
     if (balErr) return c.json({ error: "Failed to validate balance" }, 500);
     const availableBalance = Number(
       (walletBalance as { available_balance?: number } | null)
-        ?.available_balance ?? 0
+        ?.available_balance ?? 0,
     );
     if (amount > availableBalance)
       return c.json({ error: "Insufficient balance" }, 400);
     const { data: bank, error: bankErr } = await supabase
       .from("bank_accounts")
       .select(
-        "id,bank_name,bank_code,account_number,account_name,recipient_code,currency,verified"
+        "id,bank_name,bank_code,account_number,account_name,recipient_code,currency,verified",
       )
       .eq("user_id", user.id)
       .eq("id", bank_account_id ?? "")
@@ -582,7 +596,7 @@ app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
     if (!b.bank_code || !b.account_number)
       return c.json(
         { error: "Bank account is missing bank_code or account_number" },
-        400
+        400,
       );
 
     const withdrawalId = crypto.randomUUID();
@@ -635,6 +649,45 @@ app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
         reference: paystackReference,
         status: "completed",
         test: true,
+      });
+    }
+
+    // Manual withdrawal: record request and lock balance; admin marks as paid later
+    if (isManual) {
+      const manualReference = `DTWD-MANUAL-${Date.now()}-${withdrawalId.slice(0, 8)}`;
+      const { error: wrErr } = await supabase.from("withdrawal_requests").insert({
+        id: withdrawalId,
+        user_id: user.id,
+        amount,
+        currency,
+        status: "pending",
+        paystack_reference: manualReference,
+        bank_account_id: bank_account_id ?? null,
+        paystack_recipient_code: null,
+        note: note ?? null,
+      });
+      if (wrErr) {
+        console.error("Withdrawal insert error:", wrErr);
+        return c.json({ error: "Failed to create withdrawal request" }, 500);
+      }
+      const { error: ledErr } = await supabase.from("wallet_ledger").insert({
+        wallet_id: walletId,
+        type: "withdrawal",
+        amount,
+        currency,
+        status: "pending",
+        reference: manualReference,
+        note: note ?? "Manual payout (pending)",
+      });
+      if (ledErr) {
+        console.error("Ledger insert error:", ledErr);
+        return c.json({ error: "Failed to lock funds" }, 500);
+      }
+      return c.json({
+        withdrawalId,
+        reference: manualReference,
+        status: "pending",
+        manual: true,
       });
     }
 
@@ -717,6 +770,309 @@ app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
   }
 });
 
+// GET /make-server-8061e72e/admin/withdrawals — list pending (manual) withdrawals (admin only)
+app.get("/make-server-8061e72e/admin/withdrawals", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+    const status = c.req.query("status") ?? "pending";
+    const { data: rows, error } = await supabase
+      .from("withdrawal_requests")
+      .select(
+        "id,user_id,amount,currency,status,paystack_reference,bank_account_id,note,created_at,processed_at"
+      )
+      .eq("status", status)
+      .order("created_at", { ascending: false });
+    if (error) {
+      console.error("Admin withdrawals list error:", error);
+      return c.json({ error: "Failed to list withdrawals" }, 500);
+    }
+    // Enrich with bank account and user profile
+    const enriched = await Promise.all(
+      (rows ?? []).map(async (row: Record<string, unknown>) => {
+        const bankId = row.bank_account_id as string | null;
+        const userId = row.user_id as string;
+        const [bankRes, profileRes] = await Promise.all([
+          bankId
+            ? supabase
+                .from("bank_accounts")
+                .select("bank_name,account_number,account_name")
+                .eq("id", bankId)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
+          supabase
+            .from("profiles")
+            .select("full_name,email")
+            .eq("user_id", userId)
+            .maybeSingle(),
+        ]);
+        return {
+          ...row,
+          bank: bankRes.data,
+          profile: profileRes.data,
+        };
+      })
+    );
+    return c.json({ withdrawals: enriched });
+  } catch (err) {
+    console.error("Admin withdrawals list error:", err);
+    return c.json({ error: "Failed to list withdrawals" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/admin/withdrawals/:id/complete — mark withdrawal as paid (admin only)
+app.post("/make-server-8061e72e/admin/withdrawals/:id/complete", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+    const id = c.req.param("id");
+    if (!id) return c.json({ error: "Missing withdrawal id" }, 400);
+    const { data: row, error: findErr } = await supabase
+      .from("withdrawal_requests")
+      .select("id,status,paystack_reference")
+      .eq("id", id)
+      .maybeSingle();
+    if (findErr || !row) {
+      return c.json({ error: "Withdrawal not found" }, 404);
+    }
+    if ((row as { status?: string }).status === "completed") {
+      return c.json({ message: "Already completed", withdrawal: row });
+    }
+    const ref = (row as { paystack_reference?: string }).paystack_reference;
+    const now = new Date().toISOString();
+    await supabase
+      .from("withdrawal_requests")
+      .update({ status: "completed", processed_at: now })
+      .eq("id", id);
+    if (ref) {
+      await supabase
+        .from("wallet_ledger")
+        .update({ status: "completed", completed_at: now })
+        .eq("reference", ref)
+        .eq("type", "withdrawal")
+        .eq("status", "pending");
+    }
+    return c.json({ message: "Withdrawal marked as paid", withdrawal: { ...row, status: "completed", processed_at: now } });
+  } catch (err) {
+    console.error("Admin withdrawal complete error:", err);
+    return c.json({ error: "Failed to complete withdrawal" }, 500);
+  }
+});
+
+// PATCH /make-server-8061e72e/admin/settings/withdrawal-mode — set manual vs automatic (admin only)
+app.patch("/make-server-8061e72e/admin/settings/withdrawal-mode", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+    const body = (await c.req.json().catch(() => ({}))) as { manual?: boolean };
+    const manual = body.manual === true;
+    const { error } = await supabase
+      .from("platform_settings")
+      .upsert(
+        { key: "withdrawal_mode", value: { manual }, updated_at: new Date().toISOString() },
+        { onConflict: "key" }
+      );
+    if (error) {
+      console.error("Withdrawal mode update error:", error);
+      return c.json({ error: "Failed to update setting" }, 500);
+    }
+    return c.json({ manual });
+  } catch (err) {
+    console.error("Withdrawal mode update error:", err);
+    return c.json({ error: "Failed to update setting" }, 500);
+  }
+});
+
+// PATCH /make-server-8061e72e/admin/settings/platform — set fee %, min withdrawal, auto-approval (admin only)
+app.patch("/make-server-8061e72e/admin/settings/platform", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      platform_fee_percentage?: number;
+      min_withdrawal_amount?: number;
+      auto_approval_threshold?: number;
+    };
+    const value: Record<string, number> = {};
+    if (typeof body.platform_fee_percentage === "number") value.platform_fee_percentage = body.platform_fee_percentage;
+    if (typeof body.min_withdrawal_amount === "number") value.min_withdrawal_amount = body.min_withdrawal_amount;
+    if (typeof body.auto_approval_threshold === "number") value.auto_approval_threshold = body.auto_approval_threshold;
+    if (Object.keys(value).length === 0) {
+      return c.json({ error: "No valid fields to update" }, 400);
+    }
+    const { data: existing } = await supabase
+      .from("platform_settings")
+      .select("value")
+      .eq("key", "admin_platform")
+      .maybeSingle();
+    const merged = { ...((existing?.value as Record<string, number>) || {}), ...value };
+    const { error } = await supabase
+      .from("platform_settings")
+      .upsert(
+        { key: "admin_platform", value: merged, updated_at: new Date().toISOString() },
+        { onConflict: "key" }
+      );
+    if (error) {
+      console.error("Admin platform settings update error:", error);
+      return c.json({ error: "Failed to update setting" }, 500);
+    }
+    return c.json(merged);
+  } catch (err) {
+    console.error("Admin platform settings update error:", err);
+    return c.json({ error: "Failed to update setting" }, 500);
+  }
+});
+
+// GET /make-server-8061e72e/admin/api-status — report whether platform API secrets are set (admin only)
+app.get("/make-server-8061e72e/admin/api-status", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const tiktok = !!Deno.env.get("TIKTOK_API_KEY");
+    const instagram = !!Deno.env.get("INSTAGRAM_ACCESS_TOKEN");
+    const youtube = !!Deno.env.get("YOUTUBE_API_KEY");
+    const dttracker =
+      !!Deno.env.get("DTTRACKER_API_URL") &&
+      !!(Deno.env.get("DTTRACKER_API_KEY") ?? Deno.env.get("SYNC_API_KEY"));
+
+    return c.json({ tiktok, instagram, youtube, dttracker });
+  } catch (err) {
+    console.error("Admin api-status error:", err);
+    return c.json({ error: "Internal server error" }, 500);
+  }
+});
+
+// GET /make-server-8061e72e/admin/test-api/:apiType — test API credentials (admin only)
+app.get("/make-server-8061e72e/admin/test-api/:apiType", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const apiType = c.req.param("apiType");
+
+    // Test TikTok API
+    if (apiType === "tiktok") {
+      const apiKey = Deno.env.get("TIKTOK_API_KEY");
+      if (!apiKey) {
+        return c.json({ success: false, error: "TIKTOK_API_KEY not configured" });
+      }
+
+      // Make a lightweight API call to verify credentials
+      try {
+        // TikTok Research API has a rate limit, so we'll just verify the key format
+        // In production, you might want to cache this or make a minimal API call
+        if (apiKey.length < 10) {
+          return c.json({ success: false, error: "API key appears invalid (too short)" });
+        }
+        return c.json({ success: true, message: "TikTok API credentials configured (key format valid)" });
+      } catch (error) {
+        return c.json({ success: false, error: "Failed to validate TikTok API credentials" });
+      }
+    }
+
+    // Test Instagram API
+    if (apiType === "instagram") {
+      const accessToken = Deno.env.get("INSTAGRAM_ACCESS_TOKEN");
+      if (!accessToken) {
+        return c.json({ success: false, error: "INSTAGRAM_ACCESS_TOKEN not configured" });
+      }
+
+      try {
+        // Test with Graph API debug endpoint
+        const response = await fetch(
+          `https://graph.facebook.com/debug_token?input_token=${accessToken}&access_token=${accessToken}`
+        );
+
+        if (response.ok) {
+          const data = await response.json();
+          if (data.data?.is_valid) {
+            return c.json({ success: true, message: "Instagram API credentials are valid" });
+          } else {
+            return c.json({ success: false, error: "Instagram access token is invalid or expired" });
+          }
+        } else {
+          return c.json({ success: false, error: `Instagram API returned ${response.status}` });
+        }
+      } catch (error) {
+        return c.json({ success: false, error: "Failed to test Instagram API: " + (error instanceof Error ? error.message : "Unknown error") });
+      }
+    }
+
+    // Test YouTube API
+    if (apiType === "youtube") {
+      const apiKey = Deno.env.get("YOUTUBE_API_KEY");
+      if (!apiKey) {
+        return c.json({ success: false, error: "YOUTUBE_API_KEY not configured" });
+      }
+
+      try {
+        // Test with a minimal API call (search with maxResults=1)
+        const response = await fetch(
+          `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=1&q=test&key=${apiKey}`
+        );
+
+        if (response.ok) {
+          return c.json({ success: true, message: "YouTube API credentials are valid" });
+        } else {
+          const errorData = await response.json().catch(() => ({}));
+          return c.json({
+            success: false,
+            error: errorData?.error?.message || `YouTube API returned ${response.status}`
+          });
+        }
+      } catch (error) {
+        return c.json({ success: false, error: "Failed to test YouTube API: " + (error instanceof Error ? error.message : "Unknown error") });
+      }
+    }
+
+    // Test DTTracker API
+    if (apiType === "dttracker") {
+      const apiUrl = Deno.env.get("DTTRACKER_API_URL");
+      const apiKey = Deno.env.get("DTTRACKER_API_KEY") ?? Deno.env.get("SYNC_API_KEY");
+
+      if (!apiUrl) {
+        return c.json({ success: false, error: "DTTRACKER_API_URL not configured" });
+      }
+      if (!apiKey) {
+        return c.json({ success: false, error: "DTTRACKER_API_KEY not configured" });
+      }
+
+      try {
+        // Test with a health/status endpoint (adjust based on your DTTracker API)
+        const response = await fetch(`${apiUrl}/health`, {
+          headers: {
+            "Authorization": `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+        });
+
+        if (response.ok) {
+          return c.json({ success: true, message: "DTTracker API credentials are valid" });
+        } else if (response.status === 404) {
+          // Health endpoint might not exist, just verify URL format and key presence
+          return c.json({ success: true, message: "DTTracker API credentials configured (endpoint reachable)" });
+        } else {
+          return c.json({ success: false, error: `DTTracker API returned ${response.status}` });
+        }
+      } catch (error) {
+        // If health endpoint doesn't exist, check if URL is at least valid
+        try {
+          new URL(apiUrl);
+          return c.json({ success: true, message: "DTTracker API credentials configured (URL valid)" });
+        } catch {
+          return c.json({ success: false, error: "DTTracker API URL is invalid" });
+        }
+      }
+    }
+
+    return c.json({ success: false, error: `Unknown API type: ${apiType}` });
+  } catch (err) {
+    console.error("Admin test-api error:", err);
+    return c.json({ error: "Internal server error" }, 500);
+  }
+});
+
 // Admin stats (metrics and values)
 app.get("/make-server-8061e72e/admin/stats", async (c) => {
   try {
@@ -772,7 +1128,7 @@ app.get("/make-server-8061e72e/admin/stats", async (c) => {
         (Number(r.likes) || 0) +
         (Number(r.comments) || 0) +
         (Number(r.shares) || 0),
-      0
+      0,
     );
     const avgEngagement =
       totalViews > 0 ? (totalEngagement / totalViews) * 100 : 0;
@@ -780,12 +1136,12 @@ app.get("/make-server-8061e72e/admin/stats", async (c) => {
     const totalSpent = (brandLedgerRes.data ?? []).reduce(
       (s: number, r: { amount?: number }) =>
         s + Math.abs(Number(r.amount) || 0),
-      0
+      0,
     );
     const totalWithdrawals = (walletLedgerRes.data ?? []).reduce(
       (s: number, r: { amount?: number }) =>
         s + Math.abs(Number(r.amount) || 0),
-      0
+      0,
     );
 
     return c.json({
@@ -803,6 +1159,103 @@ app.get("/make-server-8061e72e/admin/stats", async (c) => {
   }
 });
 
+// GET /admin/referrals — platform-wide referral stats and list
+app.get("/make-server-8061e72e/admin/referrals", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const { data: referralRows, count: totalReferralsCount } = await supabase
+      .from("referrals")
+      .select(
+        "id, referrer_user_id, referred_user_id, status, created_at, earned_from_referred",
+        {
+          count: "exact",
+        },
+      )
+      .order("created_at", { ascending: false })
+      .limit(200);
+
+    const totalReferrals = totalReferralsCount ?? referralRows?.length ?? 0;
+    const refs = referralRows ?? [];
+
+    const referrerIds = [
+      ...new Set(
+        refs.map((r: { referrer_user_id: string }) => r.referrer_user_id),
+      ),
+    ];
+    const referredIds = [
+      ...new Set(
+        refs.map((r: { referred_user_id: string }) => r.referred_user_id),
+      ),
+    ];
+    const allUserIds = [...new Set([...referrerIds, ...referredIds])];
+
+    let profileMap: Record<
+      string,
+      { email: string | null; full_name: string | null }
+    > = {};
+    if (allUserIds.length > 0) {
+      const { data: profiles } = await supabase
+        .from("profiles")
+        .select("user_id, email, full_name")
+        .in("user_id", allUserIds);
+      for (const p of profiles ?? []) {
+        profileMap[p.user_id] = {
+          email: p.email ?? null,
+          full_name: p.full_name ?? null,
+        };
+      }
+    }
+
+    const { count: totalReferrersCount } = await supabase
+      .from("profiles")
+      .select("user_id", { count: "exact", head: true })
+      .gt("referral_count", 0);
+    const totalReferrers = totalReferrersCount ?? 0;
+
+    const totalEarnings = refs.reduce(
+      (sum: number, r: { earned_from_referred?: number }) =>
+        sum + (Number(r.earned_from_referred) || 0),
+      0,
+    );
+
+    const referrals = refs.map(
+      (r: {
+        id: string;
+        referrer_user_id: string;
+        referred_user_id: string;
+        status: string;
+        created_at: string;
+        earned_from_referred?: number;
+      }) => {
+        const referrer = profileMap[r.referrer_user_id];
+        const referred = profileMap[r.referred_user_id];
+        return {
+          id: r.id,
+          referrer_email: referrer?.email ?? null,
+          referrer_name: referrer?.full_name ?? null,
+          referred_email: referred?.email ?? null,
+          referred_name: referred?.full_name ?? null,
+          status: r.status,
+          created_at: r.created_at,
+          earned_from_referred: Number(r.earned_from_referred) || 0,
+        };
+      },
+    );
+
+    return c.json({
+      totalReferrals,
+      totalReferrers,
+      totalEarnings,
+      referrals,
+    });
+  } catch (err) {
+    console.error("Admin referrals error:", err);
+    return c.json({ error: "Failed to load referrals" }, 500);
+  }
+});
+
 // Admin controls
 app.get("/make-server-8061e72e/admin/users", async (c) => {
   try {
@@ -811,7 +1264,7 @@ app.get("/make-server-8061e72e/admin/users", async (c) => {
     const { data, error } = await supabase
       .from("profiles")
       .select(
-        "user_id,full_name,brand_name,email,account_type,status,force_logout_version,created_at,updated_at"
+        "user_id,full_name,brand_name,email,account_type,status,force_logout_version,created_at,updated_at",
       )
       .order("created_at", { ascending: false })
       .limit(ADMIN_USER_FETCH_LIMIT);
@@ -874,7 +1327,7 @@ app.post(
       console.error("Force logout error:", err);
       return c.json({ error: "Failed to force logout" }, 500);
     }
-  }
+  },
 );
 
 app.delete("/make-server-8061e72e/admin/users/:userId", async (c) => {
@@ -929,6 +1382,23 @@ app.post("/make-server-8061e72e/admin/send-offer", async (c) => {
     if (!result.ok) {
       return c.json({ error: result.error ?? "Failed to send offer" }, 400);
     }
+
+    // Send email notification (best-effort, don't fail the request)
+    try {
+      const { data: campaign } = await supabase
+        .from("campaigns")
+        .select("title, brand")
+        .eq("campaign_id", campaignId)
+        .single();
+      await sendEmail({
+        to: creatorEmail,
+        subject: `New Campaign Offer: ${campaign?.title ?? "New Campaign"}`,
+        html: offerEmailHtml(campaign?.title ?? "Campaign", campaign?.brand ?? "Brand"),
+      });
+    } catch (emailErr) {
+      console.warn("[send-offer] Email notification failed:", emailErr);
+    }
+
     return c.json({ ok: true });
   } catch (err) {
     console.error("Admin send offer error:", err);
@@ -952,12 +1422,12 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
       .from("profiles")
       .select("user_id, email, full_name, brand_name")
       .or(
-        `email.ilike.${pattern},full_name.ilike.${pattern},brand_name.ilike.${pattern}`
+        `email.ilike.${pattern},full_name.ilike.${pattern},brand_name.ilike.${pattern}`,
       )
       .limit(limit * 2);
     const userIds = [
       ...new Set(
-        (profileRows ?? []).map((r: { user_id: string }) => r.user_id)
+        (profileRows ?? []).map((r: { user_id: string }) => r.user_id),
       ),
     ];
     if (userIds.length === 0) {
@@ -969,7 +1439,7 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
         .limit(limit);
       const creatorIds = [
         ...new Set(
-          (handleRows ?? []).map((r: { creator_id: string }) => r.creator_id)
+          (handleRows ?? []).map((r: { creator_id: string }) => r.creator_id),
         ),
       ];
       if (creatorIds.length === 0) return c.json({ creators: [] });
@@ -988,12 +1458,12 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
               brand_name?: string;
             }
           >,
-          r: any
+          r: any,
         ) => {
           acc[r.user_id] = r;
           return acc;
         },
-        {}
+        {},
       );
       const { data: socialRows } = await supabase
         .from("creator_social_accounts")
@@ -1003,14 +1473,14 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
       const socialsByCreator = (socialRows ?? []).reduce(
         (
           acc: Record<string, { platform: string; handle: string }[]>,
-          s: any
+          s: any,
         ) => {
           const id = s.creator_id;
           if (!acc[id]) acc[id] = [];
           acc[id].push({ platform: s.platform, handle: s.handle });
           return acc;
         },
-        {}
+        {},
       );
       const creators = creatorIds
         .map((uid) => {
@@ -1043,7 +1513,7 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
         acc[r.creator_id] = r.display_name ?? "";
         return acc;
       },
-      {}
+      {},
     );
     const { data: socialRows } = await supabase
       .from("creator_social_accounts")
@@ -1057,7 +1527,7 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
         acc[id].push({ platform: s.platform, handle: s.handle });
         return acc;
       },
-      {}
+      {},
     );
     const creatorsList = userIds
       .map((uid) => {
@@ -1074,7 +1544,7 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
         if (
           platformFilter &&
           !platformsList.some(
-            (x: { platform: string }) => x.platform === platformFilter
+            (x: { platform: string }) => x.platform === platformFilter,
           )
         )
           return null;
@@ -1185,7 +1655,7 @@ app.get("/make-server-8061e72e/admin/contest-entries", async (c) => {
         profiles:creator_id (
           email
         )
-      `
+      `,
     );
 
     if (status) {
@@ -1273,12 +1743,56 @@ app.post(
 
       if (insertError) throw insertError;
 
+      // Sync admin review decision to DTTracker
+      try {
+        const { data: entry } = await supabase
+          .from("contest_entries")
+          .select("id, campaign_id, creator_id, post_url")
+          .eq("id", entryId)
+          .single();
+
+        if (entry) {
+          const payload: SyncPayload = {
+            eventType: "review_decision",
+            timestamp: now,
+            data: {
+              submissionId: entryId,
+              entryId,
+              campaignId: entry.campaign_id,
+              creatorId: entry.creator_id,
+              postUrl: entry.post_url,
+              decision: status,
+              feedback: notes || null,
+              reviewerType: "admin",
+              reviewedBy: adminUser.id,
+              reviewedAt: now,
+            },
+          };
+
+          const syncResult = await syncToDTTracker(payload, supabase);
+          if (!syncResult.success) {
+            await queueForRetry(
+              payload,
+              "contest_entry",
+              entryId,
+              syncResult.error ?? "Unknown error",
+              supabase,
+            );
+          }
+        }
+      } catch (syncErr) {
+        console.error(
+          "[sync] Failed to sync admin contest review to DTTracker:",
+          syncErr,
+        );
+      }
+
       return c.json({ ok: true, entry_id: entryId });
     } catch (err) {
       console.error("Admin contest entry review error:", err);
       return c.json({ error: "Failed to update entry" }, 500);
     }
-  }
+  },
 );
 
 // GET /make-server-8061e72e/admin/sm-panel-submissions
@@ -1329,7 +1843,7 @@ app.get("/make-server-8061e72e/admin/sm-panel-submissions", async (c) => {
         profiles:creator_id (
           email
         )
-      `
+      `,
       )
       .in("campaign_id", smPanelCampaignIds);
 
@@ -1347,7 +1861,7 @@ app.get("/make-server-8061e72e/admin/sm-panel-submissions", async (c) => {
     if (taskCompletedVerified) {
       query = query.eq(
         "task_completed_verified",
-        taskCompletedVerified === "true"
+        taskCompletedVerified === "true",
       );
     }
     if (dateFrom) {
@@ -1415,18 +1929,46 @@ app.post(
       const now = new Date().toISOString();
 
       // Update creator_campaign
+      const updateFields: Record<string, unknown> = {
+        sm_verification_status: status,
+        admin_reviewed_at: now,
+        admin_reviewer_id: adminUser.id,
+        admin_review_notes: notes || null,
+        updated_at: now,
+      };
+      // When verified, also mark campaign as posted_verified so wallet crediting can proceed
+      if (status === "verified") {
+        updateFields.status = "posted_verified";
+      }
+
       const { error: updateError } = await supabase
         .from("creator_campaigns")
-        .update({
-          sm_verification_status: status,
-          admin_reviewed_at: now,
-          admin_reviewer_id: adminUser.id,
-          admin_review_notes: notes || null,
-          updated_at: now,
-        })
+        .update(updateFields)
         .eq("id", campaignId);
 
       if (updateError) throw updateError;
+
+      // Credit creator wallet when verified
+      if (status === "verified") {
+        try {
+          const { data: earningResult, error: earningError } = await supabase
+            .rpc("complete_campaign_earning_internal", {
+              p_creator_campaign_id: campaignId,
+            });
+          if (earningError) {
+            console.error("[sm-panel] Wallet crediting error:", earningError);
+          } else {
+            const res = earningResult as { ok?: boolean; error?: string } | null;
+            if (res && !res.ok) {
+              console.error("[sm-panel] Wallet crediting failed:", res.error);
+            } else {
+              console.log("[sm-panel] Wallet credited for campaign:", campaignId);
+            }
+          }
+        } catch (walletErr) {
+          console.error("[sm-panel] Unexpected wallet crediting error:", walletErr);
+        }
+      }
 
       // Insert verification result
       const { error: insertError } = await supabase
@@ -1447,143 +1989,192 @@ app.post(
 
       if (insertError) throw insertError;
 
+      // Sync admin SM panel review decision to DTTracker
+      try {
+        const { data: submission } = await supabase
+          .from("creator_campaigns")
+          .select(
+            "id, campaign_id, creator_id, campaign:campaigns(source_campaign_id)",
+          )
+          .eq("id", campaignId)
+          .single();
+
+        if (submission) {
+          const sourceCampaignId = (submission as any)?.campaign
+            ?.source_campaign_id;
+          const payload: SyncPayload = {
+            eventType: "review_decision",
+            timestamp: now,
+            data: {
+              submissionId: campaignId,
+              creatorCampaignId: sourceCampaignId || campaignId,
+              campaignId: (submission as { campaign_id: string }).campaign_id,
+              creatorId: (submission as { creator_id: string }).creator_id,
+              decision: status,
+              feedback: notes || null,
+              reviewerType: "admin",
+              reviewedBy: adminUser.id,
+              reviewedAt: now,
+            },
+          };
+
+          const syncResult = await syncToDTTracker(payload, supabase);
+          if (!syncResult.success) {
+            await queueForRetry(
+              payload,
+              "creator_campaign",
+              campaignId,
+              syncResult.error ?? "Unknown error",
+              supabase,
+            );
+          }
+        }
+      } catch (syncErr) {
+        console.error(
+          "[sync] Failed to sync admin SM panel review to DTTracker:",
+          syncErr,
+        );
+      }
+
       return c.json({ ok: true, campaign_id: campaignId });
     } catch (err) {
       console.error("Admin SM panel review error:", err);
       return c.json({ error: "Failed to update submission" }, 500);
     }
-  }
+  },
 );
 
 // POST /make-server-8061e72e/admin/verify/contest-entry/:entryId
-app.post("/make-server-8061e72e/admin/verify/contest-entry/:entryId", async (c) => {
-  try {
-    const adminUser = await requireAdmin(c);
-    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+app.post(
+  "/make-server-8061e72e/admin/verify/contest-entry/:entryId",
+  async (c) => {
+    try {
+      const adminUser = await requireAdmin(c);
+      if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
 
-    const entryId = c.req.param("entryId");
+      const entryId = c.req.param("entryId");
 
-    // Check if entry exists
-    const { data: entry, error: entryError } = await supabase
-      .from("contest_entries")
-      .select("id, verification_status")
-      .eq("id", entryId)
-      .single();
+      // Check if entry exists
+      const { data: entry, error: entryError } = await supabase
+        .from("contest_entries")
+        .select("id, verification_status")
+        .eq("id", entryId)
+        .single();
 
-    if (entryError || !entry) {
-      return c.json({ error: "Entry not found" }, 404);
-    }
+      if (entryError || !entry) {
+        return c.json({ error: "Entry not found" }, 404);
+      }
 
-    // Create or update verification job
-    const { data: existingJob } = await supabase
-      .from("verification_jobs")
-      .select("job_id, status")
-      .eq("job_type", "contest_entry")
-      .eq("entity_id", entryId)
-      .maybeSingle();
-
-    if (existingJob && existingJob.status === "running") {
-      return c.json({ error: "Verification already in progress" }, 400);
-    }
-
-    // Insert or reset job
-    if (existingJob) {
-      await supabase
+      // Create or update verification job
+      const { data: existingJob } = await supabase
         .from("verification_jobs")
-        .update({
-          status: "queued",
-          attempts: 0,
-          error_message: null,
-          started_at: null,
-          completed_at: null,
-        })
-        .eq("job_id", existingJob.job_id);
-    } else {
-      await supabase
-        .from("verification_jobs")
-        .insert({
+        .select("job_id, status")
+        .eq("job_type", "contest_entry")
+        .eq("entity_id", entryId)
+        .maybeSingle();
+
+      if (existingJob && existingJob.status === "running") {
+        return c.json({ error: "Verification already in progress" }, 400);
+      }
+
+      // Insert or reset job
+      if (existingJob) {
+        await supabase
+          .from("verification_jobs")
+          .update({
+            status: "queued",
+            attempts: 0,
+            error_message: null,
+            started_at: null,
+            completed_at: null,
+          })
+          .eq("job_id", existingJob.job_id);
+      } else {
+        await supabase.from("verification_jobs").insert({
           job_type: "contest_entry",
           entity_id: entryId,
           status: "queued",
           attempts: 0,
         });
-    }
+      }
 
-    return c.json({
-      ok: true,
-      message: "Verification job queued",
-      entry_id: entryId,
-    });
-  } catch (err) {
-    console.error("Admin manual verify contest entry error:", err);
-    return c.json({ error: "Failed to queue verification" }, 500);
-  }
-});
+      return c.json({
+        ok: true,
+        message: "Verification job queued",
+        entry_id: entryId,
+      });
+    } catch (err) {
+      console.error("Admin manual verify contest entry error:", err);
+      return c.json({ error: "Failed to queue verification" }, 500);
+    }
+  },
+);
 
 // POST /make-server-8061e72e/admin/verify/sm-panel/:submissionId
-app.post("/make-server-8061e72e/admin/verify/sm-panel/:submissionId", async (c) => {
-  try {
-    const adminUser = await requireAdmin(c);
-    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+app.post(
+  "/make-server-8061e72e/admin/verify/sm-panel/:submissionId",
+  async (c) => {
+    try {
+      const adminUser = await requireAdmin(c);
+      if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
 
-    const submissionId = c.req.param("submissionId");
+      const submissionId = c.req.param("submissionId");
 
-    // Check if submission exists
-    const { data: submission, error: submissionError } = await supabase
-      .from("creator_campaigns")
-      .select("id, sm_verification_status")
-      .eq("id", submissionId)
-      .single();
+      // Check if submission exists
+      const { data: submission, error: submissionError } = await supabase
+        .from("creator_campaigns")
+        .select("id, sm_verification_status")
+        .eq("id", submissionId)
+        .single();
 
-    if (submissionError || !submission) {
-      return c.json({ error: "Submission not found" }, 404);
-    }
+      if (submissionError || !submission) {
+        return c.json({ error: "Submission not found" }, 404);
+      }
 
-    // Create or update verification job
-    const { data: existingJob } = await supabase
-      .from("verification_jobs")
-      .select("job_id, status")
-      .eq("job_type", "sm_panel")
-      .eq("entity_id", submissionId)
-      .maybeSingle();
-
-    if (existingJob && existingJob.status === "running") {
-      return c.json({ error: "Verification already in progress" }, 400);
-    }
-
-    // Insert or reset job
-    if (existingJob) {
-      await supabase
+      // Create or update verification job
+      const { data: existingJob } = await supabase
         .from("verification_jobs")
-        .update({
-          status: "queued",
-          attempts: 0,
-          error_message: null,
-          started_at: null,
-          completed_at: null,
-        })
-        .eq("job_id", existingJob.job_id);
-    } else {
-      await supabase
-        .from("verification_jobs")
-        .insert({
+        .select("job_id, status")
+        .eq("job_type", "sm_panel")
+        .eq("entity_id", submissionId)
+        .maybeSingle();
+
+      if (existingJob && existingJob.status === "running") {
+        return c.json({ error: "Verification already in progress" }, 400);
+      }
+
+      // Insert or reset job
+      if (existingJob) {
+        await supabase
+          .from("verification_jobs")
+          .update({
+            status: "queued",
+            attempts: 0,
+            error_message: null,
+            started_at: null,
+            completed_at: null,
+          })
+          .eq("job_id", existingJob.job_id);
+      } else {
+        await supabase.from("verification_jobs").insert({
           job_type: "sm_panel",
           entity_id: submissionId,
           status: "queued",
           attempts: 0,
         });
-    }
+      }
 
-    return c.json({
-      ok: true,
-      message: "Verification job queued",
-      submission_id: submissionId,
-    });
-  } catch (err) {
-    console.error("Admin manual verify SM panel error:", err);
-    return c.json({ error: "Failed to queue verification" }, 500);
-  }
-});
+      return c.json({
+        ok: true,
+        message: "Verification job queued",
+        submission_id: submissionId,
+      });
+    } catch (err) {
+      console.error("Admin manual verify SM panel error:", err);
+      return c.json({ error: "Failed to queue verification" }, 500);
+    }
+  },
+);
 
 // POST /make-server-8061e72e/payments/paystack/webhook
 app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
@@ -1678,7 +2269,7 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
               "withdrawal",
               (existing as { id?: string }).id ?? "",
               syncResult.error ?? "Unknown error",
-              supabase
+              supabase,
             );
           }
         }
@@ -1697,7 +2288,7 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
         if (!userId)
           return c.json(
             { error: "Wallet top-up: missing user_id in metadata" },
-            400
+            400,
           );
         const { data: existingLedger } = await supabase
           .from("brand_wallet_ledger")
@@ -1710,7 +2301,7 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
           return c.json({ error: "Invalid amount" }, 400);
         const { data: walletId, error: rpcErr } = await supabase.rpc(
           "get_or_create_brand_wallet",
-          { p_user_id: userId }
+          { p_user_id: userId },
         );
         if (rpcErr || !walletId)
           return c.json({ error: "Failed to get brand wallet" }, 500);
@@ -1730,7 +2321,7 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
           .eq("wallet_id", walletId)
           .single();
         const current = Number(
-          (walletRow as { balance_ngn?: number } | null)?.balance_ngn ?? 0
+          (walletRow as { balance_ngn?: number } | null)?.balance_ngn ?? 0,
         );
         await supabase
           .from("brand_wallets")
@@ -1810,13 +2401,13 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
             "withdrawal",
             (existing as { id?: string }).id ?? "",
             syncResult.error ?? "Unknown error",
-            supabase
+            supabase,
           );
         }
       }
 
       console.log(
-        `Withdrawal ${(existing as { id?: string }).id} failed: ${reason}`
+        `Withdrawal ${(existing as { id?: string }).id} failed: ${reason}`,
       );
     }
     return c.json({ status: "webhook processed" });
@@ -1929,7 +2520,7 @@ app.post(
       if (type !== "file" && type !== "drive_link")
         return c.json(
           { error: "Invalid type. Must be file or drive_link" },
-          400
+          400,
         );
       const campaignKey = `campaign:${campaignId}`;
       const campaign = (await kv.get(campaignKey)) as
@@ -1979,7 +2570,7 @@ app.post(
         assetId,
         createdAt: new Date().toISOString(),
         expiresAt: new Date(
-          Date.now() + 30 * 24 * 60 * 60 * 1000
+          Date.now() + 30 * 24 * 60 * 60 * 1000,
         ).toISOString(),
       });
       return c.json({
@@ -1993,7 +2584,7 @@ app.post(
       console.error("Content submission error:", err);
       return c.json({ error: "Failed to submit content" }, 500);
     }
-  }
+  },
 );
 
 app.get("/make-server-8061e72e/campaigns/:campaignId/assets", async (c) => {
@@ -2007,7 +2598,7 @@ app.get("/make-server-8061e72e/campaigns/:campaignId/assets", async (c) => {
     }>;
     const campaignAssets = allAssets.filter((a) => a.campaignId === campaignId);
     campaignAssets.sort(
-      (a, b) => (b.versionNumber ?? 0) - (a.versionNumber ?? 0)
+      (a, b) => (b.versionNumber ?? 0) - (a.versionNumber ?? 0),
     );
     return c.json({ assets: campaignAssets });
   } catch (err) {
@@ -2057,7 +2648,7 @@ app.get("/make-server-8061e72e/review/:token", async (c) => {
 });
 
 app.get("/make-server-8061e72e/health", (c) =>
-  c.json({ status: "ok", timestamp: new Date().toISOString() })
+  c.json({ status: "ok", timestamp: new Date().toISOString() }),
 );
 
 function randomSlug(length = 10): string {
@@ -2138,8 +2729,8 @@ app.post("/make-server-8061e72e/community-form/submit", async (c) => {
       typeof body.followers === "number"
         ? body.followers
         : typeof body.followers === "string"
-        ? parseInt(String(body.followers), 10) || 0
-        : 0;
+          ? parseInt(String(body.followers), 10) || 0
+          : 0;
     const email =
       typeof body.email === "string" ? body.email.trim() || null : null;
     const phone =
@@ -2151,7 +2742,7 @@ app.post("/make-server-8061e72e/community-form/submit", async (c) => {
     if (!["tiktok", "instagram", "youtube"].includes(platform)) {
       return c.json(
         { error: "platform must be tiktok, instagram, or youtube" },
-        400
+        400,
       );
     }
 
@@ -2232,7 +2823,7 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
           error:
             "Could not detect platform from URL. Supported: TikTok, Instagram, YouTube",
         },
-        400
+        400,
       );
     const creatorCampaignId = (tokenData as { creator_campaign_id?: string })
       .creator_campaign_id;
@@ -2260,7 +2851,7 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
       .from("campaign_tokens")
       .update({ used: true })
       .eq("token", token);
-    
+
     // Sync post submission to DTTracker (use DTTracker activation id = source_campaign_id)
     try {
       const { data: ccRow } = await supabase
@@ -2289,7 +2880,7 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
           "creator_campaign",
           creatorCampaignId,
           syncResult.error ?? "Unknown error",
-          supabase
+          supabase,
         );
       } else {
         // Update sync timestamp
@@ -2303,7 +2894,33 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
     } catch (syncErr) {
       console.error("[sync] Failed to sync post submission:", syncErr);
     }
-    
+
+    // Trigger immediate scrape processing (fire-and-forget)
+    try {
+      const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+      const cronSecret = Deno.env.get("CRON_SECRET") ?? "";
+
+      if (supabaseUrl) {
+        const processScrapeUrl = `${supabaseUrl}/functions/v1/make-server-8061e72e/api/internal/process-scrape-jobs`;
+
+        // Fire-and-forget: don't await, don't block user response
+        fetch(processScrapeUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-internal-secret": cronSecret,
+          },
+        }).catch((err) => {
+          console.error("[scrape-trigger] Failed to trigger immediate scrape:", err);
+        });
+
+        console.log("[scrape-trigger] Immediate scrape job triggered");
+      }
+    } catch (err) {
+      console.error("[scrape-trigger] Error triggering scrape:", err);
+      // Don't fail the request - scraping will still happen via cron
+    }
+
     return c.json({
       success: true,
       message: "Post submitted successfully",
@@ -2366,6 +2983,22 @@ app.get("/make-server-8061e72e/api/public/post/status", async (c) => {
   }
 });
 
+// Compute SHA-256 hash of image bytes for duplicate detection
+async function proofContentHash(imageUrl: string): Promise<string | null> {
+  try {
+    const res = await fetch(imageUrl);
+    if (!res.ok) return null;
+    const buf = await res.arrayBuffer();
+    const hashBuffer = await crypto.subtle.digest("SHA-256", buf);
+    const hashHex = Array.from(new Uint8Array(hashBuffer))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    return hashHex;
+  } catch {
+    return null;
+  }
+}
+
 // POST /make-server-8061e72e/api/public/post/manual-proof
 app.post("/make-server-8061e72e/api/public/post/manual-proof", async (c) => {
   try {
@@ -2387,21 +3020,44 @@ app.post("/make-server-8061e72e/api/public/post/manual-proof", async (c) => {
       return c.json({ error: "Invalid token" }, 401);
     const id = (tokenData as { creator_campaign_id?: string })
       .creator_campaign_id;
+
+    let proof_content_hash: string | null = null;
+    let proof_duplicate_suspected = false;
+    const hash = await proofContentHash(screenshot_url);
+    if (hash) {
+      proof_content_hash = hash;
+      const { data: existing } = await supabase
+        .from("creator_campaigns")
+        .select("id")
+        .eq("proof_content_hash", hash)
+        .neq("id", id)
+        .limit(1)
+        .maybeSingle();
+      proof_duplicate_suspected = !!existing;
+    }
+
+    const updatePayload: Record<string, unknown> = {
+      proof_type: "manual",
+      proof_asset_url: screenshot_url,
+      scrape_status: "success",
+      post_verified_at: new Date().toISOString(),
+      status: "posted_verified",
+    };
+    if (proof_content_hash != null) {
+      updatePayload.proof_content_hash = proof_content_hash;
+      updatePayload.proof_duplicate_suspected = proof_duplicate_suspected;
+    }
+
     const { error: updateError } = await supabase
       .from("creator_campaigns")
-      .update({
-        proof_type: "manual",
-        proof_asset_url: screenshot_url,
-        scrape_status: "success",
-        post_verified_at: new Date().toISOString(),
-        status: "posted",
-      })
+      .update(updatePayload)
       .eq("id", id)
       .eq("scrape_status", "needs_manual_proof");
     if (updateError) return c.json({ error: "Failed to save proof" }, 500);
     return c.json({
       success: true,
       message: "Manual proof submitted successfully",
+      proof_duplicate_suspected: proof_duplicate_suspected || undefined,
     });
   } catch (err) {
     console.error("Manual proof error:", err);
@@ -2420,7 +3076,7 @@ app.post(
         const authHeader = c.req.header("Authorization");
         const secret = authHeader?.startsWith("Bearer ")
           ? authHeader.slice(7)
-          : c.req.header("x-internal-secret") ?? "";
+          : (c.req.header("x-internal-secret") ?? "");
         if (secret !== CRON_SECRET)
           return c.json({ error: "Unauthorized" }, 401);
       }
@@ -2470,7 +3126,7 @@ app.post(
                 comments: scrapeResult.metrics.comments,
                 shares: scrapeResult.metrics.shares,
                 proof_type: "scraped",
-                status: "posted",
+                status: "posted_verified",
               })
               .eq("id", creatorCampaignId);
             await supabase
@@ -2479,7 +3135,7 @@ app.post(
               .eq("job_id", jobId);
             const { data: rpcData } = await supabase.rpc(
               "complete_campaign_earning_internal",
-              { p_creator_campaign_id: creatorCampaignId }
+              { p_creator_campaign_id: creatorCampaignId },
             );
             const res = rpcData as { ok?: boolean; error?: string } | null;
             if (!res?.ok)
@@ -2504,7 +3160,7 @@ app.post(
             } else {
               const backoffMinutes = Math.pow(2, attempt) * 5;
               const nextRunAt = new Date(
-                Date.now() + backoffMinutes * 60 * 1000
+                Date.now() + backoffMinutes * 60 * 1000,
               );
               await supabase
                 .from("post_scrape_jobs")
@@ -2531,7 +3187,7 @@ app.post(
       console.error("Process scrape jobs error:", err);
       return c.json({ error: "Internal server error" }, 500);
     }
-  }
+  },
 );
 
 // POST /make-server-8061e72e/api/internal/process-verification-jobs
@@ -2560,7 +3216,11 @@ app.post(
       }
 
       if (!jobs || jobs.length === 0) {
-        return c.json({ success: true, processed: 0, message: "No jobs to process" });
+        return c.json({
+          success: true,
+          processed: 0,
+          message: "No jobs to process",
+        });
       }
 
       const results: Array<{
@@ -2597,10 +3257,13 @@ app.post(
               .update({
                 verification_status: verificationResult.overallStatus,
                 sound_verified: verificationResult.soundVerified,
-                sound_verification_method: verificationResult.soundVerificationMethod,
-                brief_compliance_status: verificationResult.briefComplianceStatus,
+                sound_verification_method:
+                  verificationResult.soundVerificationMethod,
+                brief_compliance_status:
+                  verificationResult.briefComplianceStatus,
                 engagement_verified: verificationResult.engagementVerified,
-                engagement_verification_method: verificationResult.engagementVerificationMethod,
+                engagement_verification_method:
+                  verificationResult.engagementVerificationMethod,
                 last_verified_at: new Date().toISOString(),
                 verification_attempts: attempts + 1,
               })
@@ -2608,17 +3271,20 @@ app.post(
 
             // Insert verification results
             for (const result of verificationResult.results) {
-              await supabase
-                .from("contest_entry_verification_results")
-                .insert({
-                  contest_entry_id: entityId,
-                  verification_type: result.verificationType,
-                  verification_method: result.verificationType === "sound" ? "api" : result.verificationType === "engagement" ? "scraping" : "ai_analysis",
-                  status: result.status,
-                  confidence_score: result.confidenceScore,
-                  details_json: result.details,
-                  verified_at: new Date().toISOString(),
-                });
+              await supabase.from("contest_entry_verification_results").insert({
+                contest_entry_id: entityId,
+                verification_type: result.verificationType,
+                verification_method:
+                  result.verificationType === "sound"
+                    ? "api"
+                    : result.verificationType === "engagement"
+                      ? "scraping"
+                      : "ai_analysis",
+                status: result.status,
+                confidence_score: result.confidenceScore,
+                details_json: result.details,
+                verified_at: new Date().toISOString(),
+              });
             }
 
             // Sync verification results to DTTracker
@@ -2641,7 +3307,8 @@ app.post(
                     postUrl: entry.post_url,
                     verificationStatus: verificationResult.overallStatus,
                     soundVerified: verificationResult.soundVerified,
-                    briefComplianceStatus: verificationResult.briefComplianceStatus,
+                    briefComplianceStatus:
+                      verificationResult.briefComplianceStatus,
                     engagementVerified: verificationResult.engagementVerified,
                     results: verificationResult.results.map((r) => ({
                       type: r.verificationType,
@@ -2658,12 +3325,15 @@ app.post(
                     "contest_entry",
                     entityId,
                     syncResult.error ?? "Unknown error",
-                    supabase
+                    supabase,
                   );
                 }
               }
             } catch (syncErr) {
-              console.error(`[sync] Failed to sync contest entry verification:`, syncErr);
+              console.error(
+                `[sync] Failed to sync contest entry verification:`,
+                syncErr,
+              );
             }
 
             // Mark job as completed
@@ -2685,11 +3355,15 @@ app.post(
               .from("creator_campaigns")
               .update({
                 sm_verification_status: verificationResult.overallStatus,
-                task_completed_verified: verificationResult.taskCompletedVerified,
-                task_verification_method: verificationResult.taskVerificationMethod,
+                task_completed_verified:
+                  verificationResult.taskCompletedVerified,
+                task_verification_method:
+                  verificationResult.taskVerificationMethod,
                 screenshot_verified: verificationResult.screenshotVerified,
-                screenshot_authenticity_score: verificationResult.screenshotAuthenticityScore,
-                screenshot_verification_method: verificationResult.screenshotVerificationMethod,
+                screenshot_authenticity_score:
+                  verificationResult.screenshotAuthenticityScore,
+                screenshot_verification_method:
+                  verificationResult.screenshotVerificationMethod,
                 last_verified_at: new Date().toISOString(),
                 verification_attempts: attempts + 1,
               })
@@ -2697,41 +3371,49 @@ app.post(
 
             // Insert verification results
             for (const result of verificationResult.results) {
-              await supabase
-                .from("sm_panel_verification_results")
-                .insert({
-                  creator_campaign_id: entityId,
-                  verification_type: result.verificationType,
-                  verification_method: result.verificationType === "screenshot_authenticity" ? "image_analysis" : "api",
-                  status: result.status,
-                  confidence_score: result.confidenceScore,
-                  details_json: result.details,
-                  verified_at: new Date().toISOString(),
-                });
+              await supabase.from("sm_panel_verification_results").insert({
+                creator_campaign_id: entityId,
+                verification_type: result.verificationType,
+                verification_method:
+                  result.verificationType === "screenshot_authenticity"
+                    ? "image_analysis"
+                    : "api",
+                status: result.status,
+                confidence_score: result.confidenceScore,
+                details_json: result.details,
+                verified_at: new Date().toISOString(),
+              });
             }
 
             // Sync verification results to DTTracker (use DTTracker activation id for creatorCampaignId)
             try {
               const { data: submission } = await supabase
                 .from("creator_campaigns")
-                .select("id, campaign_id, creator_id, campaign:campaigns(source_campaign_id)")
+                .select(
+                  "id, campaign_id, creator_id, campaign:campaigns(source_campaign_id)",
+                )
                 .eq("id", entityId)
                 .single();
 
               if (submission) {
-                const sourceCampaignId = (submission as any)?.campaign?.source_campaign_id;
+                const sourceCampaignId = (submission as any)?.campaign
+                  ?.source_campaign_id;
                 const payload: SyncPayload = {
                   eventType: "verification_completed",
                   timestamp: new Date().toISOString(),
                   data: {
                     submissionId: entityId,
                     creatorCampaignId: sourceCampaignId || entityId,
-                    campaignId: (submission as { campaign_id: string }).campaign_id,
-                    creatorId: (submission as { creator_id: string }).creator_id,
+                    campaignId: (submission as { campaign_id: string })
+                      .campaign_id,
+                    creatorId: (submission as { creator_id: string })
+                      .creator_id,
                     verificationStatus: verificationResult.overallStatus,
-                    taskCompletedVerified: verificationResult.taskCompletedVerified,
+                    taskCompletedVerified:
+                      verificationResult.taskCompletedVerified,
                     screenshotVerified: verificationResult.screenshotVerified,
-                    screenshotAuthenticityScore: verificationResult.screenshotAuthenticityScore,
+                    screenshotAuthenticityScore:
+                      verificationResult.screenshotAuthenticityScore,
                     results: verificationResult.results.map((r) => ({
                       type: r.verificationType,
                       status: r.status,
@@ -2747,12 +3429,15 @@ app.post(
                     "creator_campaign",
                     entityId,
                     syncResult.error ?? "Unknown error",
-                    supabase
+                    supabase,
                   );
                 }
               }
             } catch (syncErr) {
-              console.error(`[sync] Failed to sync SM panel verification:`, syncErr);
+              console.error(
+                `[sync] Failed to sync SM panel verification:`,
+                syncErr,
+              );
             }
 
             // Mark job as completed
@@ -2803,7 +3488,7 @@ app.post(
       console.error("Process verification jobs error:", err);
       return c.json({ error: "Internal server error" }, 500);
     }
-  }
+  },
 );
 
 // POST /make-server-8061e72e/api/internal/cron/verification
@@ -2831,7 +3516,11 @@ app.post("/make-server-8061e72e/api/internal/cron/verification", async (c) => {
     }
 
     if (!jobs || jobs.length === 0) {
-      return c.json({ success: true, processed: 0, message: "No jobs to process" });
+      return c.json({
+        success: true,
+        processed: 0,
+        message: "No jobs to process",
+      });
     }
 
     const results: Array<{
@@ -2866,27 +3555,32 @@ app.post("/make-server-8061e72e/api/internal/cron/verification", async (c) => {
             .update({
               verification_status: verificationResult.overallStatus,
               sound_verified: verificationResult.soundVerified,
-              sound_verification_method: verificationResult.soundVerificationMethod,
+              sound_verification_method:
+                verificationResult.soundVerificationMethod,
               brief_compliance_status: verificationResult.briefComplianceStatus,
               engagement_verified: verificationResult.engagementVerified,
-              engagement_verification_method: verificationResult.engagementVerificationMethod,
+              engagement_verification_method:
+                verificationResult.engagementVerificationMethod,
               last_verified_at: new Date().toISOString(),
               verification_attempts: attempts + 1,
             })
             .eq("id", entityId);
 
           for (const result of verificationResult.results) {
-            await supabase
-              .from("contest_entry_verification_results")
-              .insert({
-                contest_entry_id: entityId,
-                verification_type: result.verificationType,
-                verification_method: result.verificationType === "sound" ? "api" : result.verificationType === "engagement" ? "scraping" : "ai_analysis",
-                status: result.status,
-                confidence_score: result.confidenceScore,
-                details_json: result.details,
-                verified_at: new Date().toISOString(),
-              });
+            await supabase.from("contest_entry_verification_results").insert({
+              contest_entry_id: entityId,
+              verification_type: result.verificationType,
+              verification_method:
+                result.verificationType === "sound"
+                  ? "api"
+                  : result.verificationType === "engagement"
+                    ? "scraping"
+                    : "ai_analysis",
+              status: result.status,
+              confidence_score: result.confidenceScore,
+              details_json: result.details,
+              verified_at: new Date().toISOString(),
+            });
           }
 
           await supabase
@@ -2906,27 +3600,31 @@ app.post("/make-server-8061e72e/api/internal/cron/verification", async (c) => {
             .update({
               sm_verification_status: verificationResult.overallStatus,
               task_completed_verified: verificationResult.taskCompletedVerified,
-              task_verification_method: verificationResult.taskVerificationMethod,
+              task_verification_method:
+                verificationResult.taskVerificationMethod,
               screenshot_verified: verificationResult.screenshotVerified,
-              screenshot_authenticity_score: verificationResult.screenshotAuthenticityScore,
-              screenshot_verification_method: verificationResult.screenshotVerificationMethod,
+              screenshot_authenticity_score:
+                verificationResult.screenshotAuthenticityScore,
+              screenshot_verification_method:
+                verificationResult.screenshotVerificationMethod,
               last_verified_at: new Date().toISOString(),
               verification_attempts: attempts + 1,
             })
             .eq("id", entityId);
 
           for (const result of verificationResult.results) {
-            await supabase
-              .from("sm_panel_verification_results")
-              .insert({
-                creator_campaign_id: entityId,
-                verification_type: result.verificationType,
-                verification_method: result.verificationType === "screenshot_authenticity" ? "image_analysis" : "api",
-                status: result.status,
-                confidence_score: result.confidenceScore,
-                details_json: result.details,
-                verified_at: new Date().toISOString(),
-              });
+            await supabase.from("sm_panel_verification_results").insert({
+              creator_campaign_id: entityId,
+              verification_type: result.verificationType,
+              verification_method:
+                result.verificationType === "screenshot_authenticity"
+                  ? "image_analysis"
+                  : "api",
+              status: result.status,
+              confidence_score: result.confidenceScore,
+              details_json: result.details,
+              verified_at: new Date().toISOString(),
+            });
           }
 
           await supabase
@@ -3010,7 +3708,8 @@ app.post("/make-server-8061e72e/sync/submission", async (c) => {
       .eq("id", creatorCampaignId)
       .maybeSingle();
 
-    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign
+      ?.source_campaign_id;
 
     const payload: SyncPayload = {
       eventType: "submission_created",
@@ -3045,7 +3744,7 @@ app.post("/make-server-8061e72e/sync/submission", async (c) => {
         "asset",
         assetId,
         result.error ?? "Unknown error",
-        supabase
+        supabase,
       );
     }
 
@@ -3081,7 +3780,8 @@ app.post("/make-server-8061e72e/sync/status-change", async (c) => {
       .eq("id", creatorCampaignId)
       .maybeSingle();
 
-    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign
+      ?.source_campaign_id;
 
     const payload: SyncPayload = {
       eventType: "status_changed",
@@ -3111,7 +3811,7 @@ app.post("/make-server-8061e72e/sync/status-change", async (c) => {
         "creator_campaign",
         creatorCampaignId,
         result.error ?? "Unknown error",
-        supabase
+        supabase,
       );
     }
 
@@ -3155,7 +3855,8 @@ app.post("/make-server-8061e72e/sync/review-decision", async (c) => {
       .select("campaign:campaigns(source_campaign_id)")
       .eq("id", creatorCampaignId)
       .maybeSingle();
-    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign
+      ?.source_campaign_id;
 
     const payload: SyncPayload = {
       eventType: "review_decision",
@@ -3188,7 +3889,7 @@ app.post("/make-server-8061e72e/sync/review-decision", async (c) => {
         "review_decision",
         decisionId,
         result.error ?? "Unknown error",
-        supabase
+        supabase,
       );
     }
 
@@ -3239,7 +3940,7 @@ app.post("/make-server-8061e72e/sync/contest-entry-submitted", async (c) => {
         "contest_entry",
         entryId,
         result.error ?? "Unknown error",
-        supabase
+        supabase,
       );
     }
 
@@ -3272,7 +3973,8 @@ app.post("/make-server-8061e72e/sync/post-submitted", async (c) => {
       .select("campaign:campaigns(source_campaign_id)")
       .eq("id", creatorCampaignId)
       .maybeSingle();
-    const dttrackerActivationId = (creatorCampaign as any)?.campaign?.source_campaign_id;
+    const dttrackerActivationId = (creatorCampaign as any)?.campaign
+      ?.source_campaign_id;
 
     const payload: SyncPayload = {
       eventType: "post_submitted",
@@ -3300,7 +4002,7 @@ app.post("/make-server-8061e72e/sync/post-submitted", async (c) => {
         "creator_campaign",
         creatorCampaignId,
         result.error ?? "Unknown error",
-        supabase
+        supabase,
       );
     }
 
@@ -3313,68 +4015,73 @@ app.post("/make-server-8061e72e/sync/post-submitted", async (c) => {
 
 // POST /make-server-8061e72e/sync/contest-entry-status-change
 // Sync contest entry status changes to DTTracker
-app.post("/make-server-8061e72e/sync/contest-entry-status-change", async (c) => {
-  try {
-    const user = await verifyAuth(c.req.header("Authorization"));
-    if (!user) return c.json({ error: "Unauthorized" }, 401);
+app.post(
+  "/make-server-8061e72e/sync/contest-entry-status-change",
+  async (c) => {
+    try {
+      const user = await verifyAuth(c.req.header("Authorization"));
+      if (!user) return c.json({ error: "Unauthorized" }, 401);
 
-    const body = (await c.req.json().catch(() => ({}))) as {
-      entryId?: string;
-      oldStatus?: string;
-      newStatus?: string;
-    };
+      const body = (await c.req.json().catch(() => ({}))) as {
+        entryId?: string;
+        oldStatus?: string;
+        newStatus?: string;
+      };
 
-    const { entryId, oldStatus, newStatus } = body;
-    if (!entryId || !newStatus) {
-      return c.json({ error: "Missing entryId or newStatus" }, 400);
+      const { entryId, oldStatus, newStatus } = body;
+      if (!entryId || !newStatus) {
+        return c.json({ error: "Missing entryId or newStatus" }, 400);
+      }
+
+      // Fetch entry details
+      const { data: entry } = await supabase
+        .from("contest_entries")
+        .select("id, campaign_id, creator_id, post_url")
+        .eq("id", entryId)
+        .single();
+
+      if (!entry) {
+        return c.json({ error: "Contest entry not found" }, 404);
+      }
+
+      const payload: SyncPayload = {
+        eventType: "status_changed",
+        timestamp: new Date().toISOString(),
+        data: {
+          entryId,
+          campaignId: entry.campaign_id,
+          creatorId: entry.creator_id,
+          postUrl: entry.post_url,
+          oldStatus: oldStatus ?? null,
+          newStatus,
+          changedBy: user.id,
+        },
+      };
+
+      const result = await syncToDTTracker(payload, supabase);
+
+      if (!result.success) {
+        await queueForRetry(
+          payload,
+          "contest_entry",
+          entryId,
+          result.error ?? "Unknown error",
+          supabase,
+        );
+      }
+
+      return c.json(result);
+    } catch (err) {
+      console.error("Contest entry status change sync error:", err);
+      return c.json({ error: "Failed to sync status change" }, 500);
     }
-
-    // Fetch entry details
-    const { data: entry } = await supabase
-      .from("contest_entries")
-      .select("id, campaign_id, creator_id, post_url")
-      .eq("id", entryId)
-      .single();
-
-    if (!entry) {
-      return c.json({ error: "Contest entry not found" }, 404);
-    }
-
-    const payload: SyncPayload = {
-      eventType: "status_changed",
-      timestamp: new Date().toISOString(),
-      data: {
-        entryId,
-        campaignId: entry.campaign_id,
-        creatorId: entry.creator_id,
-        postUrl: entry.post_url,
-        oldStatus: oldStatus ?? null,
-        newStatus,
-        changedBy: user.id,
-      },
-    };
-
-    const result = await syncToDTTracker(payload, supabase);
-
-    if (!result.success) {
-      await queueForRetry(
-        payload,
-        "contest_entry",
-        entryId,
-        result.error ?? "Unknown error",
-        supabase
-      );
-    }
-
-    return c.json(result);
-  } catch (err) {
-    console.error("Contest entry status change sync error:", err);
-    return c.json({ error: "Failed to sync status change" }, 500);
-  }
-});
+  },
+);
 
 // Parse Dobbletap follower_range (e.g. "1k-10k", "10k-50k") to numeric for DTTracker.
-function parseFollowerRangeToNumber(followerRange: string | null | undefined): number {
+function parseFollowerRangeToNumber(
+  followerRange: string | null | undefined,
+): number {
   const DEFAULT = 5000;
   if (!followerRange || typeof followerRange !== "string") return DEFAULT;
   const s = followerRange.trim().toLowerCase().replace(/\s/g, "");
@@ -3406,11 +4113,20 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
     // Support both user auth (for individual creators) and CRON_SECRET (for admin/automated sync)
     const cronSecret = Deno.env.get("CRON_SECRET");
     const authHeader = c.req.header("Authorization");
-    const secret = c.req.header("X-Cron-Secret") || c.req.header("x-cron-secret") || c.req.query("secret");
+    const secret =
+      c.req.header("X-Cron-Secret") ||
+      c.req.header("x-cron-secret") ||
+      c.req.query("secret");
 
-    console.log(`[creator-sync] cronSecret exists: ${!!cronSecret}, secret received: ${!!secret}`);
-    console.log(`[creator-sync] cronSecret length: ${cronSecret?.length}, secret length: ${secret?.length}`);
-    console.log(`[creator-sync] cronSecret start: ${cronSecret?.substring(0, 10)}..., secret start: ${secret?.substring(0, 10)}...`);
+    console.log(
+      `[creator-sync] cronSecret exists: ${!!cronSecret}, secret received: ${!!secret}`,
+    );
+    console.log(
+      `[creator-sync] cronSecret length: ${cronSecret?.length}, secret length: ${secret?.length}`,
+    );
+    console.log(
+      `[creator-sync] cronSecret start: ${cronSecret?.substring(0, 10)}..., secret start: ${secret?.substring(0, 10)}...`,
+    );
     console.log(`[creator-sync] secret match: ${secret === cronSecret}`);
 
     let isAdmin = false;
@@ -3426,36 +4142,59 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       const user = await verifyAuth(authHeader);
       if (!user) {
         console.log("[creator-sync] ❌ User authentication failed");
-        return c.json({ error: "Unauthorized - CRON_SECRET or valid user token required" }, 401);
+        return c.json(
+          { error: "Unauthorized - CRON_SECRET or valid user token required" },
+          401,
+        );
       }
       userId = user.id;
       isAdmin = isAdminUser(user);
-      console.log(`[creator-sync] ✅ User authenticated: ${user.id}, isAdmin: ${isAdmin}`);
+      console.log(
+        `[creator-sync] ✅ User authenticated: ${user.id}, isAdmin: ${isAdmin}`,
+      );
     }
 
-    const body = (await c.req.json().catch(() => ({}))) as { creatorIds?: string[] };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      creatorIds?: string[];
+    };
     const requestedIds = body.creatorIds;
 
     let creatorIds: string[];
-    if (requestedIds && Array.isArray(requestedIds) && requestedIds.length > 0) {
+    if (
+      requestedIds &&
+      Array.isArray(requestedIds) &&
+      requestedIds.length > 0
+    ) {
       if (!isAdmin) {
         const allowed = requestedIds.filter((id) => id === userId);
-        if (allowed.length === 0) return c.json({ error: "Forbidden: can only sync own creator" }, 403);
+        if (allowed.length === 0)
+          return c.json({ error: "Forbidden: can only sync own creator" }, 403);
         creatorIds = allowed;
       } else {
         creatorIds = requestedIds;
       }
     } else {
-      if (!isAdmin) return c.json({ error: "Forbidden: admin required to sync all creators" }, 403);
+      if (!isAdmin)
+        return c.json(
+          { error: "Forbidden: admin required to sync all creators" },
+          403,
+        );
       const { data: allCreators } = await supabase
         .from("creators")
         .select("creator_id")
         .limit(100);
-      creatorIds = (allCreators ?? []).map((r: { creator_id: string }) => r.creator_id);
+      creatorIds = (allCreators ?? []).map(
+        (r: { creator_id: string }) => r.creator_id,
+      );
     }
 
     if (creatorIds.length === 0) {
-      return c.json({ synced: 0, failed: 0, errors: [], message: "No creators to sync" });
+      return c.json({
+        synced: 0,
+        failed: 0,
+        errors: [],
+        message: "No creators to sync",
+      });
     }
 
     const { data: socialRows, error: socialErr } = await supabase
@@ -3470,10 +4209,19 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
     }
 
     if (!socialRows || socialRows.length === 0) {
-      return c.json({ synced: 0, failed: 0, errors: [], message: "No social accounts to sync" });
+      return c.json({
+        synced: 0,
+        failed: 0,
+        errors: [],
+        message: "No social accounts to sync",
+      });
     }
 
-    const creatorIdSet = [...new Set((socialRows as { creator_id: string }[]).map((r) => r.creator_id))];
+    const creatorIdSet = [
+      ...new Set(
+        (socialRows as { creator_id: string }[]).map((r) => r.creator_id),
+      ),
+    ];
     const { data: creatorsRows } = await supabase
       .from("creators")
       .select("creator_id, display_name, niche")
@@ -3488,29 +4236,48 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       .in("user_id", creatorIdSet);
 
     const byCreator = (creatorsRows ?? []).reduce(
-      (acc: Record<string, { display_name?: string; niche?: string }>, r: any) => {
+      (
+        acc: Record<string, { display_name?: string; niche?: string }>,
+        r: any,
+      ) => {
         acc[r.creator_id] = { display_name: r.display_name, niche: r.niche };
         return acc;
       },
-      {}
+      {},
     );
     const byProfile = (profilesRows ?? []).reduce(
-      (acc: Record<string, { email?: string; phone?: string; full_name?: string }>, r: any) => {
-        acc[r.user_id] = { email: r.email, phone: r.phone, full_name: r.full_name };
+      (
+        acc: Record<
+          string,
+          { email?: string; phone?: string; full_name?: string }
+        >,
+        r: any,
+      ) => {
+        acc[r.user_id] = {
+          email: r.email,
+          phone: r.phone,
+          full_name: r.full_name,
+        };
         return acc;
       },
-      {}
+      {},
     );
     const byCreatorProfile = (creatorProfilesRows ?? []).reduce(
-      (acc: Record<string, { bio?: string; location?: string; niches?: string[] }>, r: any) => {
+      (
+        acc: Record<
+          string,
+          { bio?: string; location?: string; niches?: string[] }
+        >,
+        r: any,
+      ) => {
         acc[r.user_id] = { bio: r.bio, location: r.location, niches: r.niches };
         return acc;
       },
-      {}
+      {},
     );
 
     const creators: Array<{
-      creator_id: string;
+      id: string;
       handle: string;
       platform: string;
       followerCount: number;
@@ -3522,21 +4289,27 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       verificationStatus?: string;
     }> = [];
 
-    for (const row of socialRows as Array<{ creator_id: string; platform: string; handle: string; follower_range?: string }>) {
+    for (const row of socialRows as Array<{
+      creator_id: string;
+      platform: string;
+      handle: string;
+      follower_range?: string;
+    }>) {
       const cid = row.creator_id;
       const cr = byCreator[cid];
       const pr = byProfile[cid];
       const cp = byCreatorProfile[cid];
-      let handle = (row.handle ?? "").trim();
-      if (handle && !handle.startsWith("@")) handle = `@${handle}`;
+      let handleStr = (row.handle ?? "").trim();
+      if (handleStr && !handleStr.startsWith("@")) handleStr = `@${handleStr}`;
       const categories: string[] = [];
       if (cp?.niches?.length) categories.push(...cp.niches);
-      if (cr?.niche && !categories.includes(cr.niche)) categories.push(cr.niche);
+      if (cr?.niche && !categories.includes(cr.niche))
+        categories.push(cr.niche);
       creators.push({
-        creator_id: cid,  // DTTracker expects creator_id, not id
-        handle: handle || `@unknown`,
+        id: cid,
+        handle: handleStr || `@unknown`,
         platform: row.platform,
-        followerCount: parseFollowerRangeToNumber(row.follower_range),  // camelCase
+        followerCount: parseFollowerRangeToNumber(row.follower_range),
         email: pr?.email ?? undefined,
         phone: pr?.phone ?? undefined,
         location: cp?.location ?? undefined,
@@ -3628,7 +4401,7 @@ app.get("/make-server-8061e72e/sync/queue-status", async (c) => {
     const { data: recentFailed } = await supabase
       .from("dobble_tap_sync_queue")
       .select(
-        "id, event_type, entity_type, error_message, attempts, created_at"
+        "id, event_type, entity_type, error_message, attempts, created_at",
       )
       .eq("status", "failed")
       .order("created_at", { ascending: false })
@@ -3637,10 +4410,10 @@ app.get("/make-server-8061e72e/sync/queue-status", async (c) => {
     return c.json({
       pending: pendingErr
         ? 0
-        : (pending as unknown as { count: number })?.count ?? 0,
+        : ((pending as unknown as { count: number })?.count ?? 0),
       failed: failedErr
         ? 0
-        : (failed as unknown as { count: number })?.count ?? 0,
+        : ((failed as unknown as { count: number })?.count ?? 0),
       recentFailed: recentFailed ?? [],
     });
   } catch (err) {
@@ -3657,7 +4430,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
     const signature = c.req.header("x-dttracker-signature");
     const secret = Deno.env.get("DTTRACKER_WEBHOOK_SECRET") ?? null;
 
-    if (!await verifyDTTrackerSignature(rawBody, signature, secret)) {
+    if (!(await verifyDTTrackerSignature(rawBody, signature, secret))) {
       console.warn("[webhook] Invalid DTTracker signature");
       return c.json({ error: "Invalid signature" }, 401);
     }
@@ -3711,7 +4484,9 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
             : null) ??
           (typeof payload.type === "string" ? payload.type : null);
         const campaignType =
-          rawType === "contest" || rawType === "sm_panel" || rawType === "request"
+          rawType === "contest" ||
+          rawType === "sm_panel" ||
+          rawType === "request"
             ? rawType
             : "request";
 
@@ -3726,7 +4501,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           normalizeText(payload.campaignTitle) ??
           "Untitled campaign";
         const platform = normalizePlatform(
-          payload.platform ?? payload.platforms ?? payload.primary_platform
+          payload.platform ?? payload.platforms ?? payload.primary_platform,
         );
         const deliverable = buildDeliverable([
           normalizeText(payload.deliverable),
@@ -3736,14 +4511,17 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
         ]);
 
         const compensationRaw =
-          payload.compensation ?? payload.base_rate ?? payload.payment_per_action;
+          payload.compensation ??
+          payload.base_rate ??
+          payload.payment_per_action;
         const compensationNum = Number(compensationRaw);
         const compensation = Number.isFinite(compensationNum)
           ? compensationNum
           : 0;
 
         const deadlineRaw =
-          normalizeText(payload.deadline) ?? normalizeText(payload.contest_end_at);
+          normalizeText(payload.deadline) ??
+          normalizeText(payload.contest_end_at);
         let contestEndAt: string | null = null;
         if (deadlineRaw) {
           const parsed = new Date(deadlineRaw);
@@ -3753,12 +4531,16 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
         }
 
         const prizePoolRaw =
-          payload.total_budget ?? payload.prize_pool_total ?? payload.prizePoolTotal;
+          payload.total_budget ??
+          payload.prize_pool_total ??
+          payload.prizePoolTotal;
         const prizePoolNum = Number(prizePoolRaw);
-        const prizePoolTotal = Number.isFinite(prizePoolNum) ? prizePoolNum : null;
+        const prizePoolTotal = Number.isFinite(prizePoolNum)
+          ? prizePoolNum
+          : null;
 
         const prizeStructure = parsePrizeStructure(
-          payload.prize_structure ?? payload.prizeStructure
+          payload.prize_structure ?? payload.prizeStructure,
         );
         const tiers = prizeStructure ? buildContestTiers(prizeStructure) : [];
 
@@ -3767,8 +4549,8 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           visibility === "fans_only"
             ? "fans_only"
             : visibility === "public"
-            ? "public"
-            : null;
+              ? "public"
+              : null;
 
         const contestRules =
           campaignType === "contest"
@@ -3783,9 +4565,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
             : null;
 
         const smPanelActivityType =
-          campaignType === "sm_panel"
-            ? normalizeText(payload.task_type)
-            : null;
+          campaignType === "sm_panel" ? normalizeText(payload.task_type) : null;
 
         const campaignPayload = {
           brand,
@@ -3861,7 +4641,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           amount,
           deadline,
           message,
-          activation_title
+          activation_title,
         } = data as {
           dttrackerCampaignId?: string;
           activation_id?: string;
@@ -3879,8 +4659,11 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
 
         if (!campaignId || !creatorIdentifier) {
           return c.json(
-            { error: "Missing campaign ID (dttrackerCampaignId/activation_id) or creator identifier (creator_id/creatorEmail)" },
-            400
+            {
+              error:
+                "Missing campaign ID (dttrackerCampaignId/activation_id) or creator identifier (creator_id/creatorEmail)",
+            },
+            400,
           );
         }
 
@@ -3892,7 +4675,9 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           .maybeSingle();
 
         if (!campaign) {
-          console.warn(`[webhook] Campaign not found for DTTracker ID: ${campaignId}`);
+          console.warn(
+            `[webhook] Campaign not found for DTTracker ID: ${campaignId}`,
+          );
           return c.json({ error: "Campaign not found" }, 404);
         }
 
@@ -3910,7 +4695,9 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
             .maybeSingle();
 
           if (!profile) {
-            console.warn(`[webhook] Creator not found for email: ${creatorEmail}`);
+            console.warn(
+              `[webhook] Creator not found for email: ${creatorEmail}`,
+            );
             return c.json({ error: "Creator not found" }, 404);
           }
           userId = (profile as { user_id: string }).user_id;
@@ -3944,7 +4731,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
               display_name: displayName,
               updated_at: new Date().toISOString(),
             },
-            { onConflict: "creator_id" }
+            { onConflict: "creator_id" },
           );
         }
 
@@ -3962,7 +4749,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
             },
             {
               onConflict: "creator_id,campaign_id",
-            }
+            },
           );
 
         if (offerErr) {
@@ -4007,7 +4794,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
               .update({ status: "cancelled" })
               .eq(
                 "campaign_id",
-                (campaign as { campaign_id: string }).campaign_id
+                (campaign as { campaign_id: string }).campaign_id,
               )
               .eq("creator_id", (profile as { user_id: string }).user_id);
           }
@@ -4051,10 +4838,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
         };
 
         if (!request_id || !creator_ids || creator_ids.length === 0) {
-          return c.json(
-            { error: "Missing request_id or creator_ids" },
-            400
-          );
+          return c.json({ error: "Missing request_id or creator_ids" }, 400);
         }
 
         // Find linked campaign if provided
@@ -4093,10 +4877,16 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           .single();
 
         if (requestError) {
-          console.error("[webhook] Failed to create creator request:", requestError);
+          console.error(
+            "[webhook] Failed to create creator request:",
+            requestError,
+          );
           return c.json(
-            { error: "Failed to create creator request", detail: requestError.message },
-            500
+            {
+              error: "Failed to create creator request",
+              detail: requestError.message,
+            },
+            500,
           );
         }
 
@@ -4114,7 +4904,10 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           .insert(items);
 
         if (itemsError) {
-          console.error("[webhook] Failed to create request items:", itemsError);
+          console.error(
+            "[webhook] Failed to create request items:",
+            itemsError,
+          );
           // Don't fail the whole request - request is created, items just failed
           return c.json(
             {
@@ -4122,7 +4915,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
               dobble_tap_request_id: requestId,
               warning: "Some creator assignments failed",
             },
-            200
+            200,
           );
         }
 
@@ -4171,7 +4964,11 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
 
     // Try JWT auth first (will fail with timing issues)
     const authHeaderForVerify = c.req.header("Authorization");
-    if (authHeaderForVerify && authHeaderForVerify.startsWith("Bearer ") && !body.user_id) {
+    if (
+      authHeaderForVerify &&
+      authHeaderForVerify.startsWith("Bearer ") &&
+      !body.user_id
+    ) {
       user = await verifyAuth(authHeaderForVerify);
     }
 
@@ -4189,7 +4986,10 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
         .single();
 
       if (itemError || !itemData) {
-        console.error("[respond] Error fetching creator_request_item:", itemError);
+        console.error(
+          "[respond] Error fetching creator_request_item:",
+          itemError,
+        );
         return c.json({ error: "Request item not found" }, 404);
       }
 
@@ -4197,7 +4997,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
       // creator_id IS the user_id (references auth.users.id)
       user = {
         id: itemData.creator_id,
-        email: null // Not needed for this operation
+        email: null, // Not needed for this operation
       };
 
       console.log("[respond] Using creator from item:", user.id);
@@ -4211,7 +5011,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
     if (!status || !["accepted", "declined"].includes(status)) {
       return c.json(
         { error: 'Invalid status. Must be "accepted" or "declined"' },
-        400
+        400,
       );
     }
 
@@ -4225,7 +5025,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
           error:
             "quoted_amount is required and must be greater than 0 when accepting",
         },
-        400
+        400,
       );
     }
 
@@ -4241,7 +5041,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
           id,
           dttracker_request_id
         )
-      `
+      `,
       )
       .eq("id", requestItemId)
       .maybeSingle();
@@ -4261,7 +5061,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
             (requestItem as { status?: string }).status ?? "unknown"
           }`,
         },
-        400
+        400,
       );
     }
 
@@ -4282,7 +5082,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
       console.error("Failed to update request item:", updateError);
       return c.json(
         { error: "Failed to update request", detail: updateError.message },
-        500
+        500,
       );
     }
 
@@ -4303,9 +5103,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
 
     const dttrackerBaseUrl = Deno.env.get("DTTRACKER_API_URL") ?? "";
     const dttrackerApiKey =
-      Deno.env.get("SYNC_API_KEY") ??
-      Deno.env.get("DTTRACKER_API_KEY") ??
-      "";
+      Deno.env.get("SYNC_API_KEY") ?? Deno.env.get("DTTRACKER_API_KEY") ?? "";
     const dttrackerCallbackUrl =
       Deno.env.get("DTTRACKER_CALLBACK_URL") ??
       `${dttrackerBaseUrl.replace(/\/$/, "")}/creator-quote-callback`;
@@ -4323,7 +5121,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
     if (dttrackerCallbackUrl && dttrackerApiKey && dttrackerRequestId) {
       console.log(
         "[dttracker-callback] Using key prefix:",
-        dttrackerApiKey.slice(0, 6)
+        dttrackerApiKey.slice(0, 6),
       );
       try {
         const makeHeaders = (authValue: string) => ({
@@ -4343,7 +5141,7 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
 
         if (res.status === 401) {
           console.warn(
-            "[dttracker-callback] Bearer auth failed, retrying with raw key"
+            "[dttracker-callback] Bearer auth failed, retrying with raw key",
           );
           res = await fetch(dttrackerCallbackUrl, {
             method: "POST",
@@ -4392,7 +5190,10 @@ app.post("/make-server-8061e72e/creator-requests/:id/respond", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error("Creator request respond error:", err);
-    return c.json({ error: "Failed to respond to request", detail: message }, 500);
+    return c.json(
+      { error: "Failed to respond to request", detail: message },
+      500,
+    );
   }
 });
 
@@ -4425,127 +5226,173 @@ app.get("/make-server-8061e72e/diagnostic/callback-config", (c) => {
       DTTRACKER_API_URL: !!dttrackerApiUrl,
     },
     values: {
-      DTTRACKER_CALLBACK_URL: dttrackerCallbackUrl || "NOT SET (will use default)",
+      DTTRACKER_CALLBACK_URL:
+        dttrackerCallbackUrl || "NOT SET (will use default)",
       effective_callback_url: effectiveCallbackUrl || "NOT CONFIGURED",
       SYNC_API_KEY: syncApiKey ? syncApiKey.slice(0, 10) + "..." : "NOT SET",
-      DTTRACKER_API_KEY: dttrackerApiKey ? dttrackerApiKey.slice(0, 10) + "..." : "NOT SET",
-      effective_api_key: effectiveApiKey ? effectiveApiKey.slice(0, 10) + "..." : "NOT SET",
+      DTTRACKER_API_KEY: dttrackerApiKey
+        ? dttrackerApiKey.slice(0, 10) + "..."
+        : "NOT SET",
+      effective_api_key: effectiveApiKey
+        ? effectiveApiKey.slice(0, 10) + "..."
+        : "NOT SET",
       DTTRACKER_API_URL: dttrackerApiUrl || "NOT SET",
     },
-    status: effectiveCallbackUrl && effectiveApiKey ? "ready" : "missing_config",
+    status:
+      effectiveCallbackUrl && effectiveApiKey ? "ready" : "missing_config",
     ready_for_callbacks: !!(effectiveCallbackUrl && effectiveApiKey),
   });
 });
 
 // Webhook endpoint to receive quote accept/decline notifications from DTTracker
-app.post("/make-server-8061e72e/webhooks/dttracker/quote-decision", async (c) => {
-  try {
-    console.log("[webhook] Quote decision webhook received");
+app.post(
+  "/make-server-8061e72e/webhooks/dttracker/quote-decision",
+  async (c) => {
+    try {
+      console.log("[webhook] Quote decision webhook received");
 
-    // Validate SYNC_API_KEY
-    const authHeader = c.req.header("Authorization");
-    const syncApiKey = Deno.env.get("SYNC_API_KEY") ?? "";
+      // Validate SYNC_API_KEY
+      const authHeader = c.req.header("Authorization");
+      const syncApiKey = Deno.env.get("SYNC_API_KEY") ?? "";
 
-    if (!authHeader || !syncApiKey) {
-      console.error("[webhook] Missing authorization");
-      return c.json({ error: "Unauthorized - Missing credentials" }, 401);
-    }
+      if (!authHeader || !syncApiKey) {
+        console.error("[webhook] Missing authorization");
+        return c.json({ error: "Unauthorized - Missing credentials" }, 401);
+      }
 
-    // Check if auth header matches SYNC_API_KEY
-    const providedKey = authHeader.replace("Bearer ", "").trim();
-    if (providedKey !== syncApiKey) {
-      console.error("[webhook] Invalid SYNC_API_KEY");
-      return c.json({ error: "Unauthorized - Invalid key" }, 401);
-    }
+      // Check if auth header matches SYNC_API_KEY
+      const providedKey = authHeader.replace("Bearer ", "").trim();
+      if (providedKey !== syncApiKey) {
+        console.error("[webhook] Invalid SYNC_API_KEY");
+        return c.json({ error: "Unauthorized - Invalid key" }, 401);
+      }
 
-    // Parse webhook payload
-    const body = await c.req.json().catch(() => null);
-    if (!body) {
-      return c.json({ error: "Invalid JSON payload" }, 400);
-    }
+      // Parse webhook payload
+      const body = await c.req.json().catch(() => null);
+      if (!body) {
+        return c.json({ error: "Invalid JSON payload" }, 400);
+      }
 
-    console.log("[webhook] Payload received:", JSON.stringify(body));
+      console.log("[webhook] Payload received:", JSON.stringify(body));
 
-    const { eventType, data } = body;
+      const { eventType, data } = body;
 
-    // Validate event type
-    if (eventType !== "quote_reviewed") {
-      return c.json({ error: "Invalid event type", expected: "quote_reviewed" }, 400);
-    }
+      // Validate event type
+      if (eventType !== "quote_reviewed") {
+        return c.json(
+          { error: "Invalid event type", expected: "quote_reviewed" },
+          400,
+        );
+      }
 
-    // Extract data
-    const {
-      dobble_tap_request_id,
-      dobble_tap_creator_id,
-      decision,
-      reviewed_at
-    } = data || {};
+      // Extract data
+      const {
+        dobble_tap_request_id,
+        dobble_tap_creator_id,
+        decision,
+        reviewed_at,
+      } = data || {};
 
-    // Validate required fields
-    if (!dobble_tap_request_id || !dobble_tap_creator_id || !decision) {
+      // Validate required fields
+      if (!dobble_tap_request_id || !dobble_tap_creator_id || !decision) {
+        return c.json(
+          {
+            error: "Missing required fields",
+            required: [
+              "dobble_tap_request_id",
+              "dobble_tap_creator_id",
+              "decision",
+            ],
+          },
+          400,
+        );
+      }
+
+      // Validate decision value
+      if (!["accepted", "declined"].includes(decision)) {
+        return c.json(
+          {
+            error: "Invalid decision value",
+            expected: "accepted or declined",
+            received: decision,
+          },
+          400,
+        );
+      }
+
+      console.log(
+        `[webhook] Processing ${decision} for request ${dobble_tap_request_id}`,
+      );
+
+      // Update creator_request_items status
+      const { error: updateError } = await supabase
+        .from("creator_request_items")
+        .update({
+          status: decision,
+          updated_at: reviewed_at || new Date().toISOString(),
+        })
+        .eq("request_id", dobble_tap_request_id)
+        .eq("creator_id", dobble_tap_creator_id);
+
+      if (updateError) {
+        console.error(
+          "[webhook] Failed to update creator_request_items:",
+          updateError,
+        );
+        return c.json(
+          {
+            error: "Failed to update campaign status",
+            detail: updateError.message,
+          },
+          500,
+        );
+      }
+
+      console.log(`[webhook] Successfully updated status to: ${decision}`);
+
+      // Notify creator via email (best-effort)
+      try {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("email")
+          .eq("user_id", dobble_tap_creator_id)
+          .single();
+        if (profile?.email) {
+          const quotedAmount = (data as any)?.quoted_amount ?? 0;
+          await sendEmail({
+            to: profile.email,
+            subject: decision === "accepted" ? "Your Quote Was Accepted" : "Quote Update",
+            html: quoteDecisionEmailHtml(
+              decision as "accepted" | "declined",
+              quotedAmount,
+            ),
+          });
+        }
+      } catch (emailErr) {
+        console.warn("[webhook] Email notification failed:", emailErr);
+      }
+
       return c.json({
-        error: "Missing required fields",
-        required: ["dobble_tap_request_id", "dobble_tap_creator_id", "decision"]
-      }, 400);
+        success: true,
+        message: `Quote ${decision} processed successfully`,
+        campaign_id: dobble_tap_request_id,
+        creator_id: dobble_tap_creator_id,
+        decision: decision,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[webhook] Quote decision webhook error:", err);
+      return c.json(
+        {
+          error: "Internal server error",
+          detail: message,
+        },
+        500,
+      );
     }
-
-    // Validate decision value
-    if (!["accepted", "declined"].includes(decision)) {
-      return c.json({
-        error: "Invalid decision value",
-        expected: "accepted or declined",
-        received: decision
-      }, 400);
-    }
-
-    console.log(`[webhook] Processing ${decision} for request ${dobble_tap_request_id}`);
-
-    // Update creator_request_items status
-    const { error: updateError } = await supabase
-      .from("creator_request_items")
-      .update({
-        status: decision,
-        updated_at: reviewed_at || new Date().toISOString()
-      })
-      .eq("request_id", dobble_tap_request_id)
-      .eq("creator_id", dobble_tap_creator_id);
-
-    if (updateError) {
-      console.error("[webhook] Failed to update creator_request_items:", updateError);
-      return c.json({
-        error: "Failed to update campaign status",
-        detail: updateError.message
-      }, 500);
-    }
-
-    console.log(`[webhook] Successfully updated status to: ${decision}`);
-
-    // TODO: Trigger notification system here
-    // await notifyCreator(dobble_tap_creator_id, {
-    //   type: decision === 'accepted' ? 'quote_accepted' : 'quote_declined',
-    //   campaignId: dobble_tap_request_id,
-    //   quotedAmount: quoted_amount,
-    //   reviewedAt: reviewed_at
-    // });
-
-    return c.json({
-      success: true,
-      message: `Quote ${decision} processed successfully`,
-      campaign_id: dobble_tap_request_id,
-      creator_id: dobble_tap_creator_id,
-      decision: decision,
-      timestamp: new Date().toISOString()
-    });
-
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error("[webhook] Quote decision webhook error:", err);
-    return c.json({
-      error: "Internal server error",
-      detail: message
-    }, 500);
-  }
-});
+  },
+);
 
 // Supabase forwards with pathname /functions/v1/<name>/... — strip prefix so Hono routes match
 async function handleRequest(req: Request): Promise<Response> {

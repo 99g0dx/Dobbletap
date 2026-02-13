@@ -1,0 +1,21 @@
+name: Process Post Scrape Jobs
+
+on:
+  schedule:
+    # Run every 3 minutes (more frequent than sync queue since scraping is time-sensitive)
+    - cron: "*/3 * * * *"
+  # Allow manual trigger from GitHub Actions UI
+  workflow_dispatch:
+
+jobs:
+  process-scrape-jobs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Process Scrape Jobs
+        run: |
+          curl -f -X POST \
+            -H "x-internal-secret: ${{ secrets.CRON_SECRET }}" \
+            -H "Content-Type: application/json" \
+            -w "\nHTTP Status: %{http_code}\n" \
+            https://${{ secrets.SUPABASE_PROJECT_REF }}.supabase.co/functions/v1/make-server-8061e72e/api/internal/process-scrape-jobs
+        # -f fails the job on 4xx/5xx so GitHub Actions marks the run as failed

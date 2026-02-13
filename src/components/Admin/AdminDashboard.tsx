@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Users,
   TrendingUp,
@@ -6,7 +7,6 @@ import {
   UserPlus,
   Search,
   X,
-
   Eye,
   Percent,
   Wallet,
@@ -14,12 +14,19 @@ import {
   LayoutDashboard,
   Trophy,
   CheckSquare,
+  Inbox,
+  ChevronLeft,
+  ChevronRight,
+  ShieldBan,
+  LogOut,
+  Trash2,
 } from "lucide-react";
 import { supabase } from "../../utils/supabase/client";
 import { formatCurrency } from "../../utils/currency";
 import { toast } from "sonner";
 import { ContestReviewPanel } from "./ContestReviewPanel";
 import { SMPanelReviewPanel } from "./SMPanelReviewPanel";
+import { AdminRequestsPanel } from "./AdminRequestsPanel";
 
 interface AdminCampaignSummary {
   campaign_id: string;
@@ -76,11 +83,11 @@ export const AdminDashboard: React.FC = () => {
     totalWithdrawals: number;
   } | null>(null);
   const [recentUsers, setRecentUsers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [adminUsers, setAdminUsers] = useState<AdminUserRow[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [adminCampaigns, setAdminCampaigns] = useState<AdminCampaignSummary[]>(
-    []
+    [],
   );
   const [campaignsLoading, setCampaignsLoading] = useState(false);
   const [offerCampaignId, setOfferCampaignId] = useState("");
@@ -88,7 +95,7 @@ export const AdminDashboard: React.FC = () => {
   const [offerDeadline, setOfferDeadline] = useState("");
   const [sendingOffer, setSendingOffer] = useState(false);
   const [userActionLoading, setUserActionLoading] = useState<string | null>(
-    null
+    null,
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<
@@ -96,91 +103,108 @@ export const AdminDashboard: React.FC = () => {
   >([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [selectedCreators, setSelectedCreators] = useState<SelectedCreator[]>(
-    []
+    [],
   );
   const [csvError, setCsvError] = useState("");
   const [activeTab, setActiveTab] = useState<
-    "overview" | "contest-review" | "sm-panel-review"
+    "overview" | "contest-review" | "sm-panel-review" | "requests"
   >("overview");
+  const [userListPage, setUserListPage] = useState(0);
+  const navigate = useNavigate();
 
-  useEffect(() => {
-    const fetchStats = async () => {
-      setLoading(true);
-      try {
-        // Total users
-        const { count: usersCount } = await supabase
-          .from("profiles")
-          .select("*", { count: "exact", head: true });
+  const USERS_PER_PAGE = 10;
+  const userListTotalPages = Math.max(
+    1,
+    Math.ceil(adminUsers.length / USERS_PER_PAGE),
+  );
+  const userListCurrentPage = Math.min(userListPage, userListTotalPages - 1);
+  const paginatedAdminUsers = adminUsers.slice(
+    userListCurrentPage * USERS_PER_PAGE,
+    (userListCurrentPage + 1) * USERS_PER_PAGE,
+  );
 
-        // Today's signups
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const { count: todayCount } = await supabase
+  const fetchStats = useCallback(async () => {
+    setLoading(true);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayIso = today.toISOString();
+
+    try {
+      const [
+        { count: usersCount },
+        { count: todayCount },
+        { count: campaignCount },
+        { data: ledgerData },
+        { data: recent },
+      ] = await Promise.all([
+        supabase.from("profiles").select("*", { count: "exact", head: true }),
+        supabase
           .from("profiles")
           .select("*", { count: "exact", head: true })
-          .gte("created_at", today.toISOString());
-
-        // Active campaigns (status = active or pending)
-        const { count: campaignCount } = await supabase
+          .gte("created_at", todayIso),
+        supabase
           .from("campaigns")
           .select("*", { count: "exact", head: true })
-          .in("status", ["active", "pending"]);
-
-        // Total platform volume from wallet_ledger
-        const { data: ledgerData } = await supabase
-          .from("wallet_ledger")
-          .select("amount");
-        const totalVolume = (ledgerData || []).reduce(
-          (sum: number, row: any) => sum + Math.abs(Number(row.amount) || 0),
-          0
-        );
-
-        // Recent signups
-        const { data: recent } = await supabase
+          .in("status", ["active", "pending"]),
+        supabase.from("wallet_ledger").select("amount"),
+        supabase
           .from("profiles")
           .select("full_name, email, account_type, created_at")
           .order("created_at", { ascending: false })
-          .limit(5);
+          .limit(5),
+      ]);
 
-        setStats({
-          totalUsers: usersCount || 0,
-          newUsersToday: todayCount || 0,
-          activeCampaigns: campaignCount || 0,
-          totalVolume,
-        });
-        setRecentUsers(recent || []);
-        try {
-          const session = await supabase.auth.getSession();
-          if (session.data.session?.access_token) {
-            const result = await fetch(`${ADMIN_FUNCTION_BASE}/admin/stats`, {
-              headers: {
-                Authorization: `Bearer ${session.data.session.access_token}`,
-                apikey: ADMIN_ANON_KEY,
-              },
-            }).then((r) => r.json());
-            if (result.totalAccounts != null) {
-              setMetrics({
-                totalAccounts: result.totalAccounts ?? 0,
-                totalCampaigns: result.totalCampaigns ?? 0,
-                totalCreators: result.totalCreators ?? 0,
-                totalViews: result.totalViews ?? 0,
-                avgEngagement: result.avgEngagement ?? 0,
-                totalSpentOnCampaigns: result.totalSpentOnCampaigns ?? 0,
-                totalWithdrawals: result.totalWithdrawals ?? 0,
-              });
-            }
+      const totalVolume = (ledgerData || []).reduce(
+        (sum: number, row: any) => sum + Math.abs(Number(row.amount) || 0),
+        0,
+      );
+
+      setStats({
+        totalUsers: usersCount || 0,
+        newUsersToday: todayCount || 0,
+        activeCampaigns: campaignCount || 0,
+        totalVolume,
+      });
+      setRecentUsers(recent || []);
+      setLoading(false);
+    } catch (error) {
+      console.error("Error fetching admin stats:", error);
+      toast.error("Failed to load overview stats");
+      setLoading(false);
+    }
+
+    // Load metrics in background (do not block overview cards)
+    (async () => {
+      try {
+        const session = await supabase.auth.getSession();
+        if (session.data.session?.access_token) {
+          const result = await fetch(`${ADMIN_FUNCTION_BASE}/admin/stats`, {
+            headers: {
+              Authorization: `Bearer ${session.data.session.access_token}`,
+              apikey: ADMIN_ANON_KEY,
+            },
+          }).then((r) => r.json());
+          if (result.totalAccounts != null) {
+            setMetrics({
+              totalAccounts: result.totalAccounts ?? 0,
+              totalCampaigns: result.totalCampaigns ?? 0,
+              totalCreators: result.totalCreators ?? 0,
+              totalViews: result.totalViews ?? 0,
+              avgEngagement: result.avgEngagement ?? 0,
+              totalSpentOnCampaigns: result.totalSpentOnCampaigns ?? 0,
+              totalWithdrawals: result.totalWithdrawals ?? 0,
+            });
           }
-        } catch (_) {
-          setMetrics(null);
         }
-      } catch (error) {
-        console.error("Error fetching admin stats:", error);
-      } finally {
-        setLoading(false);
+      } catch (_) {
+        setMetrics(null);
       }
-    };
-    fetchStats();
+    })();
   }, []);
+
+  useEffect(() => {
+    fetchStats();
+  }, [fetchStats]);
 
   const adminFetch = async (path: string, options: RequestInit = {}) => {
     const {
@@ -248,10 +272,6 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    fetchAdminUsers();
-  }, []);
-
   const fetchAdminCampaigns = useCallback(async () => {
     setCampaignsLoading(true);
     try {
@@ -270,8 +290,9 @@ export const AdminDashboard: React.FC = () => {
     }
   }, []);
 
+  // Load admin users and campaigns in background (don't block initial render)
   useEffect(() => {
-    fetchAdminCampaigns();
+    Promise.all([fetchAdminUsers(), fetchAdminCampaigns()]).catch(() => {});
   }, [fetchAdminCampaigns]);
 
   const fetchSearchCreators = useCallback(async () => {
@@ -285,7 +306,7 @@ export const AdminDashboard: React.FC = () => {
     try {
       const params = new URLSearchParams({ q, limit: "30" });
       const result = await adminFetch(
-        `/admin/creators/search?${params.toString()}`
+        `/admin/creators/search?${params.toString()}`,
       );
       setSearchResults(result.creators ?? []);
     } catch (err) {
@@ -301,7 +322,7 @@ export const AdminDashboard: React.FC = () => {
     setSelectedCreators((prev) =>
       prev.some((c) => c.email === r.email)
         ? prev
-        : [...prev, { email: r.email, display_name: r.display_name }]
+        : [...prev, { email: r.email, display_name: r.display_name }],
     );
   };
 
@@ -363,7 +384,7 @@ export const AdminDashboard: React.FC = () => {
       const sent = result.sent ?? 0;
       const skipped = result.skipped ?? 0;
       toast.success(
-        `Offers sent: ${sent}${skipped ? `, skipped: ${skipped}` : ""}`
+        `Offers sent: ${sent}${skipped ? `, skipped: ${skipped}` : ""}`,
       );
       setSelectedCreators([]);
       setOfferRate("");
@@ -378,7 +399,7 @@ export const AdminDashboard: React.FC = () => {
 
   const runAdminUserAction = async (
     path: string,
-    method: RequestInit["method"]
+    method: RequestInit["method"],
   ) => {
     const url = `/admin/users/${path}`;
     await adminFetch(url, { method });
@@ -393,7 +414,7 @@ export const AdminDashboard: React.FC = () => {
       toast.success(
         `${user.email ?? user.full_name ?? "User"} ${
           action === "ban" ? "banned" : "reinstated"
-        }`
+        }`,
       );
       fetchAdminUsers();
     } catch (err) {
@@ -434,75 +455,67 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  const cards = [
+  const coreCards = [
     {
       label: "Total Users",
       value: stats.totalUsers,
       icon: Users,
-      color: "text-blue-500",
-      bg: "bg-blue-500/10",
+      color: "text-blue-400",
     },
     {
       label: "New Today",
       value: `+${stats.newUsersToday}`,
       icon: UserPlus,
-      color: "text-emerald-500",
-      bg: "bg-emerald-500/10",
+      color: "text-emerald-400",
     },
     {
       label: "Active Campaigns",
       value: stats.activeCampaigns,
       icon: TrendingUp,
-      color: "text-purple-500",
-      bg: "bg-purple-500/10",
+      color: "text-purple-400",
     },
     {
       label: "Total Volume",
       value: `₦${stats.totalVolume.toLocaleString()}`,
       icon: DollarSign,
-      color: "text-amber-500",
-      bg: "bg-amber-500/10",
+      color: "text-amber-400",
     },
-    ...(metrics
-      ? [
-          {
-            label: "Creators",
-            value: metrics.totalCreators,
-            icon: UserPlus,
-            color: "text-emerald-400",
-            bg: "bg-emerald-500/10",
-          },
-          {
-            label: "Total Views",
-            value: metrics.totalViews.toLocaleString(),
-            icon: Eye,
-            color: "text-cyan-400",
-            bg: "bg-cyan-500/10",
-          },
-          {
-            label: "Avg Engagement",
-            value: `${metrics.avgEngagement}%`,
-            icon: Percent,
-            color: "text-violet-400",
-            bg: "bg-violet-500/10",
-          },
-          {
-            label: "Spent",
-            value: formatCurrency(metrics.totalSpentOnCampaigns),
-            icon: Wallet,
-            color: "text-amber-400",
-            bg: "bg-amber-500/10",
-          },
-          {
-            label: "Withdrawals",
-            value: formatCurrency(metrics.totalWithdrawals),
-            icon: Banknote,
-            color: "text-rose-400",
-            bg: "bg-rose-500/10",
-          },
-        ]
-      : []),
   ];
+
+  const metricsCards = metrics
+    ? [
+        {
+          label: "Creators",
+          value: metrics.totalCreators,
+          icon: UserPlus,
+          color: "text-emerald-400",
+        },
+        {
+          label: "Total Views",
+          value: metrics.totalViews.toLocaleString(),
+          icon: Eye,
+          color: "text-cyan-400",
+        },
+        {
+          label: "Avg Engagement",
+          value: `${metrics.avgEngagement}%`,
+          icon: Percent,
+          color: "text-violet-400",
+        },
+        {
+          label: "Spent",
+          value: formatCurrency(metrics.totalSpentOnCampaigns),
+          icon: Wallet,
+          color: "text-amber-400",
+        },
+        {
+          label: "Withdrawals",
+          value: formatCurrency(metrics.totalWithdrawals),
+          icon: Banknote,
+          color: "text-rose-400",
+        },
+      ]
+    : [];
 
   const typeBadge = (type: string | null) => {
     const t = type || "creator";
@@ -527,42 +540,67 @@ export const AdminDashboard: React.FC = () => {
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "contest-review", label: "Contest Review", icon: Trophy },
     { id: "sm-panel-review", label: "SM Panel Review", icon: CheckSquare },
+    { id: "requests", label: "Creator Requests", icon: Inbox },
   ];
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold mb-1">
-          {activeTab === "overview"
-            ? "Platform Overview"
-            : activeTab === "contest-review"
-            ? "Contest Review"
-            : "SM Panel Review"}
-        </h1>
-        <p className="text-slate-400">
-          {activeTab === "overview"
-            ? "Welcome back, Admin. Here's what's happening today."
-            : activeTab === "contest-review"
-            ? "Review and verify contest entries"
-            : "Review and verify SM panel task submissions"}
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold mb-1">
+            {activeTab === "overview"
+              ? "Platform Overview"
+              : activeTab === "contest-review"
+                ? "Contest Review"
+                : activeTab === "sm-panel-review"
+                  ? "SM Panel Review"
+                  : "Creator Requests"}
+          </h1>
+          <p className="text-sm text-zinc-500">
+            {activeTab === "overview"
+              ? "Welcome back, Admin. Here's what's happening today."
+              : activeTab === "contest-review"
+                ? "Review and verify contest entries"
+                : activeTab === "sm-panel-review"
+                  ? "Review and verify SM panel task submissions"
+                  : "Review brand requests sent to creators"}
+          </p>
+        </div>
+        {activeTab === "overview" && (
+          <button
+            type="button"
+            onClick={() => fetchStats()}
+            disabled={loading}
+            className="text-xs font-semibold uppercase tracking-wider text-slate-400 border border-white/[0.08] px-3 py-1.5 rounded-full hover:border-white/20 disabled:opacity-40 shrink-0"
+          >
+            {loading ? "Refreshing…" : "Refresh"}
+          </button>
+        )}
       </div>
 
-      <div className="flex items-center gap-1 p-1 rounded-lg bg-white/[0.03] border border-white/[0.06] overflow-x-auto flex-nowrap w-fit">
+      <div
+        role="tablist"
+        aria-label="Dashboard sections"
+        className="flex items-center gap-6 border-b border-white/[0.06] overflow-x-auto"
+      >
         {tabs.map((tab) => {
-          const Icon = tab.icon;
           const isActive = activeTab === tab.id;
+          const Icon = tab.icon;
           return (
             <button
               key={tab.id}
+              role="tab"
+              aria-selected={isActive}
+              id={`tab-${tab.id}`}
+              aria-controls={`panel-${tab.id}`}
               onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={`flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-all whitespace-nowrap ${
+              className={`flex items-center gap-2 pb-2.5 text-sm font-medium transition-colors whitespace-nowrap border-b-2 -mb-px ${
                 isActive
-                  ? "bg-white/10 text-white shadow-sm"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
+                  ? "text-white border-white"
+                  : "text-zinc-500 border-transparent hover:text-zinc-300"
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-4 h-4 flex-shrink-0" />
               {tab.label}
             </button>
           );
@@ -570,38 +608,65 @@ export const AdminDashboard: React.FC = () => {
       </div>
 
       {activeTab === "overview" && (
-        <>
-          <section>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-              {cards.map((card, i) => (
+        <div
+          role="tabpanel"
+          id="panel-overview"
+          aria-labelledby="tab-overview"
+          className="contents"
+        >
+          <section className="space-y-3">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              {coreCards.map((card, i) => (
                 <div
                   key={i}
-                  className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-3 hover:bg-white/[0.06] transition-colors"
+                  className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-4"
                 >
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-9 h-9 rounded-lg ${card.bg} flex items-center justify-center shrink-0`}
-                    >
-                      <card.icon className={`w-[18px] h-[18px] ${card.color}`} />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-[11px] text-slate-400 font-medium truncate">
-                        {card.label}
-                      </p>
-                      <p className="text-lg font-bold truncate">
-                        {loading ? "..." : card.value}
-                      </p>
-                    </div>
+                  <div className="flex items-center gap-2 mb-2">
+                    <card.icon className={`w-4 h-4 ${card.color}`} />
+                    <p className="text-xs text-zinc-500 font-medium">
+                      {card.label}
+                    </p>
                   </div>
+                  <p className="text-xl font-semibold">{card.value}</p>
                 </div>
               ))}
             </div>
+
+            {metricsCards.length > 0 && (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                  {metricsCards.map((card, i) => (
+                    <div
+                      key={i}
+                      className="bg-white/[0.02] border border-white/[0.06] rounded-xl p-3"
+                    >
+                      <div className="flex items-center gap-2 mb-1.5">
+                        <card.icon className={`w-3.5 h-3.5 ${card.color}`} />
+                        <p className="text-xs text-zinc-500 font-medium">
+                          {card.label}
+                        </p>
+                      </div>
+                      <p className="text-lg font-semibold">{card.value}</p>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-zinc-500 mt-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate("/admin/analytics")}
+                    className="text-blue-400 hover:text-blue-300 underline"
+                  >
+                    View full analytics
+                  </button>
+                </p>
+              </>
+            )}
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-            <div className="lg:col-span-3 bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
-              <h3 className="text-base font-semibold mb-1">Send campaign</h3>
-              <p className="text-sm text-slate-400 mb-4">
+            <div className="lg:col-span-3 bg-white/[0.02] border border-white/[0.06] rounded-xl p-5">
+              <h3 className="text-sm font-medium mb-1">Send campaign</h3>
+              <p className="text-xs text-zinc-500 mb-4">
                 Select a campaign, add creators, set offer rate, then send.
               </p>
               <div className="space-y-4">
@@ -630,7 +695,7 @@ export const AdminDashboard: React.FC = () => {
                   <label className="block text-sm font-medium text-slate-300 mb-1.5">
                     Add creators
                   </label>
-                  <div className="flex flex-wrap gap-2 mb-2">
+                  <div className="flex flex-col sm:flex-row gap-2 mb-2">
                     <input
                       type="text"
                       value={searchQuery}
@@ -640,13 +705,13 @@ export const AdminDashboard: React.FC = () => {
                         (e.preventDefault(), fetchSearchCreators())
                       }
                       placeholder="Search by name, email, or handle…"
-                      className="flex-1 min-w-[200px] bg-white/5 border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:ring-2 focus:ring-white/20"
+                      className="min-w-0 flex-1 bg-white/5 border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:ring-2 focus:ring-white/20"
                     />
                     <button
                       type="button"
                       onClick={fetchSearchCreators}
                       disabled={searchLoading || searchQuery.trim().length < 2}
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 border border-white/[0.08] text-sm font-medium text-white hover:bg-white/15 disabled:opacity-40"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white/10 border border-white/[0.08] text-sm font-medium text-white hover:bg-white/15 disabled:opacity-40 sm:flex-shrink-0"
                     >
                       <Search className="w-4 h-4" />
                       Search
@@ -660,18 +725,18 @@ export const AdminDashboard: React.FC = () => {
                       {searchResults.map((r) => (
                         <div
                           key={r.user_id}
-                          className="flex items-center justify-between gap-2 text-sm"
+                          className="flex items-center justify-between gap-2 text-sm min-w-0"
                         >
-                          <span className="text-slate-200">
+                          <span className="text-slate-200 truncate min-w-0">
                             {r.display_name}
                           </span>
-                          <span className="text-slate-500 text-xs">
+                          <span className="text-slate-500 text-xs truncate min-w-0 shrink">
                             {r.email}
                           </span>
                           <button
                             type="button"
                             onClick={() => addCreatorFromSearch(r)}
-                            className="px-2 py-1 rounded border border-white/20 text-xs font-medium text-white hover:bg-white/10"
+                            className="px-2 py-1 rounded border border-white/20 text-xs font-medium text-white hover:bg-white/10 flex-shrink-0"
                           >
                             Add
                           </button>
@@ -679,18 +744,18 @@ export const AdminDashboard: React.FC = () => {
                       ))}
                     </div>
                   )}
-                  <div className="flex items-center gap-2 mb-2">
-                    <label className="text-xs text-slate-500">
-                      Or paste emails (one per line or CSV):
+                  <div className="mb-2">
+                    <label className="block text-xs text-slate-500 mb-1">
+                      Or paste emails (one per line or comma-separated):
                     </label>
-                    <input
-                      type="text"
-                      placeholder="Paste emails…"
+                    <textarea
+                      rows={3}
+                      placeholder="Paste emails, one per line or comma-separated"
                       onPaste={(e) => {
                         const text = e.clipboardData?.getData("text");
                         if (text) addFromCsv(text);
                       }}
-                      className="flex-1 max-w-xs bg-white/5 border border-white/[0.08] rounded px-2 py-1 text-xs text-white placeholder-slate-500"
+                      className="w-full max-w-md bg-white/5 border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:ring-2 focus:ring-white/20 resize-y min-h-[4rem]"
                     />
                   </div>
                   {csvError && (
@@ -728,8 +793,8 @@ export const AdminDashboard: React.FC = () => {
                     </ul>
                   )}
                 </div>
-                <div className="flex flex-wrap items-end gap-4">
-                  <div>
+                <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-end gap-3 sm:gap-4">
+                  <div className="w-full sm:w-auto">
                     <label className="block text-sm font-medium text-slate-300 mb-1">
                       Offer rate (NGN)
                     </label>
@@ -739,10 +804,10 @@ export const AdminDashboard: React.FC = () => {
                       value={offerRate}
                       onChange={(e) => setOfferRate(e.target.value)}
                       placeholder="0"
-                      className="w-36 bg-white/5 border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500"
+                      className="w-full sm:w-36 bg-white/5 border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500"
                     />
                   </div>
-                  <div>
+                  <div className="w-full sm:w-auto">
                     <label className="block text-sm font-medium text-slate-300 mb-1">
                       Deadline (optional)
                     </label>
@@ -750,7 +815,7 @@ export const AdminDashboard: React.FC = () => {
                       type="date"
                       value={offerDeadline}
                       onChange={(e) => setOfferDeadline(e.target.value)}
-                      className="bg-white/5 border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white"
+                      className="w-full sm:w-auto bg-white/5 border border-white/[0.08] rounded-lg px-3 py-2 text-sm text-white"
                     />
                   </div>
                   <button
@@ -762,7 +827,7 @@ export const AdminDashboard: React.FC = () => {
                       !offerCampaignId ||
                       !offerRate.trim()
                     }
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white font-medium text-sm hover:bg-emerald-500 disabled:opacity-40"
+                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 text-white font-medium text-sm hover:bg-emerald-500 disabled:opacity-40"
                   >
                     {sendingOffer
                       ? "Sending…"
@@ -772,8 +837,8 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            <div className="lg:col-span-2 bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
-              <h3 className="text-base font-semibold mb-4">Recent Signups</h3>
+            <div className="lg:col-span-2 bg-white/[0.02] border border-white/[0.06] rounded-xl p-5">
+              <h3 className="text-sm font-medium mb-4">Recent Signups</h3>
               <div className="space-y-1">
                 {loading ? (
                   <p className="text-slate-500 italic text-sm">
@@ -813,203 +878,132 @@ export const AdminDashboard: React.FC = () => {
           </div>
 
           {/* User Controls — full width */}
-          <section className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-5">
-            <div className="flex items-center justify-between mb-4">
+          <section className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
               <div>
-                <h3 className="text-base font-semibold">User controls</h3>
-                <p className="text-sm text-slate-400">
-                  Ban, delete, or reset sessions for registered accounts.
+                <h3 className="text-lg font-semibold text-white">User controls</h3>
+                <p className="text-sm text-slate-400 mt-0.5">
+                  Ban, delete, or force logout for registered accounts.{" "}
+                  <button
+                    type="button"
+                    onClick={() => navigate("/admin/users")}
+                    className="text-blue-400 hover:text-blue-300 font-medium underline underline-offset-2"
+                  >
+                    View all users
+                  </button>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={fetchAdminUsers}
                 disabled={usersLoading}
-                className="text-xs font-semibold uppercase tracking-wider text-slate-400 border border-white/[0.08] px-3 py-1.5 rounded-full hover:border-white/20 disabled:opacity-40"
+                className="self-start sm:self-center text-xs font-medium text-slate-400 border border-white/[0.1] px-4 py-2 rounded-lg hover:bg-white/[0.06] hover:border-white/[0.15] disabled:opacity-40 min-h-[40px] flex items-center gap-2 transition-colors"
               >
                 {usersLoading ? "Refreshing…" : "Refresh"}
               </button>
             </div>
 
-            {/* Desktop table view */}
-            <div className="hidden lg:block overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="text-slate-400 text-[11px] uppercase tracking-wider border-b border-white/[0.08]">
-                    <th className="px-4 py-2">User</th>
-                    <th className="px-4 py-2">Type</th>
-                    <th className="px-4 py-2">Status</th>
-                    <th className="px-4 py-2 text-right">Sessions</th>
-                    <th className="px-4 py-2 text-right">Joined</th>
-                    <th className="px-4 py-2 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.04]">
-                  {usersLoading ? (
-                    <tr>
-                      <td
-                        colSpan={6}
-                        className="px-4 py-6 text-center text-slate-500 italic"
-                      >
-                        Loading users…
-                      </td>
-                    </tr>
-                  ) : adminUsers.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={6}
-                        className="px-4 py-6 text-center text-slate-500 italic"
-                      >
-                        No users found.
-                      </td>
-                    </tr>
-                  ) : (
-                    adminUsers.map((user) => (
-                      <tr
-                        key={user.user_id}
-                        className="hover:bg-white/[0.02] transition-colors"
-                      >
-                        <td className="px-4 py-3">
-                          <div className="text-sm font-semibold text-white">
-                            {user.full_name || user.brand_name || "Creator"}
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            {user.email ?? "—"}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${typeBadge(
-                              user.account_type ?? null
-                            )}`}
-                          >
-                            {user.account_type ?? "creator"}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${statusBadge(
-                              user.status ?? null
-                            )}`}
-                          >
-                            {user.status ?? "active"}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-right text-xs text-slate-400">
-                          {user.force_logout_version ?? 0}
-                        </td>
-                        <td className="px-4 py-3 text-right text-xs text-slate-400">
-                          {user.created_at
-                            ? new Date(user.created_at).toLocaleDateString()
-                            : "—"}
-                        </td>
-                        <td className="px-4 py-3 text-right flex flex-wrap items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleBan(user)}
-                            disabled={userActionLoading === user.user_id}
-                            className="px-2 py-1 rounded-full border text-[11px] font-semibold uppercase tracking-wider border-white/10 bg-white/5 text-slate-200 hover:border-white/30 disabled:opacity-40"
-                          >
-                            {user.status === "banned" ? "Unban" : "Ban"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleForceLogout(user.user_id)}
-                            disabled={userActionLoading === user.user_id}
-                            className="px-2 py-1 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold uppercase tracking-wider text-slate-200 hover:border-white/30 disabled:opacity-40"
-                          >
-                            Force logout
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteUser(user)}
-                            disabled={userActionLoading === user.user_id}
-                            className="px-2 py-1 rounded-full border border-red-500/40 bg-red-500/10 text-[11px] font-semibold uppercase tracking-wider text-red-300 hover:bg-red-500/20 disabled:opacity-40"
-                          >
-                            Delete
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile card view */}
-            <div className="lg:hidden space-y-3">
+            {/* User cards - 2 cols mobile, 3 cols desktop */}
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
               {usersLoading ? (
-                <p className="text-center text-slate-500 italic py-6">
+                <p className="col-span-full text-center text-slate-500 italic py-8">
                   Loading users…
                 </p>
               ) : adminUsers.length === 0 ? (
-                <p className="text-center text-slate-500 italic py-6">
+                <p className="col-span-full text-center text-slate-500 italic py-8">
                   No users found.
                 </p>
               ) : (
-                adminUsers.map((user) => (
+                paginatedAdminUsers.map((user) => (
                   <div
                     key={user.user_id}
-                    className="bg-white/[0.02] border border-white/[0.06] rounded-lg p-4 space-y-3"
+                    className="group bg-white/[0.04] border border-white/[0.08] rounded-2xl overflow-hidden hover:border-white/[0.12] hover:bg-white/[0.06] transition-all duration-200"
                   >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-sm font-semibold text-white">
-                          {user.full_name || user.brand_name || "Creator"}
+                    {/* Card body */}
+                    <div className="p-4">
+                      <div className="flex items-start gap-3">
+                        <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500/30 via-indigo-500/20 to-purple-500/30 border border-white/[0.1] flex items-center justify-center flex-shrink-0 shadow-inner">
+                          <span className="text-sm font-bold text-white/90">
+                            {(user.full_name ||
+                              user.brand_name ||
+                              "C")[0].toUpperCase()}
+                          </span>
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {user.email ?? "—"}
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-semibold text-white truncate">
+                            {user.full_name || user.brand_name || "Creator"}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium uppercase tracking-wide border ${typeBadge(
+                                user.account_type ?? null,
+                              )}`}
+                            >
+                              {user.account_type ?? "creator"}
+                            </span>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium uppercase tracking-wide border ${statusBadge(
+                                user.status ?? null,
+                              )}`}
+                            >
+                              {user.status ?? "active"}
+                            </span>
+                          </div>
+                          <p
+                            className="text-xs text-slate-500 truncate mt-1.5"
+                            title={user.email ?? undefined}
+                          >
+                            {user.email ?? "—"}
+                          </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${typeBadge(
-                            user.account_type ?? null
-                          )}`}
-                        >
-                          {user.account_type ?? "creator"}
+                      <div className="flex items-center gap-2 mt-3 pt-3 border-t border-white/[0.06] text-[11px] text-slate-500">
+                        <span title="Session version">
+                          Sess. {user.force_logout_version ?? 0}
                         </span>
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${statusBadge(
-                            user.status ?? null
-                          )}`}
-                        >
-                          {user.status ?? "active"}
+                        <span className="text-white/20">·</span>
+                        <span>
+                          Joined{" "}
+                          {user.created_at
+                            ? new Date(user.created_at).toLocaleDateString(
+                                undefined,
+                                { day: "2-digit", month: "short", year: "2-digit" },
+                              )
+                            : "—"}
                         </span>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between text-xs text-slate-400">
-                      <span>Sessions: {user.force_logout_version ?? 0}</span>
-                      <span>
-                        Joined:{" "}
-                        {user.created_at
-                          ? new Date(user.created_at).toLocaleDateString()
-                          : "—"}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
+
+                    {/* Actions */}
+                    <div className="flex border-t border-white/[0.06] bg-black/[0.2]">
                       <button
                         type="button"
                         onClick={() => handleToggleBan(user)}
                         disabled={userActionLoading === user.user_id}
-                        className="px-3 py-1.5 rounded-full border text-[11px] font-semibold uppercase tracking-wider border-white/10 bg-white/5 text-slate-200 hover:border-white/30 disabled:opacity-40"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium text-slate-400 hover:text-amber-400 hover:bg-white/[0.04] transition-colors disabled:opacity-40"
+                        title={user.status === "banned" ? "Unban user" : "Ban user"}
                       >
+                        <ShieldBan className="w-3.5 h-3.5" />
                         {user.status === "banned" ? "Unban" : "Ban"}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleForceLogout(user.user_id)}
                         disabled={userActionLoading === user.user_id}
-                        className="px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-[11px] font-semibold uppercase tracking-wider text-slate-200 hover:border-white/30 disabled:opacity-40"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium text-slate-400 hover:text-blue-400 hover:bg-white/[0.04] transition-colors disabled:opacity-40"
+                        title="Force logout"
                       >
-                        Force logout
+                        <LogOut className="w-3.5 h-3.5" />
+                        Log out
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteUser(user)}
                         disabled={userActionLoading === user.user_id}
-                        className="px-3 py-1.5 rounded-full border border-red-500/40 bg-red-500/10 text-[11px] font-semibold uppercase tracking-wider text-red-300 hover:bg-red-500/20 disabled:opacity-40"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium text-slate-400 hover:text-red-400 hover:bg-red-500/[0.08] transition-colors disabled:opacity-40"
+                        title="Delete user"
                       >
+                        <Trash2 className="w-3.5 h-3.5" />
                         Delete
                       </button>
                     </div>
@@ -1017,13 +1011,76 @@ export const AdminDashboard: React.FC = () => {
                 ))
               )}
             </div>
+
+            {!usersLoading && adminUsers.length > 0 && userListTotalPages > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-5 mt-2 border-t border-white/[0.06]">
+                <p className="text-sm text-slate-400">
+                  Page {userListCurrentPage + 1} of {userListTotalPages}
+                  <span className="ml-2 text-slate-500">
+                    ({adminUsers.length} user{adminUsers.length !== 1 ? "s" : ""})
+                  </span>
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUserListPage((p) => Math.max(0, p - 1))
+                    }
+                    disabled={userListCurrentPage === 0}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setUserListPage((p) =>
+                        Math.min(userListTotalPages - 1, p + 1),
+                      )
+                    }
+                    disabled={userListCurrentPage >= userListTotalPages - 1}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                  >
+                    Next
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
           </section>
-        </>
+        </div>
       )}
 
-      {activeTab === "contest-review" && <ContestReviewPanel />}
+      {activeTab === "contest-review" && (
+        <div
+          role="tabpanel"
+          id="panel-contest-review"
+          aria-labelledby="tab-contest-review"
+        >
+          <ContestReviewPanel />
+        </div>
+      )}
 
-      {activeTab === "sm-panel-review" && <SMPanelReviewPanel />}
+      {activeTab === "sm-panel-review" && (
+        <div
+          role="tabpanel"
+          id="panel-sm-panel-review"
+          aria-labelledby="tab-sm-panel-review"
+        >
+          <SMPanelReviewPanel />
+        </div>
+      )}
+
+      {activeTab === "requests" && (
+        <div
+          role="tabpanel"
+          id="panel-requests"
+          aria-labelledby="tab-requests"
+        >
+          <AdminRequestsPanel />
+        </div>
+      )}
     </div>
   );
 };

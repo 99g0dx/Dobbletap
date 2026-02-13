@@ -48,6 +48,7 @@ interface WalletProps {
   currency?: Currency;
   bankAccount?: BankAccount;
   onAddBankDetails: () => void;
+  minWithdrawalAmount?: number;
 }
 
 export function Wallet({
@@ -60,6 +61,7 @@ export function Wallet({
   currency,
   bankAccount,
   onAddBankDetails,
+  minWithdrawalAmount,
 }: WalletProps) {
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
 
@@ -146,6 +148,7 @@ export function Wallet({
         bankAccount={bankAccount}
         onWithdraw={onWithdraw}
         onAddBankDetails={onAddBankDetails}
+        minWithdrawalAmount={minWithdrawalAmount}
       />
 
       {/* Balance Cards */}

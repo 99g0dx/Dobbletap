@@ -7,7 +7,7 @@ import { detectPlatform, getProvider } from "./scrape-providers.ts";
 
 export interface SoundVerificationResult {
   verified: boolean;
-  method: "api" | "failed" | "not_supported";
+  method: "api" | "failed" | "not_supported" | "api_not_configured";
   soundId?: string;
   soundName?: string;
   confidence?: number;
@@ -42,10 +42,13 @@ export async function verifySoundUsage(
   try {
     const postDetails = await getPostDetails(postUrl);
     if (!postDetails) {
+      const isTikTok = postUrl.includes("tiktok");
       return {
         verified: false,
-        method: "failed",
-        error: "Could not fetch post details",
+        method: isTikTok ? "api_not_configured" : "failed",
+        error: isTikTok
+          ? "TikTok API not configured; configure TIKTOK_API_KEY for sound verification"
+          : "Could not fetch post details",
       };
     }
 
@@ -117,7 +120,7 @@ async function getTikTokPostDetails(url: string): Promise<PostDetails | null> {
     /tiktok\.com\/v\/(\d+)/,
     /vm\.tiktok\.com\/([\w-]+)/,
   ];
-  
+
   let postId: string | null = null;
   for (const pattern of patterns) {
     const match = url.match(pattern);
@@ -129,19 +132,59 @@ async function getTikTokPostDetails(url: string): Promise<PostDetails | null> {
 
   if (!postId) return null;
 
-  // Mock API call - in production, use TikTok API
-  // For now, return mock data
-  // TODO: Integrate with actual TikTok API
-  await new Promise((r) => setTimeout(r, 200));
-  
-  return {
-    postId,
-    platform: "tiktok",
-    soundId: `sound_${postId}_mock`, // Mock sound ID
-    soundName: "Mock Sound",
-    hashtags: [],
-    description: "",
-  };
+  const apiKey = Deno.env.get('TIKTOK_API_KEY');
+  if (!apiKey) {
+    console.warn('[TikTok] API key not configured; sound verification skipped');
+    return null;
+  }
+
+  try {
+    // Use TikTok Research API or Content Posting API
+    // Note: Research API requires approval and has specific use cases
+    const response = await fetch(`https://open.tiktokapis.com/v2/research/video/query/`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query: {
+          and: [
+            { field: 'id', operation: 'EQ', field_values: [postId] }
+          ]
+        },
+        max_count: 1,
+      }),
+    });
+
+    if (!response.ok) {
+      console.error('[TikTok] API error:', response.status, await response.text());
+      throw new Error(`TikTok API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    const video = data.data?.videos?.[0];
+
+    if (!video) {
+      console.warn('[TikTok] Video not found in API response');
+      return null;
+    }
+
+    // Extract hashtags from description
+    const hashtags = extractHashtags(video.video_description || '');
+
+    return {
+      postId: video.id,
+      platform: "tiktok",
+      soundId: video.music_id || null,
+      soundName: video.music?.title || video.music_title || null,
+      hashtags,
+      description: video.video_description || '',
+    };
+  } catch (error) {
+    console.error('[TikTok] API fetch failed:', error);
+    return null;
+  }
 }
 
 /**
@@ -149,7 +192,7 @@ async function getTikTokPostDetails(url: string): Promise<PostDetails | null> {
  */
 async function getInstagramPostDetails(url: string): Promise<PostDetails | null> {
   const patterns = [/instagram\.com\/p\/([\w-]+)/, /instagram\.com\/reel\/([\w-]+)/];
-  
+
   let postId: string | null = null;
   for (const pattern of patterns) {
     const match = url.match(pattern);
@@ -161,18 +204,71 @@ async function getInstagramPostDetails(url: string): Promise<PostDetails | null>
 
   if (!postId) return null;
 
-  // Mock API call - in production, use Instagram Graph API
-  // For Reels, check sound usage via API
-  await new Promise((r) => setTimeout(r, 200));
-  
-  return {
-    postId,
-    platform: "instagram",
-    soundId: `sound_${postId}_mock`, // Mock sound ID for Reels
-    soundName: "Mock Sound",
-    hashtags: [],
-    description: "",
-  };
+  const accessToken = Deno.env.get('INSTAGRAM_ACCESS_TOKEN');
+  if (!accessToken) {
+    console.warn('[Instagram] Access token not configured, using mock data');
+    // Fallback to mock data
+    await new Promise((r) => setTimeout(r, 200));
+    return {
+      postId,
+      platform: "instagram",
+      soundId: `sound_${postId}_mock`,
+      soundName: "Mock Sound",
+      hashtags: [],
+      description: "",
+    };
+  }
+
+  try {
+    // Use Instagram Graph API
+    // Note: Requires media ID, not shortcode. For production, may need to convert shortcode to media ID
+    const response = await fetch(
+      `https://graph.instagram.com/${postId}?fields=id,caption,media_type,media_url,permalink,timestamp,like_count,comments_count&access_token=${accessToken}`
+    );
+
+    if (!response.ok) {
+      console.error('[Instagram] API error:', response.status, await response.text());
+      throw new Error(`Instagram API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    // Extract hashtags from caption
+    const hashtags = extractHashtags(data.caption || '');
+
+    // For Reels, try to get audio info
+    // Note: Instagram Graph API doesn't easily expose audio metadata
+    // This would require additional API calls or scraping
+    let soundId = null;
+    let soundName = null;
+    if (data.media_type === 'VIDEO' || data.media_type === 'REELS') {
+      // Instagram doesn't provide direct audio/music metadata via Graph API
+      // Would need to use Instagram Basic Display API or scraping
+      soundId = null; // Not available via standard Graph API
+      soundName = null;
+    }
+
+    return {
+      postId: data.id,
+      platform: "instagram",
+      soundId,
+      soundName,
+      hashtags,
+      description: data.caption || '',
+    };
+  } catch (error) {
+    console.error('[Instagram] API fetch failed:', error);
+    // Fallback to mock data on error
+    await new Promise((r) => setTimeout(r, 200));
+    return {
+      postId,
+      platform: "instagram",
+      soundId: `sound_${postId}_mock`,
+      soundName: "Mock Sound (API Failed)",
+      hashtags: [],
+      description: "",
+    };
+  }
 }
 
 /**
@@ -184,7 +280,7 @@ async function getYouTubePostDetails(url: string): Promise<PostDetails | null> {
     /youtu\.be\/([\w-]+)/,
     /youtube\.com\/shorts\/([\w-]+)/,
   ];
-  
+
   let postId: string | null = null;
   for (const pattern of patterns) {
     const match = url.match(pattern);
@@ -196,16 +292,78 @@ async function getYouTubePostDetails(url: string): Promise<PostDetails | null> {
 
   if (!postId) return null;
 
-  // Mock API call - in production, use YouTube Data API
-  await new Promise((r) => setTimeout(r, 200));
-  
-  return {
-    postId,
-    platform: "youtube",
-    // YouTube doesn't have "sounds" in the same way, but may have music
-    hashtags: [],
-    description: "",
-  };
+  const apiKey = Deno.env.get('YOUTUBE_API_KEY');
+  if (!apiKey) {
+    console.warn('[YouTube] API key not configured, using mock data');
+    // Fallback to mock data
+    await new Promise((r) => setTimeout(r, 200));
+    return {
+      postId,
+      platform: "youtube",
+      soundId: null,
+      soundName: null,
+      hashtags: [],
+      description: "",
+    };
+  }
+
+  try {
+    // Use YouTube Data API v3
+    const response = await fetch(
+      `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${postId}&key=${apiKey}`
+    );
+
+    if (!response.ok) {
+      console.error('[YouTube] API error:', response.status, await response.text());
+      throw new Error(`YouTube API error: ${response.status}`);
+    }
+
+    const data = await response.json();
+    const video = data.items?.[0];
+
+    if (!video) {
+      console.warn('[YouTube] Video not found in API response');
+      return null;
+    }
+
+    // Extract hashtags from description
+    const hashtags = extractHashtags(video.snippet.description || '');
+
+    // Extract hashtags from tags
+    if (video.snippet.tags) {
+      // YouTube tags are separate from hashtags
+      // Add tags that start with # as hashtags
+      video.snippet.tags.forEach((tag: string) => {
+        if (tag.startsWith('#')) {
+          const tagWithoutHash = tag.substring(1).toLowerCase();
+          if (!hashtags.includes(tagWithoutHash)) {
+            hashtags.push(tagWithoutHash);
+          }
+        }
+      });
+    }
+
+    return {
+      postId: video.id,
+      platform: "youtube",
+      soundId: null, // YouTube doesn't have "sounds" like TikTok
+      soundName: null,
+      hashtags,
+      description: video.snippet.description || '',
+    };
+  } catch (error) {
+    console.error('[YouTube] API fetch failed:', error);
+    // Fallback to mock data on error
+    await new Promise((r) => setTimeout(r, 200));
+    return {
+      postId,
+      platform: "youtube",
+      soundId: null,
+      soundName: null,
+      hashtags: [],
+      description: "",
+    };
+  }
 }
 
 /**

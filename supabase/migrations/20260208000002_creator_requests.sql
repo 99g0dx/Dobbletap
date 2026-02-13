@@ -113,11 +113,13 @@ CREATE POLICY creator_request_items_update_admin ON creator_request_items
   );
 
 -- Update timestamp trigger
+DROP TRIGGER IF EXISTS update_creator_requests_updated_at ON creator_requests;
 CREATE TRIGGER update_creator_requests_updated_at
   BEFORE UPDATE ON creator_requests
   FOR EACH ROW
   EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_creator_request_items_updated_at ON creator_request_items;
 CREATE TRIGGER update_creator_request_items_updated_at
   BEFORE UPDATE ON creator_request_items
   FOR EACH ROW

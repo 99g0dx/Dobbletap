@@ -101,6 +101,8 @@ export interface Campaign {
   campaignId?: string;
   contestAudience?: "public" | "fans_only";
   postUrl?: string;
+  proofAssetUrl?: string;
+  smVerificationStatus?: string;
   source?: "standalone" | "dttracker";
   sourceCampaignId?: string;
   metrics?: {
@@ -169,4 +171,13 @@ export interface OfferData {
 
 export interface FeedbackData {
   items: string[];
+}
+
+export interface VerificationUpdate {
+  type: 'sm_panel' | 'contest' | 'request';
+  campaignId: string;
+  newStatus: string;
+  campaignStatus?: string;
+  amount?: number;
+  notes?: string;
 }

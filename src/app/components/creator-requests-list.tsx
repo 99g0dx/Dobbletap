@@ -1,8 +1,9 @@
-'use client';
+"use client";
 
-import { useEffect, useState } from 'react';
-import { supabase } from '../../utils/supabase/client';
-import { CreatorRequestModal } from './creator-request-modal';
+import { useEffect, useState } from "react";
+import { supabase } from "../../utils/supabase/client";
+import { CreatorRequestModal } from "./creator-request-modal";
+import { toast } from "sonner";
 
 interface CreatorRequest {
   id: string;
@@ -28,25 +29,44 @@ interface CreatorRequest {
   }[];
 }
 
-export function CreatorRequestsList() {
+interface CreatorRequestsListProps {
+  userId?: string;
+  onRequestsUpdated?: () => void;
+  onPendingCountChange?: (count: number) => void;
+}
+
+export function CreatorRequestsList({
+  userId: _userId,
+  onRequestsUpdated,
+  onPendingCountChange,
+}: CreatorRequestsListProps = {}) {
   const [requests, setRequests] = useState<CreatorRequest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedRequest, setSelectedRequest] = useState<CreatorRequest | null>(null);
-  const [filter, setFilter] = useState<'all' | 'pending' | 'accepted' | 'declined'>('all');
+  const [selectedRequest, setSelectedRequest] = useState<CreatorRequest | null>(
+    null,
+  );
+  const [filter, setFilter] = useState<
+    "all" | "pending" | "accepted" | "declined"
+  >("all");
+  const [seeding, setSeeding] = useState(false);
+  const [seedError, setSeedError] = useState("");
 
   const fetchRequests = async () => {
     try {
       setLoading(true);
 
-      const { data: { user } } = await supabase.auth.getUser();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
       if (!user) {
-        console.error('No authenticated user');
+        console.error("No authenticated user");
         return;
       }
 
       const { data, error } = await supabase
-        .from('creator_requests')
-        .select(`
+        .from("creator_requests")
+        .select(
+          `
           *,
           creator_request_items!inner(
             id,
@@ -55,18 +75,19 @@ export function CreatorRequestsList() {
             response_message,
             responded_at
           )
-        `)
-        .eq('creator_request_items.creator_id', user.id)
-        .order('created_at', { ascending: false });
+        `,
+        )
+        .eq("creator_request_items.creator_id", user.id)
+        .order("created_at", { ascending: false });
 
       if (error) {
-        console.error('Error fetching creator requests:', error);
+        console.error("Error fetching creator requests:", error);
         return;
       }
 
       setRequests(data || []);
     } catch (error) {
-      console.error('Error:', error);
+      console.error("Error:", error);
     } finally {
       setLoading(false);
     }
@@ -76,40 +97,70 @@ export function CreatorRequestsList() {
     fetchRequests();
   }, []);
 
+  const pendingCount = requests.filter(
+    (r) => r.creator_request_items[0]?.status === "pending",
+  ).length;
+
+  useEffect(() => {
+    onPendingCountChange?.(pendingCount);
+  }, [pendingCount, onPendingCountChange]);
+
+  const handleSeedDemo = async () => {
+    setSeedError("");
+    setSeeding(true);
+    try {
+      const { data, error } = await supabase.rpc("seed_demo_requests");
+      if (error) {
+        setSeedError(error.message);
+        toast.error(error.message);
+        return;
+      }
+      const res =
+        (data as { ok?: boolean; error?: string; message?: string }) ?? {};
+      if (res.ok) {
+        toast.success(res.message ?? "Demo requests loaded");
+        await fetchRequests();
+        onRequestsUpdated?.();
+      } else {
+        const errMsg = res.error ?? "Failed to load demo requests";
+        setSeedError(errMsg);
+        toast.error(errMsg);
+      }
+    } finally {
+      setSeeding(false);
+    }
+  };
+
   const filteredRequests = requests.filter((request) => {
-    if (filter === 'all') return true;
+    if (filter === "all") return true;
     return request.creator_request_items[0]?.status === filter;
   });
 
-  const pendingCount = requests.filter(
-    (r) => r.creator_request_items[0]?.status === 'pending'
-  ).length;
-
   const getUrgencyColor = (urgency: string) => {
     switch (urgency.toLowerCase()) {
-      case 'high':
-        return 'bg-red-600/20 text-red-400 border-red-600/30';
-      case 'medium':
-        return 'bg-yellow-600/20 text-yellow-400 border-yellow-600/30';
-      case 'low':
-        return 'bg-green-600/20 text-green-400 border-green-600/30';
+      case "high":
+        return "bg-red-600/20 text-red-400 border-red-600/30";
+      case "medium":
+        return "bg-yellow-600/20 text-yellow-400 border-yellow-600/30";
+      case "low":
+        return "bg-green-600/20 text-green-400 border-green-600/30";
       default:
-        return 'bg-slate-600/20 text-slate-400 border-slate-600/30';
+        return "bg-slate-600/20 text-slate-400 border-slate-600/30";
     }
   };
 
   const getStatusColor = (status: string) => {
     switch (status) {
-      case 'pending':
-        return 'bg-blue-600/20 text-blue-400';
-      case 'accepted':
-        return 'bg-green-600/20 text-green-400';
-      case 'declined':
-        return 'bg-slate-600/20 text-slate-400';
-      case 'expired':
-        return 'bg-red-600/20 text-red-400';
+      case "pending":
+        return "bg-blue-600/20 text-blue-400";
+      case "accepted":
+        return "bg-green-600/20 text-green-400";
+      case "declined":
+        return "bg-slate-600/20 text-slate-400";
+      case "expired":
+        return "bg-red-600/20 text-red-400";
       default:
-        return 'bg-slate-600/20 text-slate-400';
+        return "bg-slate-600/20 text-slate-400";
     }
   };
 
@@ -149,41 +200,41 @@ export function CreatorRequestsList() {
       {/* Filters */}
       <div className="flex gap-2 overflow-x-auto pb-2">
         <button
-          onClick={() => setFilter('all')}
+          onClick={() => setFilter("all")}
           className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-            filter === 'all'
-              ? 'bg-purple-600 text-white'
-              : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+            filter === "all"
+              ? "bg-purple-600 text-white"
+              : "bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]"
           }`}
         >
           All ({requests.length})
         </button>
         <button
-          onClick={() => setFilter('pending')}
+          onClick={() => setFilter("pending")}
           className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-            filter === 'pending'
-              ? 'bg-purple-600 text-white'
-              : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+            filter === "pending"
+              ? "bg-purple-600 text-white"
+              : "bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]"
           }`}
         >
           Pending ({pendingCount})
         </button>
         <button
-          onClick={() => setFilter('accepted')}
+          onClick={() => setFilter("accepted")}
           className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-            filter === 'accepted'
-              ? 'bg-purple-600 text-white'
-              : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+            filter === "accepted"
+              ? "bg-purple-600 text-white"
+              : "bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]"
           }`}
         >
           Accepted
         </button>
         <button
-          onClick={() => setFilter('declined')}
+          onClick={() => setFilter("declined")}
           className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-            filter === 'declined'
-              ? 'bg-purple-600 text-white'
-              : 'bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]'
+            filter === "declined"
+              ? "bg-purple-600 text-white"
+              : "bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]"
           }`}
         >
           Declined
@@ -206,12 +257,31 @@ export function CreatorRequestsList() {
               d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"
             />
           </svg>
-          <h3 className="mt-2 text-sm font-medium text-white">No requests found</h3>
+          <h3 className="mt-2 text-sm font-medium text-white">
+            No requests found
+          </h3>
           <p className="mt-1 text-sm text-slate-400">
-            {filter === 'all'
+            {filter === "all"
               ? "You don't have any campaign requests yet."
               : `No ${filter} requests.`}
           </p>
+          {filter === "all" && (
+            <>
+              {seedError && (
+                <p className="mt-3 text-sm text-red-400 max-w-md mx-auto">
+                  {seedError}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={handleSeedDemo}
+                disabled={seeding}
+                className="mt-4 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-purple-600 text-white rounded-lg text-sm font-semibold hover:bg-purple-500 disabled:opacity-50 transition-colors"
+              >
+                {seeding ? "Loading…" : "Load demo requests"}
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <div className="grid gap-4">
@@ -234,14 +304,14 @@ export function CreatorRequestsList() {
                       </h3>
                       <span
                         className={`px-2 py-1 rounded-full text-xs font-medium border ${getUrgencyColor(
-                          request.urgency
+                          request.urgency,
                         )}`}
                       >
                         {request.urgency} priority
                       </span>
                       <span
                         className={`px-2 py-1 rounded-full text-xs font-medium ${getStatusColor(
-                          item.status
+                          item.status,
                         )}`}
                       >
                         {item.status}
@@ -257,23 +327,24 @@ export function CreatorRequestsList() {
                   <div>
                     <p className="text-xs text-slate-500">Deliverables</p>
                     <p className="text-sm font-medium text-white">
-                      {request.deliverables.length} items • {request.posts_per_creator} posts
+                      {request.deliverables.length} items •{" "}
+                      {request.posts_per_creator} posts
                     </p>
                   </div>
                   <div>
                     <p className="text-xs text-slate-500">Deadline</p>
                     <p
                       className={`text-sm font-medium ${
-                        isUrgent ? 'text-red-400' : 'text-white'
+                        isUrgent ? "text-red-400" : "text-white"
                       }`}
                     >
-                      {new Date(request.deadline).toLocaleDateString()} ({daysRemaining}{' '}
-                      days)
+                      {new Date(request.deadline).toLocaleDateString()} (
+                      {daysRemaining} days)
                     </p>
                   </div>
                 </div>
 
-                {item.status === 'accepted' && item.quoted_amount && (
+                {item.status === "accepted" && item.quoted_amount && (
                   <div className="bg-green-600/10 border border-green-600/20 rounded-lg p-3 mb-4">
                     <p className="text-xs text-green-400 mb-1">Your Quote</p>
                     <p className="text-lg font-bold text-green-300">
@@ -287,7 +358,7 @@ export function CreatorRequestsList() {
                   </div>
                 )}
 
-                {item.status === 'pending' && (
+                {item.status === "pending" && (
                   <div className="flex gap-2">
                     <button
                       onClick={(e) => {
@@ -312,7 +383,8 @@ export function CreatorRequestsList() {
 
                 <div className="mt-4 pt-4 border-t border-white/[0.08]">
                   <p className="text-xs text-slate-500">
-                    Contact: {request.contact_person_name} • {request.contact_person_email}
+                    Contact: {request.contact_person_name} •{" "}
+                    {request.contact_person_email}
                   </p>
                 </div>
               </div>

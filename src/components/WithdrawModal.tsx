@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { useState, useEffect } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
 
-const MIN_WITHDRAWAL_NGN = 1000;
+const DEFAULT_MIN_WITHDRAWAL_NGN = 1000;
 
 interface BankAccount {
   id: string;
@@ -24,6 +24,7 @@ interface WithdrawModalProps {
     opts?: { test?: boolean }
   ) => void | Promise<void>;
   onAddBankDetails: () => void;
+  minWithdrawalAmount?: number;
 }
 
 export function WithdrawModal({
@@ -34,6 +35,7 @@ export function WithdrawModal({
   bankAccount,
   onWithdraw,
   onAddBankDetails,
+  minWithdrawalAmount = DEFAULT_MIN_WITHDRAWAL_NGN,
 }: WithdrawModalProps) {
   const [amount, setAmount] = useState(availableBalance.toString());
   const [note, setNote] = useState("");
@@ -67,9 +69,9 @@ export function WithdrawModal({
       return;
     }
 
-    if (currency === "NGN" && withdrawAmount < MIN_WITHDRAWAL_NGN) {
+    if (currency === "NGN" && withdrawAmount < minWithdrawalAmount) {
       setError(
-        `Minimum withdrawal is ₦${MIN_WITHDRAWAL_NGN.toLocaleString("en-NG")}`
+        `Minimum withdrawal is ₦${minWithdrawalAmount.toLocaleString("en-NG")}`
       );
       return;
     }
@@ -190,7 +192,7 @@ export function WithdrawModal({
                     {currency === "NGN" && (
                       <p className="text-xs text-slate-500 mb-1">
                         Minimum withdrawal: ₦
-                        {MIN_WITHDRAWAL_NGN.toLocaleString("en-NG")}
+                        {minWithdrawalAmount.toLocaleString("en-NG")}
                       </p>
                     )}
                     <div className="relative">

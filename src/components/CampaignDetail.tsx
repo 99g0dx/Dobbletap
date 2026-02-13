@@ -5,20 +5,28 @@ import {
   Upload as UploadIcon,
   Trophy,
   ExternalLink,
+  XCircle,
+  Music,
+  Hash,
+  FileText,
+  Link2,
 } from "lucide-react";
 import type { Campaign, OfferData, FeedbackData } from "../app-types";
 import { OfferPage } from "./OfferPage";
+import { SMPanelOfferPage } from "./SMPanelOfferPage";
+import { ContestOfferPage } from "./ContestOfferPage";
 import { UploadContent } from "./UploadContent";
 import { FeedbackPage } from "./FeedbackPage";
 import { UnderReview } from "./UnderReview";
 import { PostSubmission } from "./PostSubmission";
 import { PaymentStatus } from "./PaymentStatus";
+import { Button } from "./Button";
 import { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import { supabase } from "../utils/supabase/client";
 import { toast } from "sonner";
-import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
 import { Currency, formatCurrency } from "../utils/currency";
+import { useVerificationStatus } from "../hooks/use-verification-status";
 
 interface CampaignDetailProps {
   campaign: Campaign;
@@ -29,6 +37,7 @@ interface CampaignDetailProps {
   onFeedbackUpload: () => void;
   onPostConfirm: () => void;
   onDemoApprove?: () => void;
+  onSmPanelSubmit?: (proofFile: File) => Promise<void>;
   currency?: Currency;
 }
 
@@ -41,6 +50,7 @@ export function CampaignDetail({
   onFeedbackUpload,
   onPostConfirm,
   onDemoApprove,
+  onSmPanelSubmit,
   currency = "NGN",
 }: CampaignDetailProps) {
   // Convert campaign data to offer data format
@@ -74,14 +84,37 @@ export function CampaignDetail({
         ],
   };
 
+  const isContestView = campaign.campaignType === "contest";
+  const isSmPanelView = campaign.campaignType === "sm_panel";
+
   // Define workflow steps
-  const steps = [
+  const defaultSteps = [
     { id: "offered", label: "Offer", status: "offered" },
     { id: "accepted", label: "Upload", status: "accepted" },
     { id: "submitted", label: "Review", status: "submitted" },
     { id: "approved", label: "Post", status: "approved" },
     { id: "posted", label: "Payment", status: "posted" },
   ];
+
+  const smPanelSteps = [
+    { id: "offered", label: "Offer", status: "offered" },
+    { id: "accepted", label: "Task", status: "accepted" },
+    { id: "posted_submitted", label: "Review", status: "posted_submitted" },
+    { id: "verified", label: "Payment", status: "posted_verified" },
+  ];
+
+  const contestSteps = [
+    { id: "offer", label: "Offer", status: "offer" },
+    { id: "submit", label: "Submit", status: "submit" },
+    { id: "review", label: "Review", status: "review" },
+    { id: "payment", label: "Payment", status: "payment" },
+  ];
+
+  const steps = isSmPanelView
+    ? smPanelSteps
+    : isContestView
+      ? contestSteps
+      : defaultSteps;
 
   const currentStepIndex = steps.findIndex((s) => {
     if (s.status === campaign.status) return true;
@@ -90,11 +123,17 @@ export function CampaignDetail({
       ["posted_verified", "paid"].includes(campaign.status)
     )
       return true;
+    if (
+      s.status === "posted_verified" &&
+      ["posted_verified", "paid"].includes(campaign.status)
+    )
+      return true;
     return false;
   });
-  const stepIndex = currentStepIndex >= 0 ? currentStepIndex : steps.length - 1;
 
   const [showReUpload, setShowReUpload] = useState(false);
+  const [smProofFile, setSmProofFile] = useState<File | null>(null);
+  const [smSubmitting, setSmSubmitting] = useState(false);
   const version =
     campaign.status === "needs_revision" && campaign.lastFeedback ? 2 : 1;
   const lastFeedback = campaign.lastFeedback;
@@ -130,6 +169,32 @@ export function CampaignDetail({
       cancelled = true;
     };
   }, [campaign.status, campaign.id]);
+
+  // Get creator ID for real-time verification updates
+  const [creatorId, setCreatorId] = useState<string>('');
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const { data: session } = await supabase.auth.getSession();
+      const userId = session?.session?.user?.id;
+      if (!cancelled && userId) {
+        setCreatorId(userId);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Real-time verification status updates (shows toast notifications)
+  useVerificationStatus({
+    creatorId,
+    onStatusChange: (update) => {
+      console.log('[CampaignDetail] Verification update:', update);
+      // App.tsx handles state updates
+      // This hook just provides immediate toast notifications
+    }
+  });
 
   // Contest: load current user's entry
   const [contestEntry, setContestEntry] = useState<{
@@ -194,9 +259,60 @@ export function CampaignDetail({
     !contestEnded &&
     !contestEntry;
 
+  const contestStepIndex =
+    isContestView && steps === contestSteps
+      ? !contestEntry && canSubmit
+        ? 1
+        : contestEntry?.status === "pending_review" ||
+            contestEntry?.status === "rejected"
+          ? 2
+          : contestEntry?.status === "selected" || (contestEnded && contestEntry)
+            ? 3
+            : 0
+      : -1;
+
+  const stepIndex =
+    contestStepIndex >= 0
+      ? contestStepIndex
+      : currentStepIndex >= 0
+        ? currentStepIndex
+        : steps.length - 1;
+
   const handleSubmitContestEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!campaign.campaignId || !contestPostUrl.trim()) return;
+
+    // Validate URL is provided
+    if (!contestPostUrl || !contestPostUrl.trim()) {
+      toast.error('Please enter your post URL');
+      return;
+    }
+
+    if (!campaign.campaignId) return;
+
+    // Validate platform matches campaign requirement
+    const platform = campaign.contestRules?.platform;
+    if (platform) {
+      const urlLower = contestPostUrl.toLowerCase();
+      if (
+        (platform === 'tiktok' && !urlLower.includes('tiktok.com')) ||
+        (platform === 'instagram' && !urlLower.includes('instagram.com')) ||
+        (platform === 'youtube' && !urlLower.includes('youtube.com') && !urlLower.includes('youtu.be'))
+      ) {
+        toast.error(`Post must be on ${platform}`, {
+          description: 'Please make sure you\'re submitting the correct platform URL'
+        });
+        return;
+      }
+    }
+
+    // Show warning if required sound is mentioned
+    if (campaign.contestRules?.must_use_sound) {
+      const confirmed = window.confirm(
+        'Did you use the required sound in your video?\n\nMake sure your video uses the exact sound specified in the requirements.'
+      );
+      if (!confirmed) return;
+    }
+
     setContestSubmitLoading(true);
     try {
       const { data, error } = await supabase.rpc("submit_contest_entry", {
@@ -261,33 +377,27 @@ export function CampaignDetail({
     }
   };
 
-  const isContestView = campaign.campaignType === "contest";
-  const isSmPanelView = campaign.campaignType === "sm_panel";
-
   return (
     <div className="min-h-screen bg-[#0A0A0A]">
       {/* Header */}
       <div className="sticky top-0 z-50 bg-[#0A0A0A]/95 border-b border-white/[0.06] backdrop-blur-xl">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16">
-            <div className="flex items-center gap-4">
-              <img src={logo} alt="Dobble Tap" className="h-7 w-7" />
-              <button
-                onClick={onBack}
-                className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                Back to Campaigns
-              </button>
-              {campaign.source === "dttracker" && (
-                <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
-                  Managed via DTTracker
-                </span>
-              )}
-            </div>
+          <div className="flex items-center gap-4 h-16">
+            <button
+              onClick={onBack}
+              className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to Campaigns
+            </button>
             <div className="text-sm text-slate-500">
               {campaign.brand} • {campaign.platform}
             </div>
+            {campaign.source === "dttracker" && (
+              <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
+                Managed via DTTracker
+              </span>
+            )}
           </div>
         </div>
         {campaign.source === "dttracker" && (
@@ -300,165 +410,61 @@ export function CampaignDetail({
         )}
       </div>
 
-      {/* Timeline - hide for contest (contest has its own flow) */}
-      {!isContestView && (
-        <div className="border-b border-white/[0.06] bg-[#0D0D0D]/30">
-          <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-            <div className="flex items-center justify-between">
-              {steps.map((step, index) => (
-                <div key={step.id} className="flex items-center flex-1">
-                  <div className="flex flex-col items-center">
-                    <div
-                      className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${
-                        index <= stepIndex
-                          ? "bg-white text-black"
-                          : "bg-white/[0.06] text-slate-500"
-                      }`}
-                    >
-                      {index < stepIndex ? (
-                        <CheckCircle2 className="w-4 h-4" />
-                      ) : (
-                        index + 1
-                      )}
-                    </div>
-                    <div
-                      className={`mt-2 text-xs font-medium ${
-                        index <= stepIndex ? "text-white" : "text-slate-500"
-                      }`}
-                    >
-                      {step.label}
-                    </div>
+      {/* Timeline - same progress bar for requests, contests, and SM panel */}
+      <div className="border-b border-white/[0.06] bg-[#0D0D0D]/30">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div className="flex items-center justify-between">
+            {steps.map((step, index) => (
+              <div key={step.id} className="flex items-center flex-1">
+                <div className="flex flex-col items-center">
+                  <div
+                    className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors ${
+                      index <= stepIndex
+                        ? "bg-white text-black"
+                        : "bg-white/[0.06] text-slate-500"
+                    }`}
+                  >
+                    {index < stepIndex ? (
+                      <CheckCircle2 className="w-4 h-4" />
+                    ) : (
+                      index + 1
+                    )}
                   </div>
-                  {index < steps.length - 1 && (
-                    <div
-                      className={`flex-1 h-px mx-3 ${
-                        index < stepIndex ? "bg-white" : "bg-white/[0.06]"
-                      }`}
-                    />
-                  )}
+                  <div
+                    className={`mt-2 text-xs font-medium ${
+                      index <= stepIndex ? "text-white" : "text-slate-500"
+                    }`}
+                  >
+                    {step.label}
+                  </div>
                 </div>
-              ))}
-            </div>
+                {index < steps.length - 1 && (
+                  <div
+                    className={`flex-1 h-px mx-3 ${
+                      index < stepIndex ? "bg-white" : "bg-white/[0.06]"
+                    }`}
+                  />
+                )}
+              </div>
+            ))}
           </div>
         </div>
-      )}
+      </div>
 
       {/* Content */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {isContestView ? (
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-6"
-          >
-            <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <Trophy className="w-5 h-5 text-amber-400" />
-                <h2 className="text-lg font-semibold text-white">Contest</h2>
-              </div>
-              {campaign.prizePoolTotal != null && (
-                <p className="text-slate-300 mb-2">
-                  Prize pool:{" "}
-                  {formatCurrency(campaign.prizePoolTotal, currency)}
-                </p>
-              )}
-              {campaign.contestEndAt && (
-                <p className="text-slate-400 text-sm mb-4">
-                  Ends:{" "}
-                  {new Date(campaign.contestEndAt).toLocaleDateString(
-                    undefined,
-                    { year: "numeric", month: "long", day: "numeric" }
-                  )}
-                </p>
-              )}
-              {campaign.contestAudience && (
-                <p className="text-slate-400 text-sm mb-4">
-                  Open to:{" "}
-                  {campaign.contestAudience === "fans_only"
-                    ? `${campaign.brand} community only`
-                    : "Everyone"}
-                </p>
-              )}
-              {campaign.contestRules?.tiers &&
-                campaign.contestRules.tiers.length > 0 && (
-                  <div className="mb-4">
-                    <p className="text-slate-300 text-sm font-medium mb-2">
-                      Prize breakdown
-                    </p>
-                    <ul className="space-y-1.5 rounded-lg bg-black/20 p-3 border border-white/[0.04]">
-                      {campaign.contestRules.tiers.map((tier, i) => (
-                        <li
-                          key={i}
-                          className="flex justify-between items-center text-sm"
-                        >
-                          <span className="text-slate-400">
-                            {tier.rankStart === tier.rankEnd
-                              ? `Rank #${tier.rankStart}`
-                              : `Rank #${tier.rankStart}–#${tier.rankEnd}`}
-                          </span>
-                          <span className="text-white font-medium">
-                            {formatCurrency(tier.amountNgn, currency)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              <div className="mb-4 rounded-lg bg-[#0ea5e9]/5 border border-[#0ea5e9]/20 p-4">
-                <p className="text-slate-300 text-sm font-medium mb-2">
-                  How it works
-                </p>
-                <ul className="text-sm text-slate-400 space-y-1.5 list-disc list-inside">
-                  <li>Submit your post URL by the contest end date.</li>
-                  <li>
-                    The brand reviews all entries and selects which are in the
-                    running.
-                  </li>
-                  <li>
-                    Final ranks (and prizes) are assigned by the brand and paid
-                    out after the contest ends.
-                  </li>
-                  <li>
-                    Ranking may be based on engagement, creativity, brand fit,
-                    or other criteria.
-                  </li>
-                </ul>
-                {campaign.contestRules?.selection_criteria?.trim() ? (
-                  <>
-                    <p className="text-sm text-slate-400 mt-2">
-                      See Brief below if the brand has specified.
-                    </p>
-                    <div className="mt-3 pt-3 border-t border-white/[0.06]">
-                      <p className="text-slate-400 text-sm font-medium mb-1">
-                        Brief
-                      </p>
-                      <p className="text-sm text-white">
-                        {campaign.contestRules.selection_criteria.trim()}
-                      </p>
-                    </div>
-                  </>
-                ) : null}
-              </div>
-              {campaign.contestRules?.must_use_sound && (
-                <p className="text-slate-300 text-sm">
-                  Must use official sound.
-                </p>
-              )}
-              {campaign.contestRules?.hashtags_optional !== false && (
-                <p className="text-slate-400 text-sm">Hashtags are optional.</p>
-              )}
-              {campaign.contestRules?.suggested_hashtags?.length ? (
-                <p className="text-slate-400 text-sm">
-                  Suggested:{" "}
-                  {campaign.contestRules.suggested_hashtags.join(" ")}
-                </p>
-              ) : null}
-            </div>
-
+          <>
             {contestEntryLoading ? (
-              <div className="text-slate-400 py-4">Loading your entry…</div>
+              <div className="text-slate-400 py-8 text-center">
+                Loading your entry…
+              </div>
             ) : contestEntry ? (
-              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6"
+              >
                 <h3 className="text-base font-semibold text-white mb-2">
                   Your entry
                 </h3>
@@ -499,73 +505,276 @@ export function CampaignDetail({
                     Payout will be processed by the campaign manager.
                   </p>
                 )}
-              </div>
+              </motion.div>
             ) : canSubmit ? (
-              <form
+              <ContestOfferPage
+                campaign={campaign}
+                postUrl={contestPostUrl}
+                note={contestNote}
+                onPostUrlChange={setContestPostUrl}
+                onNoteChange={setContestNote}
                 onSubmit={handleSubmitContestEntry}
-                className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6 space-y-4"
-              >
-                <h3 className="text-base font-semibold text-white">
-                  Submit your entry
-                </h3>
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">
-                    Post URL *
-                  </label>
-                  <input
-                    type="url"
-                    value={contestPostUrl}
-                    onChange={(e) => setContestPostUrl(e.target.value)}
-                    placeholder="https://tiktok.com/..."
-                    required
-                    className="w-full px-4 py-2.5 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white placeholder-slate-500 focus:border-[#0ea5e9] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-1">
-                    Note (optional)
-                  </label>
-                  <textarea
-                    value={contestNote}
-                    onChange={(e) => setContestNote(e.target.value)}
-                    placeholder="Any note for the campaign manager"
-                    rows={2}
-                    className="w-full px-4 py-2.5 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white placeholder-slate-500 focus:border-[#0ea5e9] focus:outline-none resize-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={contestSubmitLoading}
-                  className="px-4 py-2.5 rounded-lg bg-[#0ea5e9] text-white font-medium hover:bg-[#0ea5e9]/90 disabled:opacity-50"
-                >
-                  {contestSubmitLoading ? "Submitting…" : "Submit entry"}
-                </button>
-              </form>
+                submitting={contestSubmitLoading}
+                currency={currency}
+              />
             ) : contestEnded && !contestEntry ? (
-              <p className="text-slate-400">This contest has ended.</p>
+              <p className="text-slate-400 py-8 text-center">
+                This contest has ended.
+              </p>
             ) : null}
-          </motion.div>
+          </>
         ) : isSmPanelView ? (
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6"
+            className="space-y-6"
           >
-            <h3 className="text-base font-semibold text-white mb-2">
-              SM Panel task
-            </h3>
-            <p className="text-slate-400 text-sm mb-2">
-              Activity:{" "}
-              {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "—"}
-            </p>
-            <p className="text-slate-300 text-sm">
-              {campaign.deliverable || "Complete the task as described."}
-            </p>
-            <p className="text-slate-400 text-sm mt-4">
-              Compensation:{" "}
-              {formatCurrency(campaign.compensation ?? 0, currency)} (from your
-              package tier)
-            </p>
+            {/* Task Info Card (when not on offer page) */}
+            {campaign.status !== "offered" && (
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6">
+                <h3 className="text-base font-semibold text-white mb-2">
+                  SM Panel Task
+                </h3>
+                <p className="text-slate-400 text-sm mb-2">
+                  Activity:{" "}
+                  {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "—"}
+                </p>
+                <p className="text-slate-300 text-sm">
+                  {campaign.deliverable || "Complete the task as described."}
+                </p>
+                <p className="text-slate-400 text-sm mt-4">
+                  Compensation:{" "}
+                  {formatCurrency(campaign.compensation ?? 0, currency)}
+                </p>
+              </div>
+            )}
+
+            {/* SM Panel Task Instructions - shown when accepted */}
+            {campaign.status === "accepted" && (
+              <div className="rounded-xl border border-green-500/20 bg-green-500/5 p-6">
+                <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-green-400" />
+                  Task Instructions
+                </h3>
+                <div className="space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <FileText className="w-4 h-4 mt-0.5 text-green-400 flex-shrink-0" />
+                    <div>
+                      <p className="text-sm text-slate-200 font-medium">Task Type</p>
+                      <p className="text-xs text-slate-300 mt-0.5 capitalize">
+                        {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "Complete the task"}
+                      </p>
+                    </div>
+                  </div>
+                  {campaign.deliverable && (
+                    <div className="flex items-start gap-2.5">
+                      <FileText className="w-4 h-4 mt-0.5 text-green-400 flex-shrink-0" />
+                      <div>
+                        <p className="text-sm text-slate-200 font-medium">Instructions</p>
+                        <p className="text-xs text-slate-300 mt-1 whitespace-pre-wrap">
+                          {campaign.deliverable}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  <div className="mt-4 rounded-lg bg-white/[0.02] border border-white/[0.04] p-3">
+                    <p className="text-xs text-slate-200 font-medium mb-1.5">
+                      <strong>Proof Required:</strong>
+                    </p>
+                    <p className="text-xs text-slate-400">
+                      Upload a screenshot showing you completed the task. For example:
+                    </p>
+                    <ul className="text-xs text-slate-400 mt-1.5 space-y-0.5 list-disc list-inside ml-2">
+                      {campaign.smPanelActivityType === "like" && (
+                        <>
+                          <li>Like button/heart is filled/colored (showing you liked it)</li>
+                          <li>Post is visible in the screenshot</li>
+                          <li>Your account name is visible</li>
+                        </>
+                      )}
+                      {campaign.smPanelActivityType === "comment" && (
+                        <>
+                          <li>Your comment is visible on the post</li>
+                          <li>Your username matches your profile</li>
+                          <li>Comment is appropriate and relevant</li>
+                        </>
+                      )}
+                      {campaign.smPanelActivityType === "share" && (
+                        <>
+                          <li>Share dialog or confirmation is visible</li>
+                          <li>Original post reference is shown</li>
+                          <li>Your account is performing the share</li>
+                        </>
+                      )}
+                      {!["like", "comment", "share"].includes(campaign.smPanelActivityType || "") && (
+                        <li>Clear proof showing the completed {campaign.smPanelActivityType?.replace(/_/g, " ")}</li>
+                      )}
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Offered: premium offer page */}
+            {campaign.status === "offered" && (
+              <SMPanelOfferPage
+                campaign={campaign}
+                onAccept={(amount) => onAccept(amount)}
+                onDecline={onDecline}
+                currency={currency}
+              />
+            )}
+
+            {/* Accepted: Upload proof screenshot - same layout as requests "Submit Your Post" */}
+            {campaign.status === "accepted" && (
+              <div className="max-w-2xl mx-auto">
+                <div className="mb-8 text-center">
+                  <div className="w-16 h-16 bg-emerald-500/10 rounded-2xl flex items-center justify-center mx-auto mb-4">
+                    <UploadIcon className="w-8 h-8 text-emerald-400" />
+                  </div>
+                  <h1 className="text-2xl font-bold text-white mb-2">
+                    Submit Your Proof
+                  </h1>
+                  <p className="text-sm text-slate-400">
+                    Upload a screenshot showing you completed the task.
+                  </p>
+                </div>
+
+                <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6 mb-6">
+                  <label className="block text-sm font-medium text-white mb-3">
+                    Screenshot
+                  </label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) =>
+                      setSmProofFile(e.target.files?.[0] || null)
+                    }
+                    className="w-full px-4 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-white file:text-black file:text-sm file:font-medium hover:file:bg-white/90"
+                  />
+                  <p className="mt-2 text-xs text-slate-500">
+                    Upload a clear screenshot showing the completed task (e.g.
+                    the like, comment, share, or post).
+                  </p>
+                </div>
+
+                <Button
+                  variant="primary"
+                  disabled={!smProofFile || smSubmitting}
+                  onClick={async () => {
+                    if (!smProofFile) {
+                      toast.error('Please select a screenshot to upload', {
+                        description: 'Upload a screenshot showing proof of task completion'
+                      });
+                      return;
+                    }
+
+                    if (!onSmPanelSubmit) return;
+
+                    if (!smProofFile.type.startsWith('image/')) {
+                      toast.error('Please upload an image file', {
+                        description: 'Accepted formats: JPG, PNG, WebP'
+                      });
+                      return;
+                    }
+
+                    const maxSize = 10 * 1024 * 1024; // 10MB
+                    if (smProofFile.size > maxSize) {
+                      toast.error('Image file is too large', {
+                        description: 'Maximum file size is 10MB'
+                      });
+                      return;
+                    }
+
+                    setSmSubmitting(true);
+                    try {
+                      await onSmPanelSubmit(smProofFile);
+                    } finally {
+                      setSmSubmitting(false);
+                    }
+                  }}
+                >
+                  {smSubmitting ? "Uploading…" : "Submit Proof"}
+                </Button>
+              </div>
+            )}
+
+            {/* Submitted: Under review */}
+            {(campaign.status === "posted_submitted" ||
+              campaign.status === "submitted") && (
+              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-5 h-5 text-amber-400" />
+                  <h3 className="text-base font-semibold text-white">
+                    Under Review
+                  </h3>
+                </div>
+                <p className="text-sm text-slate-400">
+                  Your proof has been submitted and is being reviewed.
+                  {campaign.smVerificationStatus === "pending" &&
+                    " Verification is pending."}
+                  {campaign.smVerificationStatus === "needs_review" &&
+                    " An admin will review shortly."}
+                </p>
+                {campaign.proofAssetUrl && (
+                  <div className="mt-3">
+                    <p className="text-xs text-slate-500 mb-2">
+                      Your submitted screenshot:
+                    </p>
+                    <img
+                      src={campaign.proofAssetUrl}
+                      alt="Proof screenshot"
+                      className="max-w-full max-h-48 rounded-lg border border-white/[0.06]"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Verified */}
+            {(campaign.status === "posted_verified" ||
+              campaign.status === "paid" ||
+              campaign.smVerificationStatus === "verified") && (
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-6 space-y-3">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                  <h3 className="text-base font-semibold text-white">
+                    Verified
+                  </h3>
+                </div>
+                <p className="text-sm text-slate-400">
+                  {campaign.status === "paid"
+                    ? `Your task has been verified and ${formatCurrency(
+                        Math.round((campaign.rate ?? campaign.compensation ?? 0) * 0.98),
+                        currency,
+                      )} has been credited to your wallet.`
+                    : "Your task has been verified. Payment will be processed."}
+                </p>
+                {campaign.proofAssetUrl && (
+                  <img
+                    src={campaign.proofAssetUrl}
+                    alt="Proof"
+                    className="max-w-full max-h-32 rounded-lg border border-white/[0.06] mt-2"
+                  />
+                )}
+              </div>
+            )}
+
+            {/* Rejected */}
+            {campaign.smVerificationStatus === "rejected" && (
+              <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-6 space-y-3">
+                <div className="flex items-center gap-2">
+                  <XCircle className="w-5 h-5 text-red-400" />
+                  <h3 className="text-base font-semibold text-white">
+                    Rejected
+                  </h3>
+                </div>
+                <p className="text-sm text-slate-400">
+                  Your proof was not accepted. Please contact support if you
+                  believe this is an error.
+                </p>
+              </div>
+            )}
           </motion.div>
         ) : (
           <motion.div

@@ -15,6 +15,8 @@ export interface PricingInputs {
   turnaround: 'standard' | 'fast' | 'rush';
   niche?: 'beauty' | 'finance' | 'music' | 'food' | 'tech' | 'general';
   creatorPool: 'my_network' | 'all_creators';
+  /** Override platform fee % from Admin Settings; if not set, uses default 15 */
+  platformFeePercent?: number;
 }
 
 export interface PricingBreakdown {
@@ -140,8 +142,9 @@ export function calculatePrice(inputs: PricingInputs): PricingResult {
     urgencyMultiplier * 
     complexityMultiplier;
 
-  // Calculate fees
-  const platformFee = subtotal * (PLATFORM_FEE_PERCENTAGE / 100);
+  // Calculate fees (use Admin Settings override when provided)
+  const feePct = inputs.platformFeePercent ?? PLATFORM_FEE_PERCENTAGE;
+  const platformFee = subtotal * (feePct / 100);
   const handlingFee = inputs.creatorPool === 'all_creators' 
     ? subtotal * (ALL_CREATORS_FEE_PERCENTAGE / 100) 
     : 0;

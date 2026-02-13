@@ -79,23 +79,28 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
     setError("");
     setSaving(true);
     try {
-      const existing = await supabase
+      const { data: existingData } = await supabase
         .from("creator_social_accounts")
         .select("id, platform")
         .eq("creator_id", creatorId);
       const existingPlatforms = new Set(
-        (existing.data ?? []).map((r: any) => r.platform),
+        (existingData ?? []).map((r: any) => r.platform),
       );
 
       for (const [platform, v] of state) {
         const h = v.handle.trim();
         if (!h) {
           if (existingPlatforms.has(platform)) {
-            await supabase
+            const { error: delErr } = await supabase
               .from("creator_social_accounts")
               .delete()
               .eq("creator_id", creatorId)
               .eq("platform", platform);
+            if (delErr) {
+              setError(delErr.message ?? "Failed to remove platform");
+              toast.error(delErr.message ?? "Failed to remove platform");
+              return;
+            }
           }
           continue;
         }
@@ -106,15 +111,25 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
           follower_range: v.follower_range,
           updated_at: new Date().toISOString(),
         };
-        await supabase.from("creator_social_accounts").upsert(row, {
-          onConflict: "creator_id,platform",
-        });
+        const { error: upsertErr } = await supabase
+          .from("creator_social_accounts")
+          .upsert(row, { onConflict: "creator_id,platform" });
+        if (upsertErr) {
+          setError(upsertErr.message ?? "Failed to save");
+          toast.error(upsertErr.message ?? "Failed to save");
+          return;
+        }
       }
-      await supabase
+      const { error: twitterDelErr } = await supabase
         .from("creator_social_accounts")
         .delete()
         .eq("creator_id", creatorId)
         .eq("platform", "twitter");
+      if (twitterDelErr) {
+        setError(twitterDelErr.message ?? "Failed to save");
+        toast.error(twitterDelErr.message ?? "Failed to save");
+        return;
+      }
       toast.success("Social accounts saved");
       onSave();
       // Sync creator data to DTTracker (fire-and-forget)

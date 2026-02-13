@@ -4,12 +4,30 @@ import {
   LayoutDashboard,
   Menu,
   X,
-  Monitor,
   LogOut,
   ChevronLeft,
   Shield,
+  Megaphone,
+  UserPlus,
+  BarChart3,
+  Settings,
+  ExternalLink,
+  Wallet,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
+
+interface NavItemData {
+  id: string;
+  label: string;
+  icon: React.ElementType;
+  path: string;
+}
+
+interface NavGroup {
+  label: string;
+  items: NavItemData[];
+}
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -18,6 +36,60 @@ interface AdminLayoutProps {
   adminEmail?: string;
   onLogout?: () => void;
 }
+
+const navGroups: NavGroup[] = [
+  {
+    label: "Main",
+    items: [
+      {
+        id: "dashboard",
+        label: "Dashboard",
+        icon: LayoutDashboard,
+        path: "/admin",
+      },
+      { id: "users", label: "Users", icon: Users, path: "/admin/users" },
+      {
+        id: "campaigns",
+        label: "Campaigns",
+        icon: Megaphone,
+        path: "/admin/campaigns",
+      },
+      {
+        id: "referrals",
+        label: "Referrals",
+        icon: UserPlus,
+        path: "/admin/referrals",
+      },
+      {
+        id: "withdrawals",
+        label: "Withdrawals",
+        icon: Wallet,
+        path: "/admin/withdrawals",
+      },
+    ],
+  },
+  {
+    label: "Insights",
+    items: [
+      {
+        id: "analytics",
+        label: "Analytics",
+        icon: BarChart3,
+        path: "/admin/analytics",
+      },
+    ],
+  },
+];
+
+const bottomItems: NavItemData[] = [
+  {
+    id: "settings",
+    label: "Settings",
+    icon: Settings,
+    path: "/admin/settings",
+  },
+  { id: "creator", label: "Creator App", icon: ExternalLink, path: "/app" },
+];
 
 export const AdminLayout: React.FC<AdminLayoutProps> = ({
   children,
@@ -46,26 +118,22 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     return () => window.removeEventListener("resize", checkMobile);
   }, []);
 
-  const menuItems = [
-    {
-      id: "dashboard",
-      label: "Dashboard",
-      icon: LayoutDashboard,
-      path: "/admin",
-    },
-    { id: "users", label: "Users", icon: Users, path: "/admin/users" },
-  ];
-
   const isExpanded = isSidebarOpen || isMobile;
+  const collapsed = !isSidebarOpen && !isMobile;
+
+  const isItemActive = (path: string) => {
+    if (path === "/admin") return currentPath === "/admin";
+    return currentPath.startsWith(path);
+  };
 
   const NavItem = ({
     item,
-    collapsed = false,
+    isCollapsed = false,
   }: {
-    item: (typeof menuItems)[0];
-    collapsed?: boolean;
+    item: NavItemData;
+    isCollapsed?: boolean;
   }) => {
-    const isActive = currentPath === item.path;
+    const isActive = isItemActive(item.path);
     const Icon = item.icon;
 
     return (
@@ -75,11 +143,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           if (isMobile) setIsMobileOpen(false);
         }}
         whileTap={{ scale: 0.98 }}
-        className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl transition-all duration-200 group relative ${
-          isActive
-            ? "bg-white/[0.08] text-white"
-            : "text-slate-500 hover:text-slate-200 hover:bg-white/[0.04]"
-        } ${collapsed ? "justify-center px-0" : ""}`}
+        title={isCollapsed ? item.label : undefined}
+        className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg transition-colors duration-200 relative ${
+          isActive ? "text-white" : "text-zinc-500 hover:text-zinc-300"
+        } ${isCollapsed ? "justify-center px-0" : ""}`}
       >
         {isActive && (
           <motion.div
@@ -88,19 +155,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
             transition={{ type: "spring", stiffness: 500, damping: 30 }}
           />
         )}
-        <div
-          className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${
-            isActive
-              ? "bg-blue-500/15 text-blue-400"
-              : "bg-white/[0.04] text-slate-500 group-hover:text-slate-300 group-hover:bg-white/[0.06]"
-          }`}
-        >
-          <Icon size={18} />
-        </div>
-        {!collapsed && (
+        <Icon size={18} className="flex-shrink-0" />
+        {!isCollapsed && (
           <span
-            className={`text-[13px] whitespace-nowrap ${
-              isActive ? "font-semibold" : "font-medium"
+            className={`text-sm whitespace-nowrap ${
+              isActive ? "font-medium" : "font-normal"
             }`}
           >
             {item.label}
@@ -113,8 +172,19 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const displayName = adminEmail?.split("@")[0] || "Admin";
   const initial = displayName[0]?.toUpperCase() || "A";
 
+  const getPageTitle = (path: string): string => {
+    if (path === "/admin" || path === "/admin/") return "Dashboard";
+    if (path.startsWith("/admin/users")) return "Users";
+    if (path.startsWith("/admin/withdrawals")) return "Withdrawals";
+    if (path.startsWith("/admin/analytics")) return "Analytics";
+    if (path.startsWith("/admin/referrals")) return "Referrals";
+    if (path.startsWith("/admin/campaigns")) return "Campaigns";
+    if (path.startsWith("/admin/settings")) return "Settings";
+    return "Admin";
+  };
+
   return (
-    <div className="flex h-screen bg-[#050505] text-white overflow-hidden font-sans">
+    <div className="flex h-screen bg-black text-white overflow-hidden font-sans">
       {/* Mobile Backdrop */}
       <AnimatePresence>
         {isMobileOpen && (
@@ -129,7 +199,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Sidebar */}
+      {/* Sidebar - always fixed so it fills full viewport height */}
       <motion.aside
         initial={false}
         animate={{
@@ -137,29 +207,27 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
           x: isMobile ? (isMobileOpen ? 0 : -300) : 0,
         }}
         transition={{ duration: 0.15, ease: "easeOut" }}
-        className="fixed lg:relative inset-y-0 left-0 bg-[#0A0A0A] border-r border-white/[0.08] flex flex-col z-[110]"
+        style={{ backgroundColor: "#000000" }}
+        className="fixed inset-y-0 left-0 h-full min-h-screen border-r border-white/[0.08] flex flex-col z-[110]"
       >
         {/* Header */}
-        <div className="h-[72px] flex items-center px-5 border-b border-white/[0.06] flex-shrink-0 justify-between">
+        <div className="h-16 flex items-center px-5 border-b border-white/[0.06] flex-shrink-0 justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 bg-gradient-to-br from-blue-500 to-blue-700 rounded-xl flex items-center justify-center flex-shrink-0 shadow-lg shadow-blue-600/20">
-              <span className="font-bold text-white text-xs">DT</span>
-            </div>
+            <img
+              src={logo}
+              alt="Dttracker"
+              className="w-8 h-8 rounded-lg flex-shrink-0"
+            />
             {isExpanded && (
-              <div className="flex flex-col">
-                <span className="font-bold text-[15px] tracking-tight whitespace-nowrap text-white/90">
-                  Admin Console
-                </span>
-                <span className="text-[10px] text-slate-500 font-medium tracking-wide uppercase">
-                  Dobble Tap
-                </span>
-              </div>
+              <span className="font-semibold text-sm tracking-tight whitespace-nowrap text-white">
+                Admin Console
+              </span>
             )}
           </div>
           {isMobile && (
             <button
               onClick={() => setIsMobileOpen(false)}
-              className="p-2 text-slate-500 hover:text-white transition-colors rounded-lg hover:bg-white/5"
+              className="p-2 text-zinc-500 hover:text-white transition-colors rounded-lg hover:bg-white/5"
             >
               <X size={18} />
             </button>
@@ -167,48 +235,40 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 px-3 pt-6 pb-4 overflow-y-auto no-scrollbar">
-          {isExpanded && (
-            <p className="px-3.5 mb-3 text-[10px] font-semibold uppercase tracking-widest text-slate-600">
-              Navigation
-            </p>
-          )}
+        <nav className="flex-1 px-3 pt-4 pb-4 overflow-y-auto no-scrollbar">
+          {navGroups.map((group, groupIndex) => (
+            <div key={group.label} className={groupIndex > 0 ? "mt-8" : ""}>
+              {isExpanded ? (
+                <p className="px-3.5 mb-2.5 text-[11px] font-medium uppercase tracking-wider text-zinc-600">
+                  {group.label}
+                </p>
+              ) : (
+                groupIndex > 0 && (
+                  <div className="mt-4 mb-3 mx-3 border-t border-white/[0.06]" />
+                )
+              )}
+              <div className="space-y-1.5">
+                {group.items.map((item) => (
+                  <NavItem key={item.id} item={item} isCollapsed={collapsed} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </nav>
 
-          <div className="space-y-1">
-            {menuItems.map((item) => (
-              <NavItem
-                key={item.id}
-                item={item}
-                collapsed={!isSidebarOpen && !isMobile}
-              />
+        {/* Bottom Nav Items */}
+        <div className="flex-shrink-0 px-3 pb-2 border-t border-white/[0.06] pt-3">
+          <div className="space-y-1.5">
+            {bottomItems.map((item) => (
+              <NavItem key={item.id} item={item} isCollapsed={collapsed} />
             ))}
           </div>
-
-          {isExpanded ? (
-            <p className="px-3.5 mt-8 mb-3 text-[10px] font-semibold uppercase tracking-widest text-slate-600">
-              Quick Links
-            </p>
-          ) : (
-            <div className="mt-6 mb-2 mx-3 border-t border-white/[0.06]" />
-          )}
-
-          <div className="space-y-1">
-            <NavItem
-              item={{
-                id: "creator",
-                label: "Creator App",
-                icon: Monitor,
-                path: "/app",
-              }}
-              collapsed={!isSidebarOpen && !isMobile}
-            />
-          </div>
-        </nav>
+        </div>
 
         {/* Admin Profile Section */}
         <div className="flex-shrink-0 border-t border-white/[0.06] p-3">
           {isExpanded ? (
-            <div className="rounded-xl bg-white/[0.03] p-3">
+            <div className="px-1 py-1">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500/20 to-purple-500/20 border border-white/[0.08] flex items-center justify-center flex-shrink-0">
                   <span className="text-xs font-bold text-blue-400">
@@ -221,7 +281,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                   </p>
                   <div className="flex items-center gap-1.5">
                     <Shield size={10} className="text-blue-400 flex-shrink-0" />
-                    <span className="text-[10px] text-slate-500 font-medium">
+                    <span className="text-[10px] text-zinc-500 font-medium">
                       Administrator
                     </span>
                   </div>
@@ -229,7 +289,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
                 {onLogout && (
                   <button
                     onClick={onLogout}
-                    className="p-2 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-all duration-200"
+                    className="p-2 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-red-500/10 transition-all duration-200"
                     title="Sign out"
                     aria-label="Sign out"
                   >
@@ -248,7 +308,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               {onLogout && (
                 <button
                   onClick={onLogout}
-                  className="p-1.5 rounded-lg text-slate-600 hover:text-red-400 hover:bg-red-500/10 transition-all duration-200"
+                  className="p-1.5 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition-all duration-200"
                   title="Sign out"
                   aria-label="Sign out"
                 >
@@ -260,21 +320,28 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </div>
       </motion.aside>
 
+      {/* Spacer so main content is not hidden behind fixed sidebar */}
+      <motion.div
+        initial={false}
+        animate={{
+          width: isMobile ? (isMobileOpen ? 300 : 0) : isSidebarOpen ? 260 : 80,
+        }}
+        transition={{ duration: 0.15, ease: "easeOut" }}
+        className="flex-shrink-0"
+        aria-hidden
+      />
+
       {/* Content Area */}
-      <main className="flex-1 flex flex-col min-w-0 bg-[#050505]">
-        <header className="h-[72px] flex items-center px-6 border-b border-white/[0.06] bg-[#0A0A0A]/50 backdrop-blur-sm flex-shrink-0 z-50">
+      <main className="flex-1 flex flex-col min-w-0 bg-black min-h-screen">
+        <header className="h-16 flex items-center gap-2 px-4 sm:px-6 border-b border-white/[0.06] bg-black flex-shrink-0">
           <button
             type="button"
             onClick={() => {
               if (isMobile) setIsMobileOpen((prev) => !prev);
               else setIsSidebarOpen((prev) => !prev);
             }}
-            aria-label={
-              isMobileOpen || (!isSidebarOpen && !isMobile)
-                ? "Close menu"
-                : "Open menu"
-            }
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-all"
+            aria-label={isSidebarOpen ? "Collapse menu" : "Open menu"}
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-all flex-shrink-0"
           >
             {isMobile ? (
               <Menu size={20} />
@@ -284,6 +351,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               <Menu size={20} />
             )}
           </button>
+          {isMobile && (
+            <span className="text-sm font-medium text-white truncate min-w-0 flex-1">
+              {getPageTitle(currentPath)}
+            </span>
+          )}
         </header>
 
         <div className="flex-1 overflow-y-auto no-scrollbar">

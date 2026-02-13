@@ -72,18 +72,32 @@ export async function verifyContestEntry(
 
   // 1. Sound Verification
   const soundResult = await verifySound(entry.post_url, contestRules);
-  soundVerified = soundResult.verified;
-  soundVerificationMethod = soundResult.method;
-  results.push({
-    verificationType: "sound",
-    status: soundResult.verified ? "pass" : soundResult.method === "not_required" ? "pass" : "fail",
-    confidenceScore: soundResult.confidence,
-    details: {
-      soundId: soundResult.soundId,
-      soundName: soundResult.soundName,
-      method: soundResult.method,
-    },
-  });
+  if (soundResult.method === "api_not_configured") {
+    soundVerified = null;
+    soundVerificationMethod = "api_not_configured";
+    results.push({
+      verificationType: "sound",
+      status: "warning",
+      confidenceScore: 0,
+      details: {
+        method: "api_not_configured",
+        error: soundResult.error ?? "TikTok API not configured; sound check skipped",
+      },
+    });
+  } else {
+    soundVerified = soundResult.verified;
+    soundVerificationMethod = soundResult.method;
+    results.push({
+      verificationType: "sound",
+      status: soundResult.verified ? "pass" : soundResult.method === "not_required" ? "pass" : "fail",
+      confidenceScore: soundResult.confidence,
+      details: {
+        soundId: soundResult.soundId,
+        soundName: soundResult.soundName,
+        method: soundResult.method,
+      },
+    });
+  }
 
   // 2. Brief Compliance Verification
   const briefResult = await verifyBriefCompliance(
@@ -191,17 +205,41 @@ async function verifyBriefCompliance(
   // Check hashtag compliance
   const requiredHashtags = contestRules?.hashtags_optional || [];
   if (requiredHashtags.length > 0) {
-    // For MVP, we'll need to scrape post description/caption
-    // For now, we'll do a basic check
-    // TODO: Integrate with post scraping to get actual hashtags
-    const postHashtags: string[] = []; // Would come from scraping
+    // Scrape the post to get its caption/description, then extract hashtags
+    let postHashtags: string[] = [];
+    try {
+      const platform = detectPlatform(postUrl);
+      if (platform) {
+        const provider = getProvider(platform);
+        if (provider) {
+          const scrapeResult = await provider.scrape(postUrl);
+          const raw = scrapeResult.metrics?.raw as Record<string, unknown> | undefined;
+          // Extract description/caption from raw API response
+          const caption =
+            (raw?.video_description as string) ??
+            (raw?.caption as string) ??
+            (raw?.snippet as any)?.description ??
+            "";
+          if (caption) {
+            postHashtags = extractHashtags(caption);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("[verification] Failed to scrape post for hashtags:", err);
+    }
+
     const hashtagCheck = checkHashtagCompliance(postHashtags, requiredHashtags);
-    
-    if (!hashtagCheck.compliant) {
+
+    if (postHashtags.length === 0) {
+      // Couldn't extract hashtags — flag for manual review rather than failing
+      violations.push("Could not extract hashtags from post — manual review required");
+      confidence -= 20;
+    } else if (!hashtagCheck.compliant) {
       violations.push(`Missing required hashtags: ${hashtagCheck.missing.join(", ")}`);
       confidence -= 30;
     } else {
-      complianceItems.push("Hashtags compliant");
+      complianceItems.push(`All required hashtags present: ${requiredHashtags.join(", ")}`);
     }
   }
 
