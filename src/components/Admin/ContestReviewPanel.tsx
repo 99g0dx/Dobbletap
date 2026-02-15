@@ -82,18 +82,102 @@ export const ContestReviewPanel: React.FC = () => {
     dir: "desc",
   });
   const [selectedEntries, setSelectedEntries] = useState<Set<string>>(
-    new Set()
+    new Set(),
   );
   const [reviewingEntry, setReviewingEntry] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [campaignSourceId, setCampaignSourceId] = useState<string | null>(null);
+  const [dttrackerLinkLoading, setDttrackerLinkLoading] = useState(false);
+  const [dttrackerLinkSaving, setDttrackerLinkSaving] = useState(false);
+  const [dttrackerInputValue, setDttrackerInputValue] = useState("");
+  const [dttrackerConfigured, setDttrackerConfigured] = useState<
+    boolean | null
+  >(null);
+  const [resyncLoading, setResyncLoading] = useState(false);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const getValidToken = async (): Promise<string | null> => {
+    const { error } = await supabase.auth.getUser();
+    if (error) await supabase.auth.refreshSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    return session?.access_token ?? null;
+  };
+
+  // Fetch campaign DTTracker link status when a campaign is selected
+  useEffect(() => {
+    if (!selectedCampaign?.id) {
+      setCampaignSourceId(null);
+      setDttrackerInputValue("");
+      return;
+    }
+    let cancelled = false;
+    setDttrackerLinkLoading(true);
+    (async () => {
+      try {
+        const token = await getValidToken();
+        if (!token || cancelled) return;
+        const res = await fetch(
+          `${ADMIN_FUNCTION_BASE}/admin/campaigns/${selectedCampaign.id}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              apikey: ADMIN_ANON_KEY,
+            },
+          },
+        );
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && json?.source_campaign_id) {
+          setCampaignSourceId(json.source_campaign_id);
+          setDttrackerInputValue(json.source_campaign_id);
+        } else if (!cancelled) {
+          setCampaignSourceId(null);
+          setDttrackerInputValue("");
+        }
+      } catch {
+        if (!cancelled) setCampaignSourceId(null);
+      } finally {
+        if (!cancelled) setDttrackerLinkLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCampaign?.id]);
+
+  // Fetch DTTracker API config status on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getValidToken();
+        if (!token || cancelled) return;
+        const res = await fetch(`${ADMIN_FUNCTION_BASE}/admin/api-status`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: ADMIN_ANON_KEY,
+          },
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok) {
+          setDttrackerConfigured(!!json.dttracker);
+        }
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const fetchEntries = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session?.access_token) {
+      const token = await getValidToken();
+      if (!token) {
         toast.error("Not authenticated");
         return;
       }
@@ -130,16 +214,21 @@ export const ContestReviewPanel: React.FC = () => {
         `${ADMIN_FUNCTION_BASE}/admin/contest-entries?${params.toString()}`,
         {
           headers: {
-            Authorization: `Bearer ${data.session.access_token}`,
+            Authorization: `Bearer ${token}`,
             apikey: ADMIN_ANON_KEY,
             "Content-Type": "application/json",
           },
-        }
+        },
       );
 
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(result.error || "Failed to fetch entries");
+        const serverError = result?.error || "Failed to fetch entries";
+        const message =
+          response.status === 401
+            ? "Unauthorized. Ensure your account has Admin role (set profiles.role = 'admin' for your user in Supabase Table Editor)."
+            : serverError;
+        throw new Error(message);
       }
 
       const formattedEntries: ContestEntry[] = (result.entries || []).map(
@@ -179,13 +268,16 @@ export const ContestReviewPanel: React.FC = () => {
             creator_name: creator?.display_name || "Creator",
             creator_email: profile?.email,
           };
-        }
+        },
       );
 
       setEntries(formattedEntries);
     } catch (error) {
       console.error("Failed to fetch contest entries:", error);
-      const message = error instanceof Error ? error.message : "Failed to load contest entries";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to load contest entries";
       toast.error(message);
       setEntries([]);
     } finally {
@@ -207,12 +299,12 @@ export const ContestReviewPanel: React.FC = () => {
   const handleReview = async (
     entryId: string,
     status: "approved" | "rejected",
-    notes?: string
+    notes?: string,
   ) => {
     setUpdating(true);
     try {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session?.access_token) {
+      const token = await getValidToken();
+      if (!token) {
         toast.error("Not authenticated");
         return;
       }
@@ -222,12 +314,12 @@ export const ContestReviewPanel: React.FC = () => {
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${data.session.access_token}`,
+            Authorization: `Bearer ${token}`,
             apikey: ADMIN_ANON_KEY,
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ status, notes }),
-        }
+        },
       );
 
       const result = await response.json();
@@ -236,12 +328,26 @@ export const ContestReviewPanel: React.FC = () => {
       }
 
       toast.success(`Entry ${status === "approved" ? "approved" : "rejected"}`);
+      if (result.syncedToDTTracker === true && status === "approved") {
+        toast.success("Synced to DTTracker. Link should appear on the contest.");
+      }
+      if (result.syncedToDTTracker === false && result.syncError && status === "approved") {
+        const err = result.syncError as string;
+        console.warn("[DTTracker sync] Approval sync failed:", err);
+        const friendly = err.includes("404") || /not found/i.test(err)
+          ? "DTTracker couldn't find this contest/activation. Check that the activation ID is correct in DTTracker."
+          : "Sync to DTTracker failed. Check activation ID and DTTracker.";
+        toast.warning(`Approved. ${friendly}`, { duration: 5000 });
+      }
+      if (result.warnings?.length) {
+        result.warnings.forEach((w: string) => toast.warning(w));
+      }
       fetchEntries();
       setReviewingEntry(null);
     } catch (error) {
       console.error("Review error:", error);
       toast.error(
-        error instanceof Error ? error.message : "Failed to update entry"
+        error instanceof Error ? error.message : "Failed to update entry",
       );
     } finally {
       setUpdating(false);
@@ -257,18 +363,110 @@ export const ContestReviewPanel: React.FC = () => {
     setUpdating(true);
     try {
       const promises = Array.from(selectedEntries).map((entryId) =>
-        handleReview(entryId, action)
+        handleReview(entryId, action),
       );
       await Promise.all(promises);
       setSelectedEntries(new Set());
       toast.success(
-        `Bulk ${action === "approved" ? "approval" : "rejection"} completed`
+        `Bulk ${action === "approved" ? "approval" : "rejection"} completed`,
       );
     } catch (error) {
       console.error("Bulk action error:", error);
       toast.error("Some entries failed to update");
     } finally {
       setUpdating(false);
+    }
+  };
+
+  const handleLinkDttracker = async () => {
+    const id = dttrackerInputValue.trim();
+    if (!id || !selectedCampaign?.id) {
+      toast.error("Enter DTTracker activation/campaign ID");
+      return;
+    }
+    setDttrackerLinkSaving(true);
+    try {
+      const token = await getValidToken();
+      if (!token) {
+        toast.error("Not authenticated");
+        return;
+      }
+      const res = await fetch(
+        `${ADMIN_FUNCTION_BASE}/admin/campaigns/${selectedCampaign.id}/link-dttracker`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: ADMIN_ANON_KEY,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ source_campaign_id: id }),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to link");
+      }
+      setCampaignSourceId(id);
+      toast.success(
+        "Campaign linked to DTTracker. Approved entries will sync.",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to link");
+    } finally {
+      setDttrackerLinkSaving(false);
+    }
+  };
+
+  const handleResyncToDttracker = async () => {
+    if (!selectedCampaign?.id || !campaignSourceId) return;
+    setResyncLoading(true);
+    try {
+      const token = await getValidToken();
+      if (!token) {
+        toast.error("Not authenticated");
+        return;
+      }
+      const res = await fetch(
+        `${ADMIN_FUNCTION_BASE}/admin/resync-contest-entries`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: ADMIN_ANON_KEY,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ campaign_id: selectedCampaign.id }),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || "Resync failed");
+      }
+      const ok = (json as { ok?: boolean }).ok;
+      const results = (json as { results?: { entryId: string; success: boolean; error?: string }[] }).results ?? [];
+      const succeeded = results.filter((r) => r.success).length;
+      const failed = results.filter((r) => !r.success).length;
+      if (ok && failed === 0) {
+        toast.success(`Resynced ${succeeded} entries to DTTracker (post URLs sent).`);
+      } else if (succeeded > 0) {
+        toast.warning(`Resynced ${succeeded} entries; ${failed} failed. Check DTTracker link.`);
+      } else {
+        const failedResults = results.filter((r) => !r.success);
+        if (failedResults.length) {
+          console.warn("[DTTracker resync] Failed entries:", failedResults);
+        }
+        toast.warning(
+          failed > 0
+            ? `Resync had failures (${failed} entries). Check activation ID and DTTracker. See console for details.`
+            : "Resync failed. Check activation ID and DTTracker."
+        );
+      }
+    } catch (err) {
+      console.warn("[DTTracker resync] Error:", err);
+      toast.warning(err instanceof Error ? err.message : "Resync failed. Check DTTracker.");
+    } finally {
+      setResyncLoading(false);
     }
   };
 
@@ -320,6 +518,7 @@ export const ContestReviewPanel: React.FC = () => {
               setSelectedCampaign(null);
               setEntries([]);
               setSelectedEntries(new Set());
+              setCampaignSourceId(null);
             }}
             className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors mb-2"
           >
@@ -374,6 +573,64 @@ export const ContestReviewPanel: React.FC = () => {
         </div>
       </div>
 
+      {/* DTTracker link: required for approved entries to appear in DTTracker */}
+      <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+        {dttrackerLinkLoading ? (
+          <p className="text-sm text-slate-400">Loading link status…</p>
+        ) : campaignSourceId ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm text-slate-300">
+              <span className="font-medium text-emerald-400">
+                Linked to DTTracker
+              </span>{" "}
+              (activation ID:{" "}
+              <code className="text-slate-400">{campaignSourceId}</code>).
+              Approved entries will sync to this contest.
+            </p>
+            <button
+              type="button"
+              onClick={handleResyncToDttracker}
+              disabled={resyncLoading}
+              className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/20 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 disabled:pointer-events-none"
+            >
+              {resyncLoading ? "Resyncing…" : "Resync entries (send post URLs to DTTracker)"}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {dttrackerConfigured === false && (
+              <div className="p-2 rounded-lg bg-red-500/10 border border-red-500/20">
+                <p className="text-xs text-red-400">
+                  DTTracker API is not configured on the server. Set
+                  DTTRACKER_API_URL and DTTRACKER_API_KEY before linking.
+                </p>
+              </div>
+            )}
+            <p className="text-sm text-amber-400/90">
+              Not linked to DTTracker. Link this contest so approved entries
+              appear in DTTracker.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={dttrackerInputValue}
+                onChange={(e) => setDttrackerInputValue(e.target.value)}
+                placeholder="DTTracker activation / campaign ID"
+                className="min-w-[200px] flex-1 max-w-xs px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder:text-slate-500 focus:border-[#0ea5e9] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleLinkDttracker}
+                disabled={dttrackerLinkSaving || !dttrackerInputValue.trim()}
+                className="px-4 py-2 rounded-lg bg-[#0ea5e9]/20 text-[#0ea5e9] text-sm font-medium hover:bg-[#0ea5e9]/30 disabled:opacity-50 disabled:pointer-events-none"
+              >
+                {dttrackerLinkSaving ? "Linking…" : "Link to DTTracker"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
       <AnimatePresence>
         {showFilters && (
           <motion.div
@@ -393,7 +650,7 @@ export const ContestReviewPanel: React.FC = () => {
                   onChange={(e) => {
                     const values = Array.from(
                       e.target.selectedOptions,
-                      (opt) => opt.value
+                      (opt) => opt.value,
                     );
                     setFilters({ ...filters, verification_status: values });
                   }}
@@ -573,7 +830,7 @@ export const ContestReviewPanel: React.FC = () => {
                     </div>
                     <span
                       className={`px-2 py-0.5 rounded text-xs font-medium border ${getStatusBadge(
-                        entry.verification_status
+                        entry.verification_status,
                       )}`}
                     >
                       {entry.verification_status?.replace(/_/g, " ") ||
@@ -601,8 +858,8 @@ export const ContestReviewPanel: React.FC = () => {
                           entry.brief_compliance_status === "compliant"
                             ? "bg-emerald-500/10 text-emerald-400"
                             : entry.brief_compliance_status === "non_compliant"
-                            ? "bg-red-500/10 text-red-400"
-                            : "bg-amber-500/10 text-amber-400"
+                              ? "bg-red-500/10 text-red-400"
+                              : "bg-amber-500/10 text-amber-400"
                         }`}
                       >
                         Brief:{" "}

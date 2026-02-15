@@ -28,6 +28,12 @@ import { toast } from "sonner";
 import { Currency, formatCurrency } from "../utils/currency";
 import { useVerificationStatus } from "../hooks/use-verification-status";
 
+/** Creator social accounts (platform + handle) for platform-handle checks. */
+export interface CreatorSocialForCampaign {
+  platform: string;
+  handle?: string;
+}
+
 interface CampaignDetailProps {
   campaign: Campaign;
   onBack: () => void;
@@ -37,7 +43,10 @@ interface CampaignDetailProps {
   onFeedbackUpload: () => void;
   onPostConfirm: () => void;
   onDemoApprove?: () => void;
-  onSmPanelSubmit?: (proofFile: File) => Promise<void>;
+  /** For SM panel: proofFile = screenshot; storyUrl = story/link proof (for story activity types). */
+  onSmPanelSubmit?: (proofFile?: File, storyUrl?: string) => Promise<void>;
+  /** Creator's connected social accounts; used to require handle for contest platform. */
+  creatorSocial?: CreatorSocialForCampaign[];
   currency?: Currency;
 }
 
@@ -51,6 +60,7 @@ export function CampaignDetail({
   onPostConfirm,
   onDemoApprove,
   onSmPanelSubmit,
+  creatorSocial = [],
   currency = "NGN",
 }: CampaignDetailProps) {
   // Convert campaign data to offer data format
@@ -86,6 +96,11 @@ export function CampaignDetail({
 
   const isContestView = campaign.campaignType === "contest";
   const isSmPanelView = campaign.campaignType === "sm_panel";
+  const isContestProofSubmission =
+    isContestView &&
+    (campaign.smPanelActivityType === "repost" ||
+      campaign.smPanelActivityType === "share");
+  const isProofBasedCampaign = isSmPanelView || isContestProofSubmission;
 
   // Define workflow steps
   const defaultSteps = [
@@ -110,7 +125,7 @@ export function CampaignDetail({
     { id: "payment", label: "Payment", status: "payment" },
   ];
 
-  const steps = isSmPanelView
+  const steps = isProofBasedCampaign
     ? smPanelSteps
     : isContestView
       ? contestSteps
@@ -133,7 +148,11 @@ export function CampaignDetail({
 
   const [showReUpload, setShowReUpload] = useState(false);
   const [smProofFile, setSmProofFile] = useState<File | null>(null);
+  const [smStoryUrl, setSmStoryUrl] = useState("");
   const [smSubmitting, setSmSubmitting] = useState(false);
+  const isStoryActivity =
+    campaign.smPanelActivityType === "instagram_story" ||
+    campaign.smPanelActivityType === "tiktok_story";
   const version =
     campaign.status === "needs_revision" && campaign.lastFeedback ? 2 : 1;
   const lastFeedback = campaign.lastFeedback;
@@ -196,13 +215,10 @@ export function CampaignDetail({
     }
   });
 
-  // Contest: load current user's entry
-  const [contestEntry, setContestEntry] = useState<{
-    id: string;
-    post_url: string;
-    status: string;
-    rank: number | null;
-  } | null>(null);
+  // Contest: load current user's entries (up to 5 per creator)
+  const [contestEntries, setContestEntries] = useState<
+    { id: string; post_url: string; status: string; rank: number | null }[]
+  >([]);
   const [contestEntryLoading, setContestEntryLoading] = useState(false);
   const [contestSubmitLoading, setContestSubmitLoading] = useState(false);
   const [contestPostUrl, setContestPostUrl] = useState("");
@@ -210,7 +226,14 @@ export function CampaignDetail({
 
   useEffect(() => {
     if (campaign.campaignType !== "contest" || !campaign.campaignId) {
-      setContestEntry(null);
+      setContestEntries([]);
+      return;
+    }
+    if (
+      campaign.smPanelActivityType === "repost" ||
+      campaign.smPanelActivityType === "share"
+    ) {
+      setContestEntries([]);
       return;
     }
     let cancelled = false;
@@ -220,27 +243,29 @@ export function CampaignDetail({
         const { data: session } = await supabase.auth.getSession();
         const userId = session?.data?.session?.user?.id;
         if (!userId) {
-          setContestEntry(null);
+          setContestEntries([]);
           return;
         }
-        const { data: row } = await supabase
+        const { data: rows } = await supabase
           .from("contest_entries")
           .select("id, post_url, status, rank")
           .eq("campaign_id", campaign.campaignId)
           .eq("creator_id", userId)
-          .maybeSingle();
-        if (!cancelled && row) {
-          setContestEntry({
-            id: row.id,
-            post_url: row.post_url ?? "",
-            status: row.status ?? "pending_review",
-            rank: row.rank ?? null,
-          });
-        } else {
-          setContestEntry(null);
+          .order("created_at", { ascending: true });
+        if (!cancelled && rows) {
+          setContestEntries(
+            rows.map((r) => ({
+              id: r.id,
+              post_url: r.post_url ?? "",
+              status: r.status ?? "pending_review",
+              rank: r.rank ?? null,
+            }))
+          );
+        } else if (!cancelled) {
+          setContestEntries([]);
         }
       } catch {
-        if (!cancelled) setContestEntry(null);
+        if (!cancelled) setContestEntries([]);
       } finally {
         if (!cancelled) setContestEntryLoading(false);
       }
@@ -250,23 +275,56 @@ export function CampaignDetail({
     };
   }, [campaign.campaignType, campaign.campaignId]);
 
+  const contestEntryCount = contestEntries.length;
   const contestEnded = campaign.contestEndAt
     ? new Date(campaign.contestEndAt) <= new Date()
     : false;
+  const requiredContestPlatform = (
+    campaign.contestRules?.platform ?? campaign.platform ?? "tiktok"
+  ).toLowerCase().trim();
+  const normalizedPlatform =
+    requiredContestPlatform === "instagram"
+      ? "instagram"
+      : requiredContestPlatform === "youtube"
+        ? "youtube"
+        : "tiktok";
+  const hasPlatformHandle =
+    creatorSocial.some(
+      (s) =>
+        s.platform?.toLowerCase().trim() === normalizedPlatform &&
+        (s.handle ?? "").trim() !== ""
+    );
   const canSubmit =
     campaign.campaignType === "contest" &&
     campaign.campaignId &&
     !contestEnded &&
-    !contestEntry;
+    contestEntryCount < 5 &&
+    hasPlatformHandle;
 
+  const showConnectPlatformMessage =
+    campaign.campaignType === "contest" &&
+    campaign.campaignId &&
+    !contestEnded &&
+    contestEntryCount < 5 &&
+    !hasPlatformHandle;
+  const platformDisplayName =
+    normalizedPlatform === "instagram"
+      ? "Instagram"
+      : normalizedPlatform === "youtube"
+        ? "YouTube"
+        : "TikTok";
+
+  const hasPendingOrRejected = contestEntries.some(
+    (e) => e.status === "pending_review" || e.status === "rejected"
+  );
+  const hasSelected = contestEntries.some((e) => e.status === "selected");
   const contestStepIndex =
     isContestView && steps === contestSteps
-      ? !contestEntry && canSubmit
+      ? canSubmit
         ? 1
-        : contestEntry?.status === "pending_review" ||
-            contestEntry?.status === "rejected"
+        : hasPendingOrRejected
           ? 2
-          : contestEntry?.status === "selected" || (contestEnded && contestEntry)
+          : hasSelected || (contestEnded && contestEntryCount > 0)
             ? 3
             : 0
       : -1;
@@ -281,25 +339,42 @@ export function CampaignDetail({
   const handleSubmitContestEntry = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!campaign.campaignId) return;
+    if (!hasPlatformHandle) {
+      toast.error(
+        `Connect your ${platformDisplayName} account in Profile to participate in this contest.`
+      );
+      return;
+    }
+
     // Validate URL is provided
     if (!contestPostUrl || !contestPostUrl.trim()) {
       toast.error('Please enter your post URL');
       return;
     }
 
-    if (!campaign.campaignId) return;
-
     // Validate platform matches campaign requirement
-    const platform = campaign.contestRules?.platform;
-    if (platform) {
+    const requiredPlatform = (
+      campaign.contestRules?.platform ?? campaign.platform ?? ""
+    ).toLowerCase();
+    if (requiredPlatform) {
       const urlLower = contestPostUrl.toLowerCase();
-      if (
-        (platform === 'tiktok' && !urlLower.includes('tiktok.com')) ||
-        (platform === 'instagram' && !urlLower.includes('instagram.com')) ||
-        (platform === 'youtube' && !urlLower.includes('youtube.com') && !urlLower.includes('youtu.be'))
-      ) {
-        toast.error(`Post must be on ${platform}`, {
-          description: 'Please make sure you\'re submitting the correct platform URL'
+      const wrongPlatform =
+        (requiredPlatform === "tiktok" && !urlLower.includes("tiktok.com")) ||
+        (requiredPlatform === "instagram" &&
+          !urlLower.includes("instagram.com")) ||
+        (requiredPlatform === "youtube" &&
+          !urlLower.includes("youtube.com") &&
+          !urlLower.includes("youtu.be"));
+      if (wrongPlatform) {
+        const platformDisplayName =
+          requiredPlatform === "instagram"
+            ? "Instagram"
+            : requiredPlatform === "youtube"
+              ? "YouTube"
+              : "TikTok";
+        toast.error("Wrong platform", {
+          description: `This contest requires a ${platformDisplayName} post. Please paste a link to your ${platformDisplayName} post.`,
         });
         return;
       }
@@ -323,50 +398,29 @@ export function CampaignDetail({
       const res = (data as { ok?: boolean; error?: string }) ?? {};
       if (error) throw new Error(error.message);
       if (res.ok) {
-        // Fetch the created entry to get its ID
-        const { data: session } = await supabase.auth.getSession();
-        if (session?.session?.user?.id) {
-          const { data: entry } = await supabase
-            .from("contest_entries")
-            .select("id")
-            .eq("campaign_id", campaign.campaignId)
-            .eq("creator_id", session.session.user.id)
-            .single();
-
-          // Sync contest entry submission to DTTracker
-          if (entry?.id && session.session.access_token) {
-            try {
-              const syncUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/sync/contest-entry-submitted`;
-              await fetch(syncUrl, {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${session.session.access_token}`,
-                },
-                body: JSON.stringify({
-                  entryId: entry.id,
-                  campaignId: campaign.campaignId,
-                  creatorId: session.session.user.id,
-                  postUrl: contestPostUrl.trim(),
-                }),
-              }).catch((err) => {
-                console.error("[sync] Failed to sync contest entry submission:", err);
-              });
-            } catch (err) {
-              console.error("[sync] Error syncing contest entry submission:", err);
-            }
-          }
+        // Refetch all entries (including the new one). Do not sync to DTTracker here —
+        // only approved entries are sent to DTTracker (when admin approves in Contest Review).
+        const userId = (await supabase.auth.getSession()).data?.session?.user?.id;
+        const { data: rows } = await supabase
+          .from("contest_entries")
+          .select("id, post_url, status, rank, created_at")
+          .eq("campaign_id", campaign.campaignId)
+          .eq("creator_id", userId ?? "")
+          .order("created_at", { ascending: true });
+        if (rows?.length) {
+          setContestEntries(
+            rows.map((r) => ({
+              id: r.id,
+              post_url: r.post_url ?? "",
+              status: r.status ?? "pending_review",
+              rank: r.rank ?? null,
+            }))
+          );
         }
 
         toast.success("Entry submitted");
         setContestPostUrl("");
         setContestNote("");
-        setContestEntry({
-          id: "",
-          post_url: contestPostUrl.trim(),
-          status: "pending_review",
-          rank: null,
-        });
       } else {
         toast.error(res.error ?? "Failed to submit");
       }
@@ -453,59 +507,103 @@ export function CampaignDetail({
 
       {/* Content */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {isContestView ? (
+        {isContestView && !isContestProofSubmission ? (
           <>
             {contestEntryLoading ? (
               <div className="text-slate-400 py-8 text-center">
-                Loading your entry…
+                Loading your entries…
               </div>
-            ) : contestEntry ? (
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6"
-              >
-                <h3 className="text-base font-semibold text-white mb-2">
-                  Your entry
-                </h3>
-                <p className="text-sm text-slate-400 mb-2">
-                  Status:{" "}
-                  <span
-                    className={
-                      contestEntry.status === "selected"
-                        ? "text-emerald-400"
-                        : contestEntry.status === "rejected"
-                        ? "text-red-400"
-                        : "text-amber-400"
-                    }
-                  >
-                    {contestEntry.status.replace(/_/g, " ")}
-                  </span>
-                </p>
-                {contestEntry.post_url && (
-                  <a
-                    href={contestEntry.post_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 text-sm text-[#0ea5e9] hover:underline"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    {contestEntry.post_url}
-                  </a>
-                )}
-                {contestEnded &&
-                  contestEntry.status === "selected" &&
-                  contestEntry.rank != null && (
-                    <p className="text-slate-300 mt-2">
-                      Rank: #{contestEntry.rank}
+            ) : contestEntryCount > 0 ? (
+              <div className="space-y-6">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6"
+                >
+                  <h3 className="text-base font-semibold text-white mb-2">
+                    Your entries ({contestEntryCount}/5)
+                  </h3>
+                  <ul className="space-y-3">
+                    {contestEntries.map((entry, i) => (
+                      <li
+                        key={entry.id}
+                        className="flex flex-wrap items-center gap-2 text-sm"
+                      >
+                        <span className="text-slate-500">#{i + 1}</span>
+                        <span
+                          className={
+                            entry.status === "selected"
+                              ? "text-emerald-400"
+                              : entry.status === "rejected"
+                                ? "text-red-400"
+                                : "text-amber-400"
+                          }
+                        >
+                          {entry.status.replace(/_/g, " ")}
+                        </span>
+                        {entry.post_url && (
+                          <a
+                            href={entry.post_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center gap-1 text-[#0ea5e9] hover:underline"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            {entry.post_url}
+                          </a>
+                        )}
+                        {contestEnded &&
+                          entry.status === "selected" &&
+                          entry.rank != null && (
+                            <span className="text-slate-300">
+                              Rank #{entry.rank}
+                            </span>
+                          )}
+                      </li>
+                    ))}
+                  </ul>
+                  {contestEnded &&
+                    contestEntries.some((e) => e.status === "selected") && (
+                      <p className="text-slate-400 text-sm mt-3">
+                        Payout will be processed by the campaign manager.
+                      </p>
+                    )}
+                </motion.div>
+                {canSubmit ? (
+                  <div>
+                    <p className="text-slate-400 text-sm mb-2">
+                      You can submit up to 5 entries. Add another below.
                     </p>
-                  )}
-                {contestEnded && contestEntry.status === "selected" && (
-                  <p className="text-slate-400 text-sm mt-2">
-                    Payout will be processed by the campaign manager.
+                    <ContestOfferPage
+                      campaign={campaign}
+                      postUrl={contestPostUrl}
+                      note={contestNote}
+                      onPostUrlChange={setContestPostUrl}
+                      onNoteChange={setContestNote}
+                      onSubmit={handleSubmitContestEntry}
+                      submitting={contestSubmitLoading}
+                      currency={currency}
+                      entryCount={contestEntryCount}
+                      maxEntries={5}
+                    />
+                  </div>
+                ) : showConnectPlatformMessage ? (
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+                    <p className="text-amber-400 text-sm font-medium mb-1">
+                      Connect your {platformDisplayName} account to participate
+                    </p>
+                    <p className="text-slate-400 text-sm">
+                      This contest requires a {platformDisplayName} post. Go to
+                      Profile → Social to connect your {platformDisplayName}{" "}
+                      account, then return here to submit an entry.
+                    </p>
+                  </div>
+                ) : contestEntryCount >= 5 ? (
+                  <p className="text-slate-400 text-sm">
+                    You&apos;ve used all 5 entries for this contest.
                   </p>
-                )}
-              </motion.div>
+                ) : null}
+              </div>
             ) : canSubmit ? (
               <ContestOfferPage
                 campaign={campaign}
@@ -516,105 +614,33 @@ export function CampaignDetail({
                 onSubmit={handleSubmitContestEntry}
                 submitting={contestSubmitLoading}
                 currency={currency}
+                entryCount={0}
+                maxEntries={5}
               />
-            ) : contestEnded && !contestEntry ? (
+            ) : showConnectPlatformMessage ? (
+              <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-6">
+                <p className="text-amber-400 text-sm font-medium mb-1">
+                  Connect your {platformDisplayName} account to participate
+                </p>
+                <p className="text-slate-400 text-sm">
+                  This contest requires a {platformDisplayName} post. Go to
+                  Profile → Social to connect your {platformDisplayName} account,
+                  then return here to submit an entry.
+                </p>
+              </div>
+            ) : contestEnded ? (
               <p className="text-slate-400 py-8 text-center">
                 This contest has ended.
               </p>
             ) : null}
           </>
-        ) : isSmPanelView ? (
+        ) : isProofBasedCampaign ? (
           <motion.div
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            className="space-y-6"
+            transition={{ duration: 0.5 }}
+            className="min-h-[50vh] flex flex-col"
           >
-            {/* Task Info Card (when not on offer page) */}
-            {campaign.status !== "offered" && (
-              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6">
-                <h3 className="text-base font-semibold text-white mb-2">
-                  SM Panel Task
-                </h3>
-                <p className="text-slate-400 text-sm mb-2">
-                  Activity:{" "}
-                  {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "—"}
-                </p>
-                <p className="text-slate-300 text-sm">
-                  {campaign.deliverable || "Complete the task as described."}
-                </p>
-                <p className="text-slate-400 text-sm mt-4">
-                  Compensation:{" "}
-                  {formatCurrency(campaign.compensation ?? 0, currency)}
-                </p>
-              </div>
-            )}
-
-            {/* SM Panel Task Instructions - shown when accepted */}
-            {campaign.status === "accepted" && (
-              <div className="rounded-xl border border-green-500/20 bg-green-500/5 p-6">
-                <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-green-400" />
-                  Task Instructions
-                </h3>
-                <div className="space-y-3">
-                  <div className="flex items-start gap-2.5">
-                    <FileText className="w-4 h-4 mt-0.5 text-green-400 flex-shrink-0" />
-                    <div>
-                      <p className="text-sm text-slate-200 font-medium">Task Type</p>
-                      <p className="text-xs text-slate-300 mt-0.5 capitalize">
-                        {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "Complete the task"}
-                      </p>
-                    </div>
-                  </div>
-                  {campaign.deliverable && (
-                    <div className="flex items-start gap-2.5">
-                      <FileText className="w-4 h-4 mt-0.5 text-green-400 flex-shrink-0" />
-                      <div>
-                        <p className="text-sm text-slate-200 font-medium">Instructions</p>
-                        <p className="text-xs text-slate-300 mt-1 whitespace-pre-wrap">
-                          {campaign.deliverable}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                  <div className="mt-4 rounded-lg bg-white/[0.02] border border-white/[0.04] p-3">
-                    <p className="text-xs text-slate-200 font-medium mb-1.5">
-                      <strong>Proof Required:</strong>
-                    </p>
-                    <p className="text-xs text-slate-400">
-                      Upload a screenshot showing you completed the task. For example:
-                    </p>
-                    <ul className="text-xs text-slate-400 mt-1.5 space-y-0.5 list-disc list-inside ml-2">
-                      {campaign.smPanelActivityType === "like" && (
-                        <>
-                          <li>Like button/heart is filled/colored (showing you liked it)</li>
-                          <li>Post is visible in the screenshot</li>
-                          <li>Your account name is visible</li>
-                        </>
-                      )}
-                      {campaign.smPanelActivityType === "comment" && (
-                        <>
-                          <li>Your comment is visible on the post</li>
-                          <li>Your username matches your profile</li>
-                          <li>Comment is appropriate and relevant</li>
-                        </>
-                      )}
-                      {campaign.smPanelActivityType === "share" && (
-                        <>
-                          <li>Share dialog or confirmation is visible</li>
-                          <li>Original post reference is shown</li>
-                          <li>Your account is performing the share</li>
-                        </>
-                      )}
-                      {!["like", "comment", "share"].includes(campaign.smPanelActivityType || "") && (
-                        <li>Clear proof showing the completed {campaign.smPanelActivityType?.replace(/_/g, " ")}</li>
-                      )}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* Offered: premium offer page */}
             {campaign.status === "offered" && (
               <SMPanelOfferPage
@@ -625,155 +651,380 @@ export function CampaignDetail({
               />
             )}
 
-            {/* Accepted: Upload proof screenshot - same layout as requests "Submit Your Post" */}
+            {/* Accepted: Task instructions + proof upload */}
             {campaign.status === "accepted" && (
-              <div className="max-w-2xl mx-auto">
-                <div className="mb-8 text-center">
-                  <div className="w-16 h-16 bg-emerald-500/10 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                    <UploadIcon className="w-8 h-8 text-emerald-400" />
-                  </div>
-                  <h1 className="text-2xl font-bold text-white mb-2">
-                    Submit Your Proof
-                  </h1>
-                  <p className="text-sm text-slate-400">
-                    Upload a screenshot showing you completed the task.
-                  </p>
-                </div>
-
-                <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6 mb-6">
-                  <label className="block text-sm font-medium text-white mb-3">
-                    Screenshot
-                  </label>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) =>
-                      setSmProofFile(e.target.files?.[0] || null)
-                    }
-                    className="w-full px-4 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-white file:text-black file:text-sm file:font-medium hover:file:bg-white/90"
-                  />
-                  <p className="mt-2 text-xs text-slate-500">
-                    Upload a clear screenshot showing the completed task (e.g.
-                    the like, comment, share, or post).
-                  </p>
-                </div>
-
-                <Button
-                  variant="primary"
-                  disabled={!smProofFile || smSubmitting}
-                  onClick={async () => {
-                    if (!smProofFile) {
-                      toast.error('Please select a screenshot to upload', {
-                        description: 'Upload a screenshot showing proof of task completion'
-                      });
-                      return;
-                    }
-
-                    if (!onSmPanelSubmit) return;
-
-                    if (!smProofFile.type.startsWith('image/')) {
-                      toast.error('Please upload an image file', {
-                        description: 'Accepted formats: JPG, PNG, WebP'
-                      });
-                      return;
-                    }
-
-                    const maxSize = 10 * 1024 * 1024; // 10MB
-                    if (smProofFile.size > maxSize) {
-                      toast.error('Image file is too large', {
-                        description: 'Maximum file size is 10MB'
-                      });
-                      return;
-                    }
-
-                    setSmSubmitting(true);
-                    try {
-                      await onSmPanelSubmit(smProofFile);
-                    } finally {
-                      setSmSubmitting(false);
-                    }
-                  }}
+              <div className="max-w-2xl mx-auto w-full">
+                {/* Compensation card */}
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ delay: 0.1 }}
+                  className="relative mb-8"
                 >
-                  {smSubmitting ? "Uploading…" : "Submit Proof"}
-                </Button>
+                  <div className="absolute inset-0 bg-gradient-to-r from-emerald-500/10 via-[#0ea5e9]/10 to-purple-500/10 rounded-2xl blur-xl" />
+                  <div className="relative bg-[#0D0D0D] border border-white/[0.08] rounded-2xl p-8 sm:p-10">
+                    <div className="text-center">
+                      <div className="text-xs text-slate-500 uppercase tracking-widest mb-3">
+                        Compensation
+                      </div>
+                      <div className="text-5xl sm:text-6xl font-bold text-white mb-2 tracking-tight">
+                        {formatCurrency(campaign.compensation ?? 0, currency)}
+                      </div>
+                      <div className="mt-3 inline-flex items-center px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.08] text-xs font-medium text-slate-300 capitalize">
+                        {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "Task"}
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+
+                {/* Task Instructions */}
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.2 }}
+                  className="mb-8"
+                >
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-1 h-4 bg-[#0ea5e9] rounded-full" />
+                    <h2 className="text-sm font-semibold text-white uppercase tracking-widest">
+                      Task Instructions
+                    </h2>
+                  </div>
+                  <div className="space-y-3">
+                    <div className="bg-[#0D0D0D] border border-white/[0.08] rounded-xl p-4 flex gap-4 hover:border-white/[0.12] transition-all">
+                      <div className="w-6 h-6 rounded-md bg-[#0ea5e9]/10 border border-[#0ea5e9]/20 flex items-center justify-center flex-shrink-0 mt-0.5">
+                        <FileText className="w-3.5 h-3.5 text-[#0ea5e9]" />
+                      </div>
+                      <div>
+                        <p className="text-sm text-white font-medium">Task Type</p>
+                        <p className="text-sm text-slate-400 mt-0.5 capitalize">
+                          {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "Complete the task"}
+                        </p>
+                      </div>
+                    </div>
+                    {campaign.deliverable && (
+                      <div className="bg-[#0D0D0D] border border-white/[0.08] rounded-xl p-4 flex gap-4 hover:border-white/[0.12] transition-all">
+                        <div className="w-6 h-6 rounded-md bg-[#0ea5e9]/10 border border-[#0ea5e9]/20 flex items-center justify-center flex-shrink-0 mt-0.5">
+                          <FileText className="w-3.5 h-3.5 text-[#0ea5e9]" />
+                        </div>
+                        <div>
+                          <p className="text-sm text-white font-medium">Instructions</p>
+                          <p className="text-sm text-slate-300 mt-1 whitespace-pre-wrap leading-relaxed">
+                            {campaign.deliverable}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </motion.div>
+
+                {/* Proof Required info */}
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.3 }}
+                  className="mb-8 rounded-xl bg-[#0ea5e9]/5 border border-[#0ea5e9]/20 p-5"
+                >
+                  <div className="flex items-center gap-2 mb-3">
+                    <CheckCircle2 className="w-4 h-4 text-[#0ea5e9]" />
+                    <h2 className="text-sm font-semibold text-white">Proof Required</h2>
+                  </div>
+                  <p className="text-sm text-slate-400 mb-2">
+                    Upload a screenshot showing you completed the task. For example:
+                  </p>
+                  <ul className="text-sm text-slate-400 space-y-1.5 list-disc list-inside">
+                    {campaign.smPanelActivityType === "like" && (
+                      <>
+                        <li>Like button/heart is filled/colored (showing you liked it)</li>
+                        <li>Post is visible in the screenshot</li>
+                        <li>Your account name is visible</li>
+                      </>
+                    )}
+                    {campaign.smPanelActivityType === "comment" && (
+                      <>
+                        <li>Your comment is visible on the post</li>
+                        <li>Your username matches your profile</li>
+                        <li>Comment is appropriate and relevant</li>
+                      </>
+                    )}
+                    {(campaign.smPanelActivityType === "share" || campaign.smPanelActivityType === "repost") && (
+                      <>
+                        <li>Repost/share confirmation or the reposted content is visible</li>
+                        <li>Original post reference is shown</li>
+                        <li>Your account is performing the {campaign.smPanelActivityType}</li>
+                      </>
+                    )}
+                    {!["like", "comment", "share", "repost"].includes(campaign.smPanelActivityType || "") && (
+                      <li>Clear proof showing the completed {campaign.smPanelActivityType?.replace(/_/g, " ") ?? "task"}</li>
+                    )}
+                  </ul>
+                </motion.div>
+
+                {campaign.sourceCampaignId && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: 0.35 }}
+                    className="mb-8 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4"
+                  >
+                    <p className="text-sm text-slate-300">
+                      <span className="font-medium text-emerald-400">Linked to DTTracker</span>{" "}
+                      (activation ID:{" "}
+                      <code className="text-slate-400 font-mono text-xs">{campaign.sourceCampaignId}</code>).
+                      Your submission will sync to the sm panel.
+                    </p>
+                  </motion.div>
+                )}
+
+                {/* Upload Form */}
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.4 }}
+                  className="mb-8"
+                >
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="w-1 h-4 bg-emerald-500 rounded-full" />
+                    <h2 className="text-sm font-semibold text-white uppercase tracking-widest">
+                      Submit your proof
+                    </h2>
+                  </div>
+
+                  <div className="bg-[#0D0D0D] border border-white/[0.08] rounded-xl p-6 space-y-6">
+                    {isStoryActivity && (
+                      <div>
+                        <label className="block text-sm font-medium text-white mb-2">
+                          Story link
+                        </label>
+                        <input
+                          type="url"
+                          value={smStoryUrl}
+                          onChange={(e) => setSmStoryUrl(e.target.value.trim())}
+                          placeholder="https://..."
+                          className="w-full px-4 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white placeholder:text-slate-500 focus:border-[#0ea5e9] focus:outline-none transition-colors"
+                        />
+                        <p className="mt-2 text-xs text-slate-500">
+                          Paste the link to your story post.
+                        </p>
+                      </div>
+                    )}
+                    <div>
+                      <label className="block text-sm font-medium text-white mb-2">
+                        Screenshot {isStoryActivity && <span className="text-slate-500">(optional)</span>}
+                      </label>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) =>
+                          setSmProofFile(e.target.files?.[0] || null)
+                        }
+                        className="w-full px-4 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-white file:text-black file:text-sm file:font-medium hover:file:bg-white/90 transition-colors"
+                      />
+                      <p className="mt-2 text-xs text-slate-500">
+                        {isStoryActivity
+                          ? "Optional: upload a screenshot of the story."
+                          : "Upload a clear screenshot showing the completed task."}
+                      </p>
+                    </div>
+                  </div>
+                </motion.div>
+
+                <motion.div
+                  initial={{ opacity: 0, y: 20 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.5 }}
+                >
+                  <Button
+                    variant="primary"
+                    disabled={
+                      smSubmitting ||
+                      (!smProofFile && !(isStoryActivity && smStoryUrl))
+                    }
+                    onClick={async () => {
+                      const hasScreenshot = !!smProofFile;
+                      const hasStoryLink = isStoryActivity && !!smStoryUrl;
+                      if (!hasScreenshot && !hasStoryLink) {
+                        toast.error(
+                          isStoryActivity
+                            ? "Please enter your story link or upload a screenshot"
+                            : "Please select a screenshot to upload",
+                          {
+                            description: isStoryActivity
+                              ? "Story posts can be shared via link."
+                              : "Upload a screenshot showing proof of task completion",
+                          }
+                        );
+                        return;
+                      }
+
+                      if (!onSmPanelSubmit) return;
+
+                      if (smProofFile && !smProofFile.type.startsWith("image/")) {
+                        toast.error("Please upload an image file", {
+                          description: "Accepted formats: JPG, PNG, WebP",
+                        });
+                        return;
+                      }
+
+                      if (smProofFile) {
+                        const maxSize = 10 * 1024 * 1024; // 10MB
+                        if (smProofFile.size > maxSize) {
+                          toast.error("Image file is too large", {
+                            description: "Maximum file size is 10MB",
+                          });
+                          return;
+                        }
+                      }
+
+                      setSmSubmitting(true);
+                      try {
+                        await onSmPanelSubmit(
+                          smProofFile ?? undefined,
+                          smStoryUrl || undefined
+                        );
+                      } finally {
+                        setSmSubmitting(false);
+                      }
+                    }}
+                  >
+                    {smSubmitting ? "Submitting…" : "Submit Proof"}
+                  </Button>
+                </motion.div>
               </div>
             )}
 
             {/* Submitted: Under review */}
             {(campaign.status === "posted_submitted" ||
               campaign.status === "submitted") && (
-              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6 space-y-3">
-                <div className="flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-amber-400" />
-                  <h3 className="text-base font-semibold text-white">
-                    Under Review
-                  </h3>
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+                className="max-w-2xl mx-auto w-full"
+              >
+                <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-6">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/10 flex items-center justify-center">
+                      <Clock className="w-5 h-5 text-amber-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-semibold text-white">
+                        Under Review
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        {campaign.smVerificationStatus === "needs_review"
+                          ? "An admin will review shortly."
+                          : "Verification is pending."}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="text-sm text-slate-400">
+                    Your proof has been submitted and is being reviewed. You'll be notified once the review is complete.
+                  </p>
                 </div>
-                <p className="text-sm text-slate-400">
-                  Your proof has been submitted and is being reviewed.
-                  {campaign.smVerificationStatus === "pending" &&
-                    " Verification is pending."}
-                  {campaign.smVerificationStatus === "needs_review" &&
-                    " An admin will review shortly."}
-                </p>
-                {campaign.proofAssetUrl && (
-                  <div className="mt-3">
-                    <p className="text-xs text-slate-500 mb-2">
-                      Your submitted screenshot:
-                    </p>
-                    <img
-                      src={campaign.proofAssetUrl}
-                      alt="Proof screenshot"
-                      className="max-w-full max-h-48 rounded-lg border border-white/[0.06]"
-                    />
+                {(campaign.proofAssetUrl || campaign.proofLink) && (
+                  <div className="mt-4 space-y-4">
+                    {campaign.proofAssetUrl && (
+                      <div className="bg-[#0D0D0D] border border-white/[0.08] rounded-xl p-4">
+                        <p className="text-xs text-slate-500 font-medium uppercase tracking-widest mb-3">
+                          Your submitted screenshot
+                        </p>
+                        <img
+                          src={campaign.proofAssetUrl}
+                          alt="Proof screenshot"
+                          className="max-w-full max-h-48 rounded-lg border border-white/[0.06]"
+                        />
+                      </div>
+                    )}
+                    {campaign.proofLink && (
+                      <div className="bg-[#0D0D0D] border border-white/[0.08] rounded-xl p-4">
+                        <p className="text-xs text-slate-500 font-medium uppercase tracking-widest mb-3">
+                          Your story link
+                        </p>
+                        <a
+                          href={campaign.proofLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-sm text-[#0ea5e9] hover:underline break-all"
+                        >
+                          {campaign.proofLink}
+                        </a>
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
+              </motion.div>
             )}
 
-            {/* Verified */}
+            {/* Verified / Paid */}
             {(campaign.status === "posted_verified" ||
               campaign.status === "paid" ||
               campaign.smVerificationStatus === "verified") && (
-              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-6 space-y-3">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                  <h3 className="text-base font-semibold text-white">
-                    Verified
-                  </h3>
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+                className="max-w-2xl mx-auto w-full"
+              >
+                <div className="relative mb-6">
+                  <div className="absolute inset-0 bg-gradient-to-r from-emerald-500/10 via-emerald-500/5 to-[#0ea5e9]/10 rounded-2xl blur-xl" />
+                  <div className="relative rounded-2xl border border-emerald-500/20 bg-[#0D0D0D] p-8">
+                    <div className="text-center">
+                      <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 flex items-center justify-center mx-auto mb-4">
+                        <CheckCircle2 className="w-7 h-7 text-emerald-400" />
+                      </div>
+                      <h3 className="text-xl font-bold text-white mb-2">
+                        {campaign.status === "paid" ? "Paid" : "Verified"}
+                      </h3>
+                      <p className="text-sm text-slate-400">
+                        {campaign.status === "paid"
+                          ? `Your task has been verified and ${formatCurrency(
+                              Math.round((campaign.rate ?? campaign.compensation ?? 0) * 0.98),
+                              currency,
+                            )} has been credited to your wallet.`
+                          : "Your task has been verified. Payment will be processed."}
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <p className="text-sm text-slate-400">
-                  {campaign.status === "paid"
-                    ? `Your task has been verified and ${formatCurrency(
-                        Math.round((campaign.rate ?? campaign.compensation ?? 0) * 0.98),
-                        currency,
-                      )} has been credited to your wallet.`
-                    : "Your task has been verified. Payment will be processed."}
-                </p>
                 {campaign.proofAssetUrl && (
-                  <img
-                    src={campaign.proofAssetUrl}
-                    alt="Proof"
-                    className="max-w-full max-h-32 rounded-lg border border-white/[0.06] mt-2"
-                  />
+                  <div className="bg-[#0D0D0D] border border-white/[0.08] rounded-xl p-4">
+                    <p className="text-xs text-slate-500 font-medium uppercase tracking-widest mb-3">
+                      Your proof
+                    </p>
+                    <img
+                      src={campaign.proofAssetUrl}
+                      alt="Proof"
+                      className="max-w-full max-h-40 rounded-lg border border-white/[0.06]"
+                    />
+                  </div>
                 )}
-              </div>
+              </motion.div>
             )}
 
             {/* Rejected */}
             {campaign.smVerificationStatus === "rejected" && (
-              <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-6 space-y-3">
-                <div className="flex items-center gap-2">
-                  <XCircle className="w-5 h-5 text-red-400" />
-                  <h3 className="text-base font-semibold text-white">
-                    Rejected
-                  </h3>
+              <motion.div
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.1 }}
+                className="max-w-2xl mx-auto w-full"
+              >
+                <div className="rounded-2xl border border-red-500/20 bg-[#0D0D0D] p-8">
+                  <div className="text-center">
+                    <div className="w-14 h-14 rounded-2xl bg-red-500/10 flex items-center justify-center mx-auto mb-4">
+                      <XCircle className="w-7 h-7 text-red-400" />
+                    </div>
+                    <h3 className="text-xl font-bold text-white mb-2">
+                      Rejected
+                    </h3>
+                    <p className="text-sm text-slate-400">
+                      Your proof was not accepted. Please contact support if you
+                      believe this is an error.
+                    </p>
+                  </div>
                 </div>
-                <p className="text-sm text-slate-400">
-                  Your proof was not accepted. Please contact support if you
-                  believe this is an error.
-                </p>
-              </div>
+              </motion.div>
             )}
           </motion.div>
         ) : (

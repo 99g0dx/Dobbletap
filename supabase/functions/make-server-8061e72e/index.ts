@@ -9,6 +9,7 @@ import {
   queueForRetry,
   processSyncQueue,
   verifyDTTrackerSignature,
+  getDobbleTapActivityType,
   type SyncPayload,
 } from "../_shared/dobble-tap-sync.ts";
 import { verifyContestEntry } from "./verification-contest.ts";
@@ -33,9 +34,20 @@ const ADMIN_EMAIL = (
 const ADMIN_BAN_DURATION = Deno.env.get("ADMIN_BAN_DURATION") ?? "876000h";
 const ADMIN_USER_FETCH_LIMIT = 200;
 
-function isAdminUser(user: { email?: string } | null) {
-  if (!user?.email) return false;
-  return user.email.toLowerCase() === ADMIN_EMAIL;
+async function isAdminUser(
+  user: { id?: string; email?: string } | null,
+): Promise<boolean> {
+  if (!user?.id) return false;
+  // Primary: DB role check
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (profile?.role === "admin") return true;
+  // Fallback: hardcoded email for backwards compatibility
+  if (user.email && user.email.toLowerCase() === ADMIN_EMAIL) return true;
+  return false;
 }
 
 async function bumpForceLogoutVersion(userId: string) {
@@ -121,8 +133,26 @@ async function requireAdmin(c: {
   req: { header: (name: string) => string | null };
 }) {
   const user = await verifyAuth(c.req.header("Authorization"));
-  if (!user || !isAdminUser(user)) return null;
+  if (!user) return null;
+  if (!(await isAdminUser(user))) return null;
   return user;
+}
+
+/** Returns a short reason why admin access was denied (for 401 response). */
+async function getAdminDenialReason(userId: string): Promise<string> {
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("user_id", userId)
+    .maybeSingle();
+  const role = (profile as { role?: string } | null)?.role;
+  if (!profile) {
+    return `No profile row for your user. In Supabase Table Editor → profiles, add a row with user_id = ${userId} and role = 'admin'.`;
+  }
+  if (!role || String(role).toLowerCase() !== "admin") {
+    return `Your profile has role = '${role ?? "null"}'. Set role to 'admin' in Supabase Table Editor → profiles for user_id = ${userId}.`;
+  }
+  return "Unauthorized";
 }
 
 async function getWalletIdForUser(userId: string): Promise<string | null> {
@@ -300,6 +330,58 @@ function buildContestTiers(
     }
   }
   return tiers;
+}
+
+type SocialPlatform = "instagram" | "tiktok" | "youtube";
+
+/** Get creator handle and display name for DTTracker payloads (avoid @Unknown). When platform is set, returns the handle for that platform (e.g. TikTok handle for TikTok contests). */
+async function getCreatorDisplayInfo(
+  supabaseClient: Awaited<ReturnType<typeof createClient>>,
+  creatorId: string,
+  platform?: SocialPlatform,
+): Promise<{ creatorHandle: string; creatorName: string }> {
+  let creatorHandle = "";
+  let creatorName = "";
+  const { data: socialRows } = await supabaseClient
+    .from("creator_social_accounts")
+    .select("handle, platform")
+    .eq("creator_id", creatorId)
+    .in("platform", ["instagram", "tiktok", "youtube"])
+    .limit(5);
+  const rows = (socialRows ?? []) as Array<{ handle?: string; platform?: string }>;
+  const normalizedPlatform = platform ? platform.toLowerCase() : null;
+  if (normalizedPlatform && rows.length > 0) {
+    const forPlatform = rows.find((r) => (r.platform ?? "").toLowerCase() === normalizedPlatform);
+    if (forPlatform?.handle && typeof forPlatform.handle === "string") {
+      const trimmed = forPlatform.handle.trim();
+      creatorHandle = trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
+    }
+  }
+  if (!creatorHandle && rows.length > 0) {
+    const first = rows[0];
+    if (first?.handle && typeof first.handle === "string") {
+      const trimmed = first.handle.trim();
+      creatorHandle = trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
+    }
+  }
+  const { data: profileRow } = await supabaseClient
+    .from("profiles")
+    .select("full_name")
+    .eq("user_id", creatorId)
+    .maybeSingle();
+  const { data: creatorRow } = await supabaseClient
+    .from("creators")
+    .select("display_name")
+    .eq("creator_id", creatorId)
+    .maybeSingle();
+  creatorName =
+    (creatorRow as { display_name?: string } | null)?.display_name?.trim() ||
+    (profileRow as { full_name?: string } | null)?.full_name?.trim() ||
+    "";
+  return {
+    creatorHandle: creatorHandle || "@unknown",
+    creatorName: creatorName || "Creator",
+  };
 }
 
 // GET /make-server-8061e72e/brand-wallet — balance for agency/brand (send-offer gating)
@@ -655,17 +737,19 @@ app.post("/make-server-8061e72e/payments/withdraw/initiate", async (c) => {
     // Manual withdrawal: record request and lock balance; admin marks as paid later
     if (isManual) {
       const manualReference = `DTWD-MANUAL-${Date.now()}-${withdrawalId.slice(0, 8)}`;
-      const { error: wrErr } = await supabase.from("withdrawal_requests").insert({
-        id: withdrawalId,
-        user_id: user.id,
-        amount,
-        currency,
-        status: "pending",
-        paystack_reference: manualReference,
-        bank_account_id: bank_account_id ?? null,
-        paystack_recipient_code: null,
-        note: note ?? null,
-      });
+      const { error: wrErr } = await supabase
+        .from("withdrawal_requests")
+        .insert({
+          id: withdrawalId,
+          user_id: user.id,
+          amount,
+          currency,
+          status: "pending",
+          paystack_reference: manualReference,
+          bank_account_id: bank_account_id ?? null,
+          paystack_recipient_code: null,
+          note: note ?? null,
+        });
       if (wrErr) {
         console.error("Withdrawal insert error:", wrErr);
         return c.json({ error: "Failed to create withdrawal request" }, 500);
@@ -779,7 +863,7 @@ app.get("/make-server-8061e72e/admin/withdrawals", async (c) => {
     const { data: rows, error } = await supabase
       .from("withdrawal_requests")
       .select(
-        "id,user_id,amount,currency,status,paystack_reference,bank_account_id,note,created_at,processed_at"
+        "id,user_id,amount,currency,status,paystack_reference,bank_account_id,note,created_at,processed_at",
       )
       .eq("status", status)
       .order("created_at", { ascending: false });
@@ -811,7 +895,7 @@ app.get("/make-server-8061e72e/admin/withdrawals", async (c) => {
           bank: bankRes.data,
           profile: profileRes.data,
         };
-      })
+      }),
     );
     return c.json({ withdrawals: enriched });
   } catch (err) {
@@ -852,7 +936,10 @@ app.post("/make-server-8061e72e/admin/withdrawals/:id/complete", async (c) => {
         .eq("type", "withdrawal")
         .eq("status", "pending");
     }
-    return c.json({ message: "Withdrawal marked as paid", withdrawal: { ...row, status: "completed", processed_at: now } });
+    return c.json({
+      message: "Withdrawal marked as paid",
+      withdrawal: { ...row, status: "completed", processed_at: now },
+    });
   } catch (err) {
     console.error("Admin withdrawal complete error:", err);
     return c.json({ error: "Failed to complete withdrawal" }, 500);
@@ -869,8 +956,12 @@ app.patch("/make-server-8061e72e/admin/settings/withdrawal-mode", async (c) => {
     const { error } = await supabase
       .from("platform_settings")
       .upsert(
-        { key: "withdrawal_mode", value: { manual }, updated_at: new Date().toISOString() },
-        { onConflict: "key" }
+        {
+          key: "withdrawal_mode",
+          value: { manual },
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" },
       );
     if (error) {
       console.error("Withdrawal mode update error:", error);
@@ -894,9 +985,12 @@ app.patch("/make-server-8061e72e/admin/settings/platform", async (c) => {
       auto_approval_threshold?: number;
     };
     const value: Record<string, number> = {};
-    if (typeof body.platform_fee_percentage === "number") value.platform_fee_percentage = body.platform_fee_percentage;
-    if (typeof body.min_withdrawal_amount === "number") value.min_withdrawal_amount = body.min_withdrawal_amount;
-    if (typeof body.auto_approval_threshold === "number") value.auto_approval_threshold = body.auto_approval_threshold;
+    if (typeof body.platform_fee_percentage === "number")
+      value.platform_fee_percentage = body.platform_fee_percentage;
+    if (typeof body.min_withdrawal_amount === "number")
+      value.min_withdrawal_amount = body.min_withdrawal_amount;
+    if (typeof body.auto_approval_threshold === "number")
+      value.auto_approval_threshold = body.auto_approval_threshold;
     if (Object.keys(value).length === 0) {
       return c.json({ error: "No valid fields to update" }, 400);
     }
@@ -905,12 +999,19 @@ app.patch("/make-server-8061e72e/admin/settings/platform", async (c) => {
       .select("value")
       .eq("key", "admin_platform")
       .maybeSingle();
-    const merged = { ...((existing?.value as Record<string, number>) || {}), ...value };
+    const merged = {
+      ...((existing?.value as Record<string, number>) || {}),
+      ...value,
+    };
     const { error } = await supabase
       .from("platform_settings")
       .upsert(
-        { key: "admin_platform", value: merged, updated_at: new Date().toISOString() },
-        { onConflict: "key" }
+        {
+          key: "admin_platform",
+          value: merged,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "key" },
       );
     if (error) {
       console.error("Admin platform settings update error:", error);
@@ -955,7 +1056,10 @@ app.get("/make-server-8061e72e/admin/test-api/:apiType", async (c) => {
     if (apiType === "tiktok") {
       const apiKey = Deno.env.get("TIKTOK_API_KEY");
       if (!apiKey) {
-        return c.json({ success: false, error: "TIKTOK_API_KEY not configured" });
+        return c.json({
+          success: false,
+          error: "TIKTOK_API_KEY not configured",
+        });
       }
 
       // Make a lightweight API call to verify credentials
@@ -963,11 +1067,20 @@ app.get("/make-server-8061e72e/admin/test-api/:apiType", async (c) => {
         // TikTok Research API has a rate limit, so we'll just verify the key format
         // In production, you might want to cache this or make a minimal API call
         if (apiKey.length < 10) {
-          return c.json({ success: false, error: "API key appears invalid (too short)" });
+          return c.json({
+            success: false,
+            error: "API key appears invalid (too short)",
+          });
         }
-        return c.json({ success: true, message: "TikTok API credentials configured (key format valid)" });
+        return c.json({
+          success: true,
+          message: "TikTok API credentials configured (key format valid)",
+        });
       } catch (error) {
-        return c.json({ success: false, error: "Failed to validate TikTok API credentials" });
+        return c.json({
+          success: false,
+          error: "Failed to validate TikTok API credentials",
+        });
       }
     }
 
@@ -975,27 +1088,44 @@ app.get("/make-server-8061e72e/admin/test-api/:apiType", async (c) => {
     if (apiType === "instagram") {
       const accessToken = Deno.env.get("INSTAGRAM_ACCESS_TOKEN");
       if (!accessToken) {
-        return c.json({ success: false, error: "INSTAGRAM_ACCESS_TOKEN not configured" });
+        return c.json({
+          success: false,
+          error: "INSTAGRAM_ACCESS_TOKEN not configured",
+        });
       }
 
       try {
         // Test with Graph API debug endpoint
         const response = await fetch(
-          `https://graph.facebook.com/debug_token?input_token=${accessToken}&access_token=${accessToken}`
+          `https://graph.facebook.com/debug_token?input_token=${accessToken}&access_token=${accessToken}`,
         );
 
         if (response.ok) {
           const data = await response.json();
           if (data.data?.is_valid) {
-            return c.json({ success: true, message: "Instagram API credentials are valid" });
+            return c.json({
+              success: true,
+              message: "Instagram API credentials are valid",
+            });
           } else {
-            return c.json({ success: false, error: "Instagram access token is invalid or expired" });
+            return c.json({
+              success: false,
+              error: "Instagram access token is invalid or expired",
+            });
           }
         } else {
-          return c.json({ success: false, error: `Instagram API returned ${response.status}` });
+          return c.json({
+            success: false,
+            error: `Instagram API returned ${response.status}`,
+          });
         }
       } catch (error) {
-        return c.json({ success: false, error: "Failed to test Instagram API: " + (error instanceof Error ? error.message : "Unknown error") });
+        return c.json({
+          success: false,
+          error:
+            "Failed to test Instagram API: " +
+            (error instanceof Error ? error.message : "Unknown error"),
+        });
       }
     }
 
@@ -1003,65 +1133,101 @@ app.get("/make-server-8061e72e/admin/test-api/:apiType", async (c) => {
     if (apiType === "youtube") {
       const apiKey = Deno.env.get("YOUTUBE_API_KEY");
       if (!apiKey) {
-        return c.json({ success: false, error: "YOUTUBE_API_KEY not configured" });
+        return c.json({
+          success: false,
+          error: "YOUTUBE_API_KEY not configured",
+        });
       }
 
       try {
         // Test with a minimal API call (search with maxResults=1)
         const response = await fetch(
-          `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=1&q=test&key=${apiKey}`
+          `https://www.googleapis.com/youtube/v3/search?part=snippet&maxResults=1&q=test&key=${apiKey}`,
         );
 
         if (response.ok) {
-          return c.json({ success: true, message: "YouTube API credentials are valid" });
+          return c.json({
+            success: true,
+            message: "YouTube API credentials are valid",
+          });
         } else {
           const errorData = await response.json().catch(() => ({}));
           return c.json({
             success: false,
-            error: errorData?.error?.message || `YouTube API returned ${response.status}`
+            error:
+              errorData?.error?.message ||
+              `YouTube API returned ${response.status}`,
           });
         }
       } catch (error) {
-        return c.json({ success: false, error: "Failed to test YouTube API: " + (error instanceof Error ? error.message : "Unknown error") });
+        return c.json({
+          success: false,
+          error:
+            "Failed to test YouTube API: " +
+            (error instanceof Error ? error.message : "Unknown error"),
+        });
       }
     }
 
     // Test DTTracker API
     if (apiType === "dttracker") {
       const apiUrl = Deno.env.get("DTTRACKER_API_URL");
-      const apiKey = Deno.env.get("DTTRACKER_API_KEY") ?? Deno.env.get("SYNC_API_KEY");
+      const apiKey =
+        Deno.env.get("DTTRACKER_API_KEY") ?? Deno.env.get("SYNC_API_KEY");
 
       if (!apiUrl) {
-        return c.json({ success: false, error: "DTTRACKER_API_URL not configured" });
+        return c.json({
+          success: false,
+          error: "DTTRACKER_API_URL not configured",
+        });
       }
       if (!apiKey) {
-        return c.json({ success: false, error: "DTTRACKER_API_KEY not configured" });
+        return c.json({
+          success: false,
+          error: "DTTRACKER_API_KEY not configured",
+        });
       }
 
       try {
         // Test with a health/status endpoint (adjust based on your DTTracker API)
         const response = await fetch(`${apiUrl}/health`, {
           headers: {
-            "Authorization": `Bearer ${apiKey}`,
+            Authorization: `Bearer ${apiKey}`,
             "Content-Type": "application/json",
           },
         });
 
         if (response.ok) {
-          return c.json({ success: true, message: "DTTracker API credentials are valid" });
+          return c.json({
+            success: true,
+            message: "DTTracker API credentials are valid",
+          });
         } else if (response.status === 404) {
           // Health endpoint might not exist, just verify URL format and key presence
-          return c.json({ success: true, message: "DTTracker API credentials configured (endpoint reachable)" });
+          return c.json({
+            success: true,
+            message:
+              "DTTracker API credentials configured (endpoint reachable)",
+          });
         } else {
-          return c.json({ success: false, error: `DTTracker API returned ${response.status}` });
+          return c.json({
+            success: false,
+            error: `DTTracker API returned ${response.status}`,
+          });
         }
       } catch (error) {
         // If health endpoint doesn't exist, check if URL is at least valid
         try {
           new URL(apiUrl);
-          return c.json({ success: true, message: "DTTracker API credentials configured (URL valid)" });
+          return c.json({
+            success: true,
+            message: "DTTracker API credentials configured (URL valid)",
+          });
         } catch {
-          return c.json({ success: false, error: "DTTracker API URL is invalid" });
+          return c.json({
+            success: false,
+            error: "DTTracker API URL is invalid",
+          });
         }
       }
     }
@@ -1260,7 +1426,13 @@ app.get("/make-server-8061e72e/admin/referrals", async (c) => {
 app.get("/make-server-8061e72e/admin/users", async (c) => {
   try {
     const adminUser = await requireAdmin(c);
-    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+    if (!adminUser) {
+      const user = await verifyAuth(c.req.header("Authorization"));
+      const detail = user
+        ? await getAdminDenialReason(user.id)
+        : "Not signed in or session expired.";
+      return c.json({ error: "Unauthorized", detail }, 401);
+    }
     const { data, error } = await supabase
       .from("profiles")
       .select(
@@ -1393,7 +1565,10 @@ app.post("/make-server-8061e72e/admin/send-offer", async (c) => {
       await sendEmail({
         to: creatorEmail,
         subject: `New Campaign Offer: ${campaign?.title ?? "New Campaign"}`,
-        html: offerEmailHtml(campaign?.title ?? "Campaign", campaign?.brand ?? "Brand"),
+        html: offerEmailHtml(
+          campaign?.title ?? "Campaign",
+          campaign?.brand ?? "Brand",
+        ),
       });
     } catch (emailErr) {
       console.warn("[send-offer] Email notification failed:", emailErr);
@@ -1647,7 +1822,9 @@ app.get("/make-server-8061e72e/admin/contest-entries", async (c) => {
         campaigns:campaign_id (
           title,
           brand,
-          contest_rules
+          contest_rules,
+          source,
+          source_campaign_id
         ),
         creators:creator_id (
           display_name
@@ -1693,6 +1870,80 @@ app.get("/make-server-8061e72e/admin/contest-entries", async (c) => {
   }
 });
 
+// GET /make-server-8061e72e/admin/campaigns/:campaignId
+app.get("/make-server-8061e72e/admin/campaigns/:campaignId", async (c) => {
+  try {
+    const adminUser = await requireAdmin(c);
+    if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+    const campaignId = c.req.param("campaignId");
+    const { data: campaign, error } = await supabase
+      .from("campaigns")
+      .select("campaign_id, title, brand, source, source_campaign_id")
+      .eq("campaign_id", campaignId)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!campaign) return c.json({ error: "Campaign not found" }, 404);
+
+    return c.json(campaign);
+  } catch (err) {
+    console.error("Admin campaign fetch error:", err);
+    return c.json({ error: "Failed to fetch campaign" }, 500);
+  }
+});
+
+// PATCH /make-server-8061e72e/admin/campaigns/:campaignId/link-dttracker
+app.patch(
+  "/make-server-8061e72e/admin/campaigns/:campaignId/link-dttracker",
+  async (c) => {
+    try {
+      const adminUser = await requireAdmin(c);
+      if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+
+      const campaignId = c.req.param("campaignId");
+      const body = (await c.req.json().catch(() => ({}))) as {
+        source_campaign_id?: string;
+      };
+      const sourceCampaignId =
+        typeof body.source_campaign_id === "string"
+          ? body.source_campaign_id.trim()
+          : null;
+
+      if (!sourceCampaignId) {
+        return c.json(
+          {
+            error:
+              "Missing source_campaign_id (DTTracker activation/campaign ID)",
+          },
+          400,
+        );
+      }
+
+      const { error: updateError } = await supabase
+        .from("campaigns")
+        .update({
+          source: "dttracker",
+          source_campaign_id: sourceCampaignId,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("campaign_id", campaignId);
+
+      if (updateError) throw updateError;
+
+      return c.json({
+        ok: true,
+        campaign_id: campaignId,
+        source_campaign_id: sourceCampaignId,
+        message: "Campaign linked to DTTracker. Approved entries will sync.",
+      });
+    } catch (err) {
+      console.error("Admin link-dttracker error:", err);
+      return c.json({ error: "Failed to link campaign to DTTracker" }, 500);
+    }
+  },
+);
+
 // POST /make-server-8061e72e/admin/contest-entries/:entryId/review
 app.post(
   "/make-server-8061e72e/admin/contest-entries/:entryId/review",
@@ -1710,11 +1961,13 @@ app.post(
 
       const now = new Date().toISOString();
 
-      // Update contest entry
+      // Update contest entry (verification_status and status for contest flow / DTTracker)
+      const newContestStatus = status === "approved" ? "selected" : "rejected";
       const { error: updateError } = await supabase
         .from("contest_entries")
         .update({
           verification_status: status,
+          status: newContestStatus,
           admin_reviewed_at: now,
           admin_reviewer_id: adminUser.id,
           admin_review_notes: notes || null,
@@ -1743,7 +1996,12 @@ app.post(
 
       if (insertError) throw insertError;
 
-      // Sync admin review decision to DTTracker
+      // Sync to DTTracker: review_decision and status_changed (so contest/activation gets link + status)
+      const warnings: string[] = [];
+      let syncedToDTTracker: boolean | undefined;
+      let syncError: string | undefined;
+      const dttrackerConfigured = !!Deno.env.get("DTTRACKER_API_URL");
+
       try {
         const { data: entry } = await supabase
           .from("contest_entries")
@@ -1751,43 +2009,148 @@ app.post(
           .eq("id", entryId)
           .single();
 
-        if (entry) {
-          const payload: SyncPayload = {
+        const { data: campaignRow } = entry
+          ? await supabase
+              .from("campaigns")
+              .select("source_campaign_id, platform, contest_rules")
+              .eq("campaign_id", entry.campaign_id)
+              .maybeSingle()
+          : { data: null };
+        const activationId =
+          (campaignRow as { source_campaign_id?: string } | null)
+            ?.source_campaign_id ?? null;
+        const campaignPlatformRaw = (campaignRow as { platform?: string; contest_rules?: { platform?: string } } | null)?.contest_rules?.platform
+          ?? (campaignRow as { platform?: string } | null)?.platform;
+        const campaignPlatformNorm = campaignPlatformRaw
+          ? (String(campaignPlatformRaw).toLowerCase().trim() === "instagram"
+            ? "instagram"
+            : String(campaignPlatformRaw).toLowerCase().trim() === "youtube"
+              ? "youtube"
+              : "tiktok")
+          : undefined;
+
+        if (!activationId && status === "approved") {
+          console.warn(
+            "[sync] Campaign has no source_campaign_id (not linked to DTTracker). Approved entry will not appear in DTTracker. Link the campaign in Admin.",
+          );
+          warnings.push(
+            "Campaign is not linked to DTTracker. This approved entry will NOT appear in DTTracker until the campaign is linked.",
+          );
+        }
+
+        if (!dttrackerConfigured) {
+          console.warn("[sync] DTTracker API not configured, skipping sync");
+          warnings.push(
+            "DTTracker API is not configured on the server. Sync skipped.",
+          );
+          syncedToDTTracker = false;
+          syncError = "DTTRACKER_API_URL or DTTRACKER_API_KEY not set.";
+        } else if (entry && activationId) {
+          const postUrl = entry.post_url ?? undefined;
+          const creatorDisplay = await getCreatorDisplayInfo(supabase, entry.creator_id, campaignPlatformNorm);
+          // DTTracker expects creatorCampaignId (activation id) and assetId (entry/asset reviewed); include creator name/handle for contest platform
+          const reviewPayload: SyncPayload = {
             eventType: "review_decision",
             timestamp: now,
             data: {
-              submissionId: entryId,
-              entryId,
-              campaignId: entry.campaign_id,
-              creatorId: entry.creator_id,
-              postUrl: entry.post_url,
+              creatorCampaignId: activationId ?? undefined,
+              assetId: entryId,
               decision: status,
               feedback: notes || null,
               reviewerType: "admin",
               reviewedBy: adminUser.id,
-              reviewedAt: now,
+              postUrl,
+              assetUrl: postUrl,
+              contentUrl: postUrl,
+              post_url: postUrl,
+              entryId,
+              submissionId: entryId,
+              campaignId: entry.campaign_id,
+              creatorId: entry.creator_id,
+              creatorHandle: creatorDisplay.creatorHandle,
+              creatorName: creatorDisplay.creatorName,
+              creator_handle: creatorDisplay.creatorHandle,
+              creator_name: creatorDisplay.creatorName,
             },
           };
-
-          const syncResult = await syncToDTTracker(payload, supabase);
-          if (!syncResult.success) {
+          const reviewSync = await syncToDTTracker(reviewPayload, supabase);
+          if (!reviewSync.success) {
             await queueForRetry(
-              payload,
+              reviewPayload,
               "contest_entry",
               entryId,
-              syncResult.error ?? "Unknown error",
+              reviewSync.error ?? "Unknown error",
               supabase,
             );
+            syncedToDTTracker = false;
+            syncError = reviewSync.error ?? "review_decision sync failed.";
           }
+
+          // DTTracker expects creatorCampaignId (activation id), oldStatus, newStatus, changedBy; include content URL and creator name/handle
+          const statusPostUrl = entry.post_url ?? undefined;
+          const statusPayload: SyncPayload = {
+            eventType: "status_changed",
+            timestamp: now,
+            data: {
+              creatorCampaignId: activationId ?? undefined,
+              assetId: entryId,
+              submissionId: entryId,
+              oldStatus: "pending_review",
+              newStatus: newContestStatus,
+              changedBy: adminUser.id,
+              postUrl: statusPostUrl,
+              assetUrl: statusPostUrl,
+              contentUrl: statusPostUrl,
+              post_url: statusPostUrl,
+              entryId,
+              campaignId: entry.campaign_id,
+              creatorId: entry.creator_id,
+              creatorHandle: creatorDisplay.creatorHandle,
+              creatorName: creatorDisplay.creatorName,
+              creator_handle: creatorDisplay.creatorHandle,
+              creator_name: creatorDisplay.creatorName,
+            },
+          };
+          const statusSync = await syncToDTTracker(statusPayload, supabase);
+          if (!statusSync.success) {
+            await queueForRetry(
+              statusPayload,
+              "contest_entry",
+              entryId,
+              statusSync.error ?? "Unknown error",
+              supabase,
+            );
+            syncedToDTTracker = false;
+            syncError = syncError
+              ? `${syncError} status_changed: ${statusSync.error ?? "failed"}`
+              : statusSync.error ?? "status_changed sync failed.";
+          }
+
+          if (syncedToDTTracker !== false) {
+            syncedToDTTracker = true;
+          }
+        } else if (entry && !activationId) {
+          syncedToDTTracker = false;
+          syncError =
+            "Campaign is not linked to DTTracker. Link the campaign in Contest Review to sync approved entries.";
         }
       } catch (syncErr) {
         console.error(
           "[sync] Failed to sync admin contest review to DTTracker:",
           syncErr,
         );
+        syncedToDTTracker = false;
+        syncError =
+          syncErr instanceof Error ? syncErr.message : String(syncErr);
       }
 
-      return c.json({ ok: true, entry_id: entryId });
+      return c.json({
+        ok: true,
+        entry_id: entryId,
+        warnings,
+        syncedToDTTracker,
+        syncError: syncError ?? undefined,
+      });
     } catch (err) {
       console.error("Admin contest entry review error:", err);
       return c.json({ error: "Failed to update entry" }, 500);
@@ -1951,22 +2314,31 @@ app.post(
       // Credit creator wallet when verified
       if (status === "verified") {
         try {
-          const { data: earningResult, error: earningError } = await supabase
-            .rpc("complete_campaign_earning_internal", {
+          const { data: earningResult, error: earningError } =
+            await supabase.rpc("complete_campaign_earning_internal", {
               p_creator_campaign_id: campaignId,
             });
           if (earningError) {
             console.error("[sm-panel] Wallet crediting error:", earningError);
           } else {
-            const res = earningResult as { ok?: boolean; error?: string } | null;
+            const res = earningResult as {
+              ok?: boolean;
+              error?: string;
+            } | null;
             if (res && !res.ok) {
               console.error("[sm-panel] Wallet crediting failed:", res.error);
             } else {
-              console.log("[sm-panel] Wallet credited for campaign:", campaignId);
+              console.log(
+                "[sm-panel] Wallet credited for campaign:",
+                campaignId,
+              );
             }
           }
         } catch (walletErr) {
-          console.error("[sm-panel] Unexpected wallet crediting error:", walletErr);
+          console.error(
+            "[sm-panel] Unexpected wallet crediting error:",
+            walletErr,
+          );
         }
       }
 
@@ -1989,27 +2361,72 @@ app.post(
 
       if (insertError) throw insertError;
 
-      // Sync admin SM panel review decision to DTTracker
+      // Sync admin SM panel review decision to DTTracker, then status_changed + sm_panel_progress when verified
       try {
         const { data: submission } = await supabase
           .from("creator_campaigns")
           .select(
-            "id, campaign_id, creator_id, campaign:campaigns(source_campaign_id)",
+            "id, campaign_id, creator_id, proof_asset_url, proof_link, created_at, campaign:campaigns(source_campaign_id, platform)",
           )
           .eq("id", campaignId)
           .single();
 
         if (submission) {
-          const sourceCampaignId = (submission as any)?.campaign
-            ?.source_campaign_id;
+          const campaignRel = (submission as any)?.campaign;
+          const campaignObj = Array.isArray(campaignRel)
+            ? campaignRel[0]
+            : campaignRel;
+          const sourceCampaignId = campaignObj?.source_campaign_id;
+          const cCampaignId = (submission as { campaign_id: string }).campaign_id;
+          const cCreatorId = (submission as { creator_id: string }).creator_id;
+          const campaignPlatformRaw = (campaignObj as { platform?: string })?.platform;
+          const campaignPlatformNorm: SocialPlatform | undefined = campaignPlatformRaw
+            ? (String(campaignPlatformRaw).toLowerCase().trim() === "instagram"
+              ? "instagram"
+              : String(campaignPlatformRaw).toLowerCase().trim() === "youtube"
+                ? "youtube"
+                : "tiktok")
+            : undefined;
+          const creatorDisplay = await getCreatorDisplayInfo(supabase, cCreatorId, campaignPlatformNorm);
+
+          // Register submission in DTTracker first (so review_decision can find it)
+          if (sourceCampaignId) {
+            const createPayload: SyncPayload = {
+              eventType: "submission_created",
+              timestamp: (submission as any).created_at ?? now,
+              data: {
+                creatorCampaignId: sourceCampaignId,
+                assetId: campaignId,
+                submissionId: campaignId,
+                campaignId: cCampaignId,
+                creatorId: cCreatorId,
+                creatorHandle: creatorDisplay.creatorHandle,
+                creatorName: creatorDisplay.creatorName,
+                creator_handle: creatorDisplay.creatorHandle,
+                creator_name: creatorDisplay.creatorName,
+                postUrl: (submission as any).proof_asset_url ?? (submission as any).proof_link ?? undefined,
+                submittedAt: (submission as any).created_at ?? now,
+                submittedBy: cCreatorId,
+              },
+            };
+            const createResult = await syncToDTTracker(createPayload, supabase);
+            if (!createResult.success) {
+              console.warn("[sm-panel] submission_created sync failed (may already exist):", createResult.error);
+            }
+          }
+
           const payload: SyncPayload = {
             eventType: "review_decision",
             timestamp: now,
             data: {
               submissionId: campaignId,
               creatorCampaignId: sourceCampaignId || campaignId,
-              campaignId: (submission as { campaign_id: string }).campaign_id,
-              creatorId: (submission as { creator_id: string }).creator_id,
+              campaignId: cCampaignId,
+              creatorId: cCreatorId,
+              creatorHandle: creatorDisplay.creatorHandle,
+              creatorName: creatorDisplay.creatorName,
+              creator_handle: creatorDisplay.creatorHandle,
+              creator_name: creatorDisplay.creatorName,
               decision: status,
               feedback: notes || null,
               reviewerType: "admin",
@@ -2027,6 +2444,134 @@ app.post(
               syncResult.error ?? "Unknown error",
               supabase,
             );
+          }
+
+          // When verified, send status_changed (newStatus: "completed" so DTTracker counts it), verification_completed, and sm_panel_progress
+          if (status === "verified" && sourceCampaignId) {
+            const statusPayload: SyncPayload = {
+              eventType: "status_changed",
+              timestamp: now,
+              data: {
+                activationId: sourceCampaignId,
+                creatorCampaignId: sourceCampaignId,
+                assetId: campaignId,
+                submissionId: campaignId,
+                oldStatus: "posted_submitted",
+                newStatus: "completed",
+                changedBy: adminUser.id,
+                campaignId: cCampaignId,
+                creatorId: cCreatorId,
+                creatorHandle: creatorDisplay.creatorHandle,
+                creatorName: creatorDisplay.creatorName,
+                creator_handle: creatorDisplay.creatorHandle,
+                creator_name: creatorDisplay.creatorName,
+              },
+            };
+            const statusSync = await syncToDTTracker(statusPayload, supabase);
+            if (!statusSync.success) {
+              console.warn(
+                "[sync] SM panel status_changed failed:",
+                statusSync.error,
+              );
+              await queueForRetry(
+                statusPayload,
+                "creator_campaign",
+                campaignId,
+                statusSync.error ?? "Unknown error",
+                supabase,
+              );
+            }
+
+            // Send verification_completed so DTTracker can count task as completed and update progress bar
+            const verificationPayload: SyncPayload = {
+              eventType: "verification_completed",
+              timestamp: now,
+              data: {
+                activationId: sourceCampaignId,
+                assetId: campaignId,
+                submissionId: campaignId,
+                creatorCampaignId: sourceCampaignId,
+                campaignId: cCampaignId,
+                creatorId: cCreatorId,
+                creatorHandle: creatorDisplay.creatorHandle,
+                creatorName: creatorDisplay.creatorName,
+                creator_handle: creatorDisplay.creatorHandle,
+                creator_name: creatorDisplay.creatorName,
+                verificationType: "sm_panel",
+                verificationStatus: "verified",
+                verificationResults: {
+                  taskCompletedVerified: true,
+                  screenshotVerified: true,
+                  authenticityScore: 1,
+                  details: [
+                    {
+                      metric: "admin_review",
+                      verified: true,
+                      confidence: 1,
+                    },
+                  ],
+                },
+                verifiedAt: now,
+              },
+            };
+            const verificationSync = await syncToDTTracker(
+              verificationPayload,
+              supabase,
+            );
+            if (!verificationSync.success) {
+              console.warn(
+                "[sync] SM panel verification_completed failed:",
+                verificationSync.error,
+              );
+              await queueForRetry(
+                verificationPayload,
+                "creator_campaign",
+                campaignId,
+                verificationSync.error ?? "Unknown error",
+                supabase,
+              );
+            }
+
+            const completedStatuses = [
+              "posted_submitted",
+              "posted_verified",
+              "paid",
+              "submitted",
+            ];
+            const { count: totalCount, error: totalErr } = await supabase
+              .from("creator_campaigns")
+              .select("id", { count: "exact", head: true })
+              .eq("campaign_id", cCampaignId);
+            const { count: completedCount, error: completedErr } =
+              await supabase
+                .from("creator_campaigns")
+                .select("id", { count: "exact", head: true })
+                .eq("campaign_id", cCampaignId)
+                .in("status", completedStatuses);
+
+            if (!totalErr && !completedErr) {
+              const progressPayload: SyncPayload = {
+                eventType: "sm_panel_progress",
+                timestamp: now,
+                data: {
+                  activationId: sourceCampaignId,
+                  campaignId: cCampaignId,
+                  totalCount: totalCount ?? 0,
+                  completedCount: completedCount ?? 0,
+                  pendingCount: (totalCount ?? 0) - (completedCount ?? 0),
+                },
+              };
+              const progressSync = await syncToDTTracker(
+                progressPayload,
+                supabase,
+              );
+              if (!progressSync.success) {
+                console.warn(
+                  "[sync] SM panel progress failed:",
+                  progressSync.error,
+                );
+              }
+            }
           }
         }
       } catch (syncErr) {
@@ -2856,11 +3401,24 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
     try {
       const { data: ccRow } = await supabase
         .from("creator_campaigns")
-        .select("creator_id, campaign:campaigns(source_campaign_id)")
+        .select("creator_id, campaign:campaigns(source_campaign_id, platform)")
         .eq("id", creatorCampaignId)
         .maybeSingle();
-      const sourceCampaignId = (ccRow as any)?.campaign?.source_campaign_id;
+      const campaignRel = (ccRow as any)?.campaign;
+      const campaignObj = Array.isArray(campaignRel) ? campaignRel[0] : campaignRel;
+      const sourceCampaignId = campaignObj?.source_campaign_id;
       const creatorId = (ccRow as any)?.creator_id;
+      const campaignPlatformRaw = (campaignObj as { platform?: string })?.platform;
+      const campaignPlatformNorm: SocialPlatform | undefined = campaignPlatformRaw
+        ? (String(campaignPlatformRaw).toLowerCase().trim() === "instagram"
+          ? "instagram"
+          : String(campaignPlatformRaw).toLowerCase().trim() === "youtube"
+            ? "youtube"
+            : "tiktok")
+        : undefined;
+      const creatorDisplay = creatorId
+        ? await getCreatorDisplayInfo(supabase, creatorId, campaignPlatformNorm)
+        : { creatorHandle: "@unknown" as string, creatorName: "Creator" as string };
       const payload: SyncPayload = {
         eventType: "post_submitted",
         timestamp: new Date().toISOString(),
@@ -2870,6 +3428,10 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
           platform: platform || "tiktok",
           submittedAt: new Date().toISOString(),
           submittedBy: creatorId ?? undefined,
+          creatorHandle: creatorDisplay.creatorHandle,
+          creatorName: creatorDisplay.creatorName,
+          creator_handle: creatorDisplay.creatorHandle,
+          creator_name: creatorDisplay.creatorName,
         },
       };
 
@@ -2911,7 +3473,10 @@ app.post("/make-server-8061e72e/api/public/post/submit", async (c) => {
             "x-internal-secret": cronSecret,
           },
         }).catch((err) => {
-          console.error("[scrape-trigger] Failed to trigger immediate scrape:", err);
+          console.error(
+            "[scrape-trigger] Failed to trigger immediate scrape:",
+            err,
+          );
         });
 
         console.log("[scrape-trigger] Immediate scrape job triggered");
@@ -3773,15 +4338,28 @@ app.post("/make-server-8061e72e/sync/status-change", async (c) => {
       return c.json({ error: "Missing creatorCampaignId or newStatus" }, 400);
     }
 
-    // Get DTTracker activation_id from campaign
+    // Get DTTracker activation_id and campaign platform from campaign, creator_id for display
     const { data: creatorCampaign } = await supabase
       .from("creator_campaigns")
-      .select("campaign:campaigns(source_campaign_id)")
+      .select("creator_id, campaign:campaigns(source_campaign_id, platform)")
       .eq("id", creatorCampaignId)
       .maybeSingle();
 
-    const dttrackerActivationId = (creatorCampaign as any)?.campaign
-      ?.source_campaign_id;
+    const campaignRel = (creatorCampaign as any)?.campaign;
+    const campaignObj = Array.isArray(campaignRel) ? campaignRel[0] : campaignRel;
+    const dttrackerActivationId = campaignObj?.source_campaign_id;
+    const campaignPlatformRaw = (campaignObj as { platform?: string })?.platform;
+    const campaignPlatformNorm: SocialPlatform | undefined = campaignPlatformRaw
+      ? (String(campaignPlatformRaw).toLowerCase().trim() === "instagram"
+        ? "instagram"
+        : String(campaignPlatformRaw).toLowerCase().trim() === "youtube"
+          ? "youtube"
+          : "tiktok")
+      : undefined;
+    const creatorId = (creatorCampaign as { creator_id?: string })?.creator_id;
+    const creatorDisplay = creatorId
+      ? await getCreatorDisplayInfo(supabase, creatorId, campaignPlatformNorm)
+      : { creatorHandle: "@unknown" as string, creatorName: "Creator" as string };
 
     const payload: SyncPayload = {
       eventType: "status_changed",
@@ -3792,6 +4370,10 @@ app.post("/make-server-8061e72e/sync/status-change", async (c) => {
         oldStatus: oldStatus ?? null,
         newStatus,
         changedBy: user.id,
+        creatorHandle: creatorDisplay.creatorHandle,
+        creatorName: creatorDisplay.creatorName,
+        creator_handle: creatorDisplay.creatorHandle,
+        creator_name: creatorDisplay.creatorName,
       },
     };
 
@@ -3819,6 +4401,89 @@ app.post("/make-server-8061e72e/sync/status-change", async (c) => {
   } catch (err) {
     console.error("Status change sync error:", err);
     return c.json({ error: "Failed to sync status change" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/sync/sm-panel-progress
+// Send SM panel task progress to DTTracker (total + completed count for progress bar only).
+app.post("/make-server-8061e72e/sync/sm-panel-progress", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      creatorCampaignId?: string;
+    };
+    const creatorCampaignId = body.creatorCampaignId;
+    if (!creatorCampaignId) {
+      return c.json({ error: "Missing creatorCampaignId" }, 400);
+    }
+
+    const { data: row, error: lookupErr } = await supabase
+      .from("creator_campaigns")
+      .select("campaign_id, campaign:campaigns(source_campaign_id, campaign_type)")
+      .eq("id", creatorCampaignId)
+      .maybeSingle();
+
+    if (lookupErr || !row) {
+      return c.json({ error: "Creator campaign not found" }, 404);
+    }
+
+    const campaignRel = (row as any).campaign;
+    const campaign = Array.isArray(campaignRel) ? campaignRel[0] : campaignRel;
+    const campaignId = (row as { campaign_id: string }).campaign_id;
+    const sourceCampaignId = campaign?.source_campaign_id;
+    const campaignType = campaign?.campaign_type;
+
+    if (campaignType !== "sm_panel") {
+      return c.json({
+        success: false,
+        error: "Campaign is not an SM panel",
+        code: "not_sm_panel",
+      }, 400);
+    }
+    if (!sourceCampaignId) {
+      return c.json({
+        success: false,
+        error: "Campaign not linked to DTTracker. Link in Admin to sync progress.",
+        code: "campaign_not_linked",
+      }, 400);
+    }
+
+    const { count: totalCount, error: totalErr } = await supabase
+      .from("creator_campaigns")
+      .select("id", { count: "exact", head: true })
+      .eq("campaign_id", campaignId);
+
+    const completedStatuses = ["posted_submitted", "posted_verified", "paid", "submitted"];
+    const { count: completedCount, error: completedErr } = await supabase
+      .from("creator_campaigns")
+      .select("id", { count: "exact", head: true })
+      .eq("campaign_id", campaignId)
+      .in("status", completedStatuses);
+
+    if (totalErr || completedErr) {
+      console.error("[sm-panel-progress] Count error:", totalErr || completedErr);
+      return c.json({ error: "Failed to count progress" }, 500);
+    }
+
+    const payload: SyncPayload = {
+      eventType: "sm_panel_progress",
+      timestamp: new Date().toISOString(),
+      data: {
+        activationId: sourceCampaignId,
+        campaignId,
+        totalCount: totalCount ?? 0,
+        completedCount: completedCount ?? 0,
+        pendingCount: (totalCount ?? 0) - (completedCount ?? 0),
+      },
+    };
+
+    const result = await syncToDTTracker(payload, supabase);
+    return c.json(result);
+  } catch (err) {
+    console.error("SM panel progress sync error:", err);
+    return c.json({ error: "Failed to sync SM panel progress" }, 500);
   }
 });
 
@@ -3919,30 +4584,99 @@ app.post("/make-server-8061e72e/sync/contest-entry-submitted", async (c) => {
       return c.json({ error: "Missing entryId or postUrl" }, 400);
     }
 
-    const payload: SyncPayload = {
-      eventType: "post_submitted",
+    // Look up DTTracker activation ID from the campaign
+    const { data: campaignRow } = campaignId
+      ? await supabase
+          .from("campaigns")
+          .select("source_campaign_id")
+          .eq("campaign_id", campaignId)
+          .maybeSingle()
+      : { data: null };
+    const activationId = (campaignRow as { source_campaign_id?: string } | null)
+      ?.source_campaign_id ?? null;
+
+    if (!activationId) {
+      return c.json({
+        success: false,
+        error: "Campaign not linked to DTTracker. Link the campaign in Admin so submissions and post URLs sync.",
+      });
+    }
+
+    const platform = postUrl.includes("instagram") ? "instagram" : postUrl.includes("tiktok") ? "tiktok" : postUrl.includes("youtube") ? "youtube" : "social";
+    const handlePlatform: SocialPlatform | undefined = platform === "instagram" || platform === "tiktok" || platform === "youtube" ? platform : undefined;
+    const creatorDisplay = creatorId
+      ? await getCreatorDisplayInfo(supabase, creatorId, handlePlatform)
+      : { creatorHandle: "@unknown", creatorName: "Creator" };
+
+    // submission_created: send content URL and creator name/handle so DTTracker shows creator instead of @Unknown
+    const submissionPayload: SyncPayload = {
+      eventType: "submission_created",
       timestamp: new Date().toISOString(),
       data: {
+        creatorCampaignId: activationId,
+        assetId: entryId,
         entryId,
         campaignId: campaignId ?? null,
         creatorId: creatorId ?? null,
+        creatorHandle: creatorDisplay.creatorHandle,
+        creatorName: creatorDisplay.creatorName,
+        creator_handle: creatorDisplay.creatorHandle,
+        creator_name: creatorDisplay.creatorName,
         postUrl,
+        assetUrl: postUrl,
+        contentUrl: postUrl,
+        post_url: postUrl,
+        platform,
         submittedAt: new Date().toISOString(),
         submittedBy: user.id,
       },
     };
-
-    const result = await syncToDTTracker(payload, supabase);
-
-    if (!result.success) {
+    const submissionResult = await syncToDTTracker(submissionPayload, supabase);
+    if (!submissionResult.success) {
       await queueForRetry(
-        payload,
+        submissionPayload,
         "contest_entry",
         entryId,
-        result.error ?? "Unknown error",
+        submissionResult.error ?? "Unknown error",
         supabase,
       );
     }
+
+    // post_submitted: so DTTracker gets the post URL and creator name/handle for scraping/display
+    const postSubmittedPayload: SyncPayload = {
+      eventType: "post_submitted",
+      timestamp: new Date().toISOString(),
+      data: {
+        creatorCampaignId: activationId,
+        postUrl,
+        assetUrl: postUrl,
+        contentUrl: postUrl,
+        platform,
+        entryId,
+        campaignId: campaignId ?? null,
+        creatorId: creatorId ?? null,
+        creatorHandle: creatorDisplay.creatorHandle,
+        creatorName: creatorDisplay.creatorName,
+        creator_handle: creatorDisplay.creatorHandle,
+        creator_name: creatorDisplay.creatorName,
+        submittedAt: new Date().toISOString(),
+        submittedBy: user.id,
+      },
+    };
+    const postSubmittedResult = await syncToDTTracker(postSubmittedPayload, supabase);
+    if (!postSubmittedResult.success) {
+      await queueForRetry(
+        postSubmittedPayload,
+        "contest_entry",
+        entryId,
+        postSubmittedResult.error ?? "Unknown error",
+        supabase,
+      );
+    }
+
+    const result = submissionResult.success && postSubmittedResult.success
+      ? { success: true }
+      : { success: false, error: submissionResult.error ?? postSubmittedResult.error };
 
     return c.json(result);
   } catch (err) {
@@ -3950,6 +4684,312 @@ app.post("/make-server-8061e72e/sync/contest-entry-submitted", async (c) => {
     return c.json({ error: "Failed to sync post submission" }, 500);
   }
 });
+
+// POST /make-server-8061e72e/admin/resync-contest-entries
+// Re-sync all contest entries for a campaign to DTTracker (admin or service role)
+app.post(
+  "/make-server-8061e72e/admin/resync-contest-entries",
+  async (c) => {
+    try {
+      // Allow service role key OR admin user JWT
+      const authHeader = c.req.header("Authorization") ?? "";
+      const token = authHeader.replace("Bearer ", "").trim();
+      const serviceRoleKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+      // Also check JWT payload for service_role claim
+      let isServiceRole = serviceRoleKey && token === serviceRoleKey;
+      if (!isServiceRole && token) {
+        try {
+          const payload = JSON.parse(atob(token.split(".")[1]));
+          if (payload.role === "service_role") isServiceRole = true;
+        } catch { /* not a valid JWT */ }
+      }
+      console.log("[resync] isServiceRole:", isServiceRole);
+
+      if (!isServiceRole) {
+        const adminUser = await requireAdmin(c);
+        if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+      }
+
+      const { campaign_id } = (await c.req.json().catch(() => ({}))) as {
+        campaign_id?: string;
+      };
+      if (!campaign_id)
+        return c.json({ error: "Missing campaign_id" }, 400);
+
+      const { data: campaign } = await supabase
+        .from("campaigns")
+        .select("source_campaign_id, platform, contest_rules")
+        .eq("campaign_id", campaign_id)
+        .maybeSingle();
+      const activationId = (campaign as any)?.source_campaign_id;
+      if (!activationId)
+        return c.json({ error: "Campaign not linked to DTTracker" }, 400);
+      const campaignPlatformRaw = (campaign as { platform?: string; contest_rules?: { platform?: string } })?.contest_rules?.platform
+        ?? (campaign as { platform?: string })?.platform;
+      const campaignPlatformNorm: SocialPlatform | undefined = campaignPlatformRaw
+        ? (String(campaignPlatformRaw).toLowerCase().trim() === "instagram"
+          ? "instagram"
+          : String(campaignPlatformRaw).toLowerCase().trim() === "youtube"
+            ? "youtube"
+            : "tiktok")
+        : undefined;
+
+      // Only resync approved (selected) entries to DTTracker — unapproved/rejected entries are not sent
+      const { data: entries } = await supabase
+        .from("contest_entries")
+        .select("id, creator_id, post_url, created_at")
+        .eq("campaign_id", campaign_id)
+        .eq("status", "selected");
+
+      const results: { entryId: string; success: boolean; error?: string }[] = [];
+      const platformFromUrl = (url: string | null) =>
+        !url ? "social" : url.includes("instagram") ? "instagram" : url.includes("tiktok") ? "tiktok" : url.includes("youtube") ? "youtube" : "social";
+      for (const entry of entries ?? []) {
+        const postUrl = entry.post_url ?? "";
+        const platform = platformFromUrl(postUrl);
+        const creatorDisplay = await getCreatorDisplayInfo(supabase, entry.creator_id, campaignPlatformNorm);
+        // submission_created with content URL and creator name/handle so DTTracker shows creator instead of @Unknown
+        const payload: SyncPayload = {
+          eventType: "submission_created",
+          timestamp: entry.created_at ?? new Date().toISOString(),
+          data: {
+            creatorCampaignId: activationId,
+            assetId: entry.id,
+            entryId: entry.id,
+            campaignId: campaign_id,
+            creatorId: entry.creator_id,
+            creatorHandle: creatorDisplay.creatorHandle,
+            creatorName: creatorDisplay.creatorName,
+            creator_handle: creatorDisplay.creatorHandle,
+            creator_name: creatorDisplay.creatorName,
+            postUrl: postUrl || undefined,
+            assetUrl: postUrl || undefined,
+            contentUrl: postUrl || undefined,
+            post_url: postUrl || undefined,
+            platform,
+            submittedAt: entry.created_at,
+            submittedBy: entry.creator_id,
+          },
+        };
+        let result = await syncToDTTracker(payload, supabase);
+        if (postUrl) {
+          const postSubmittedPayload: SyncPayload = {
+            eventType: "post_submitted",
+            timestamp: entry.created_at ?? new Date().toISOString(),
+            data: {
+              creatorCampaignId: activationId,
+              postUrl,
+              assetUrl: postUrl,
+              contentUrl: postUrl,
+              platform,
+              entryId: entry.id,
+              campaignId: campaign_id,
+              creatorId: entry.creator_id,
+              creatorHandle: creatorDisplay.creatorHandle,
+              creatorName: creatorDisplay.creatorName,
+              creator_handle: creatorDisplay.creatorHandle,
+              creator_name: creatorDisplay.creatorName,
+              submittedAt: entry.created_at,
+              submittedBy: entry.creator_id,
+            },
+          };
+          const postResult = await syncToDTTracker(postSubmittedPayload, supabase);
+          if (!postResult.success) result = postResult;
+        }
+        results.push({
+          entryId: entry.id,
+          success: result.success,
+          error: result.error,
+        });
+      }
+
+      return c.json({ ok: true, results });
+    } catch (err) {
+      console.error("Resync contest entries error:", err);
+      return c.json({ error: "Failed to resync" }, 500);
+    }
+  },
+);
+
+// POST /make-server-8061e72e/admin/resync-sm-panel-submissions
+// Re-sync completed SM panel submissions for a campaign to DTTracker (status_changed + verification_completed + sm_panel_progress)
+app.post(
+  "/make-server-8061e72e/admin/resync-sm-panel-submissions",
+  async (c) => {
+    try {
+      const authHeader = c.req.header("Authorization") ?? "";
+      const token = authHeader.replace("Bearer ", "").trim();
+      const serviceRoleKey = (Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "").trim();
+      let isServiceRole = serviceRoleKey && token === serviceRoleKey;
+      if (!isServiceRole && token) {
+        try {
+          const payload = JSON.parse(atob(token.split(".")[1]));
+          if (payload.role === "service_role") isServiceRole = true;
+        } catch { /* ignore */ }
+      }
+      if (!isServiceRole) {
+        const adminUser = await requireAdmin(c);
+        if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
+      }
+
+      const { campaign_id } = (await c.req.json().catch(() => ({}))) as {
+        campaign_id?: string;
+      };
+      if (!campaign_id)
+        return c.json({ error: "Missing campaign_id" }, 400);
+
+      const { data: campaignRow } = await supabase
+        .from("campaigns")
+        .select("source_campaign_id, campaign_type, platform")
+        .eq("campaign_id", campaign_id)
+        .maybeSingle();
+      const sourceCampaignId = (campaignRow as { source_campaign_id?: string } | null)?.source_campaign_id;
+      const campaignType = (campaignRow as { campaign_type?: string } | null)?.campaign_type;
+      if (!sourceCampaignId || campaignType !== "sm_panel")
+        return c.json({ error: "Campaign not linked to DTTracker or not an SM panel" }, 400);
+      const campaignPlatformRaw = (campaignRow as { platform?: string } | null)?.platform;
+      const campaignPlatformNorm: SocialPlatform | undefined = campaignPlatformRaw
+        ? (String(campaignPlatformRaw).toLowerCase().trim() === "instagram"
+          ? "instagram"
+          : String(campaignPlatformRaw).toLowerCase().trim() === "youtube"
+            ? "youtube"
+            : "tiktok")
+        : undefined;
+
+      const completedStatuses = ["posted_submitted", "posted_verified", "paid", "submitted"];
+      const { data: rows } = await supabase
+        .from("creator_campaigns")
+        .select("id, campaign_id, creator_id, status, updated_at, proof_asset_url, proof_link, created_at")
+        .eq("campaign_id", campaign_id)
+        .in("status", completedStatuses);
+
+      const results: { creatorCampaignId: string; success: boolean; error?: string }[] = [];
+      const now = new Date().toISOString();
+
+      for (const row of rows ?? []) {
+        const ccId = row.id;
+        const cCampaignId = row.campaign_id;
+        const cCreatorId = row.creator_id;
+        const creatorDisplay = await getCreatorDisplayInfo(supabase, cCreatorId, campaignPlatformNorm);
+
+        // Register submission in DTTracker first
+        const createPayload: SyncPayload = {
+          eventType: "submission_created",
+          timestamp: (row as any).created_at ?? now,
+          data: {
+            creatorCampaignId: sourceCampaignId,
+            assetId: ccId,
+            submissionId: ccId,
+            campaignId: cCampaignId,
+            creatorId: cCreatorId,
+            creatorHandle: creatorDisplay.creatorHandle,
+            creatorName: creatorDisplay.creatorName,
+            creator_handle: creatorDisplay.creatorHandle,
+            creator_name: creatorDisplay.creatorName,
+            postUrl: (row as any).proof_asset_url ?? (row as any).proof_link ?? undefined,
+            submittedAt: (row as any).created_at ?? now,
+            submittedBy: cCreatorId,
+          },
+        };
+        const createResult = await syncToDTTracker(createPayload, supabase);
+        if (!createResult.success) {
+          console.warn("[resync] submission_created failed (may already exist):", createResult.error);
+        }
+
+        const statusPayload: SyncPayload = {
+          eventType: "status_changed",
+          timestamp: now,
+          data: {
+            activationId: sourceCampaignId,
+            creatorCampaignId: sourceCampaignId,
+            assetId: ccId,
+            submissionId: ccId,
+            oldStatus: "posted_submitted",
+            newStatus: "completed",
+            campaignId: cCampaignId,
+            creatorId: cCreatorId,
+            creatorHandle: creatorDisplay.creatorHandle,
+            creatorName: creatorDisplay.creatorName,
+            creator_handle: creatorDisplay.creatorHandle,
+            creator_name: creatorDisplay.creatorName,
+          },
+        };
+        const statusResult = await syncToDTTracker(statusPayload, supabase);
+        if (!statusResult.success) {
+          console.warn("[resync] status_changed failed (non-critical):", statusResult.error);
+        }
+
+        const verificationPayload: SyncPayload = {
+          eventType: "verification_completed",
+          timestamp: now,
+          data: {
+            activationId: sourceCampaignId,
+            assetId: ccId,
+            submissionId: ccId,
+            creatorCampaignId: sourceCampaignId,
+            campaignId: cCampaignId,
+            creatorId: cCreatorId,
+            creatorHandle: creatorDisplay.creatorHandle,
+            creatorName: creatorDisplay.creatorName,
+            creator_handle: creatorDisplay.creatorHandle,
+            creator_name: creatorDisplay.creatorName,
+            verificationType: "sm_panel",
+            verificationStatus: "verified",
+            verificationResults: {
+              taskCompletedVerified: true,
+              screenshotVerified: true,
+              authenticityScore: 1,
+              details: [{ metric: "resync", verified: true, confidence: 1 }],
+            },
+            verifiedAt: now,
+          },
+        };
+        const verificationResult = await syncToDTTracker(verificationPayload, supabase);
+        if (!verificationResult.success) {
+          console.warn("[resync] verification_completed failed (non-critical):", verificationResult.error);
+        }
+
+        // Report success based on submission_created (the primary sync event)
+        // status_changed and verification_completed are supplementary
+        results.push({
+          creatorCampaignId: ccId,
+          success: createResult.success,
+          error: createResult.success ? undefined : createResult.error,
+        });
+      }
+
+      const { count: totalCount, error: totalErr } = await supabase
+        .from("creator_campaigns")
+        .select("id", { count: "exact", head: true })
+        .eq("campaign_id", campaign_id);
+      const { count: completedCount, error: completedErr } = await supabase
+        .from("creator_campaigns")
+        .select("id", { count: "exact", head: true })
+        .eq("campaign_id", campaign_id)
+        .in("status", completedStatuses);
+
+      if (!totalErr && !completedErr) {
+        const progressPayload: SyncPayload = {
+          eventType: "sm_panel_progress",
+          timestamp: now,
+          data: {
+            activationId: sourceCampaignId,
+            campaignId: campaign_id,
+            totalCount: totalCount ?? 0,
+            completedCount: completedCount ?? 0,
+            pendingCount: (totalCount ?? 0) - (completedCount ?? 0),
+          },
+        };
+        await syncToDTTracker(progressPayload, supabase);
+      }
+
+      return c.json({ ok: true, results });
+    } catch (err) {
+      console.error("Resync SM panel submissions error:", err);
+      return c.json({ error: "Failed to resync" }, 500);
+    }
+  },
+);
 
 // POST /make-server-8061e72e/sync/post-submitted
 // Sync post URL submission to DTTracker
@@ -4033,7 +5073,7 @@ app.post(
         return c.json({ error: "Missing entryId or newStatus" }, 400);
       }
 
-      // Fetch entry details
+      // Fetch entry details and campaign activation id (for DTTracker to attach link to activation)
       const { data: entry } = await supabase
         .from("contest_entries")
         .select("id, campaign_id, creator_id, post_url")
@@ -4044,17 +5084,34 @@ app.post(
         return c.json({ error: "Contest entry not found" }, 404);
       }
 
+      const { data: campaignRow } = await supabase
+        .from("campaigns")
+        .select("source_campaign_id")
+        .eq("campaign_id", entry.campaign_id)
+        .maybeSingle();
+      const activationId =
+        (campaignRow as { source_campaign_id?: string } | null)
+          ?.source_campaign_id ?? undefined;
+
+      if (!activationId) {
+        return c.json({
+          success: false,
+          error: "Campaign not linked to DTTracker. Link the campaign in Admin to sync.",
+        });
+      }
+
       const payload: SyncPayload = {
         eventType: "status_changed",
         timestamp: new Date().toISOString(),
         data: {
-          entryId,
-          campaignId: entry.campaign_id,
-          creatorId: entry.creator_id,
-          postUrl: entry.post_url,
+          creatorCampaignId: activationId,
           oldStatus: oldStatus ?? null,
           newStatus,
           changedBy: user.id,
+          postUrl: entry.post_url ?? undefined,
+          entryId,
+          campaignId: entry.campaign_id,
+          creatorId: entry.creator_id,
         },
       };
 
@@ -4462,6 +5519,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
       case "activation_created":
       case "activation_updated": {
         // Create or update campaign in Dobble Tap (supports DTTracker activations)
+        console.log(`[webhook] ${eventType} payload:`, JSON.stringify(data));
         const payload = data as Record<string, unknown>;
         const dttrackerCampaignId =
           normalizeId(payload.dttrackerCampaignId) ??
@@ -4565,7 +5623,9 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
             : null;
 
         const smPanelActivityType =
-          campaignType === "sm_panel" ? normalizeText(payload.task_type) : null;
+          (campaignType === "sm_panel" || campaignType === "contest")
+            ? getDobbleTapActivityType(normalizeText(payload.task_type))
+            : null;
 
         const campaignPayload = {
           brand,
@@ -4608,11 +5668,12 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
             .eq("campaign_id", existing.campaign_id);
           if (updateErr) {
             console.error("[webhook] Failed to update campaign:", updateErr);
-            return c.json({ error: "Failed to update campaign" }, 500);
+            return c.json({ error: "Failed to update campaign", details: updateErr.message ?? String(updateErr), code: updateErr.code ?? null }, 500);
           }
           return c.json({ status: "ok", campaignId: existing.campaign_id });
         }
 
+        console.log("[webhook] Inserting campaign payload:", JSON.stringify(campaignPayload));
         const { data: campaign, error: createErr } = await supabase
           .from("campaigns")
           .insert(campaignPayload)
@@ -4621,7 +5682,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
 
         if (createErr) {
           console.error("[webhook] Failed to create campaign:", createErr);
-          return c.json({ error: "Failed to create campaign" }, 500);
+          return c.json({ error: "Failed to create campaign", details: createErr.message ?? String(createErr), code: createErr.code ?? null }, 500);
         }
 
         return c.json({
@@ -5361,7 +6422,10 @@ app.post(
           const quotedAmount = (data as any)?.quoted_amount ?? 0;
           await sendEmail({
             to: profile.email,
-            subject: decision === "accepted" ? "Your Quote Was Accepted" : "Quote Update",
+            subject:
+              decision === "accepted"
+                ? "Your Quote Was Accepted"
+                : "Quote Update",
             html: quoteDecisionEmailHtml(
               decision as "accepted" | "declined",
               quotedAmount,

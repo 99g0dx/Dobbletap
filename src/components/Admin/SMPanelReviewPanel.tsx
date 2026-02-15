@@ -89,8 +89,92 @@ export const SMPanelReviewPanel: React.FC = () => {
     null
   );
   const [updating, setUpdating] = useState(false);
+  const [campaignSourceId, setCampaignSourceId] = useState<string | null>(null);
+  const [dttrackerLinkLoading, setDttrackerLinkLoading] = useState(false);
+  const [dttrackerLinkSaving, setDttrackerLinkSaving] = useState(false);
+  const [dttrackerInputValue, setDttrackerInputValue] = useState("");
+  const [dttrackerConfigured, setDttrackerConfigured] = useState<
+    boolean | null
+  >(null);
+  const [resyncLoading, setResyncLoading] = useState(false);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const getValidToken = async (): Promise<string | null> => {
+    const { error } = await supabase.auth.getUser();
+    if (error) await supabase.auth.refreshSession();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    return session?.access_token ?? null;
+  };
+
+  // Fetch campaign DTTracker link status when a campaign is selected
+  useEffect(() => {
+    if (!selectedCampaign?.id) {
+      setCampaignSourceId(null);
+      setDttrackerInputValue("");
+      return;
+    }
+    let cancelled = false;
+    setDttrackerLinkLoading(true);
+    (async () => {
+      try {
+        const token = await getValidToken();
+        if (!token || cancelled) return;
+        const res = await fetch(
+          `${ADMIN_FUNCTION_BASE}/admin/campaigns/${selectedCampaign.id}`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              apikey: ADMIN_ANON_KEY,
+            },
+          },
+        );
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && json?.source_campaign_id) {
+          setCampaignSourceId(json.source_campaign_id);
+          setDttrackerInputValue(json.source_campaign_id);
+        } else if (!cancelled) {
+          setCampaignSourceId(null);
+          setDttrackerInputValue("");
+        }
+      } catch {
+        if (!cancelled) setCampaignSourceId(null);
+      } finally {
+        if (!cancelled) setDttrackerLinkLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCampaign?.id]);
+
+  // Fetch DTTracker API config status on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = await getValidToken();
+        if (!token || cancelled) return;
+        const res = await fetch(`${ADMIN_FUNCTION_BASE}/admin/api-status`, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: ADMIN_ANON_KEY,
+          },
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok) {
+          setDttrackerConfigured(!!json.dttracker);
+        }
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const fetchSubmissions = useCallback(async () => {
     setLoading(true);
@@ -277,6 +361,110 @@ export const SMPanelReviewPanel: React.FC = () => {
     }
   };
 
+  const handleLinkDttracker = async () => {
+    const id = dttrackerInputValue.trim();
+    if (!id || !selectedCampaign?.id) {
+      toast.error("Enter DTTracker activation/campaign ID");
+      return;
+    }
+    setDttrackerLinkSaving(true);
+    try {
+      const token = await getValidToken();
+      if (!token) {
+        toast.error("Not authenticated");
+        return;
+      }
+      const res = await fetch(
+        `${ADMIN_FUNCTION_BASE}/admin/campaigns/${selectedCampaign.id}/link-dttracker`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: ADMIN_ANON_KEY,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ source_campaign_id: id }),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json.error || "Failed to link");
+      }
+      setCampaignSourceId(id);
+      toast.success(
+        "Campaign linked to DTTracker. Approved entries will sync to sm panel.",
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to link");
+    } finally {
+      setDttrackerLinkSaving(false);
+    }
+  };
+
+  const handleResyncToDttracker = async () => {
+    if (!selectedCampaign?.id || !campaignSourceId) return;
+    setResyncLoading(true);
+    try {
+      const token = await getValidToken();
+      if (!token) {
+        toast.error("Not authenticated");
+        return;
+      }
+      const res = await fetch(
+        `${ADMIN_FUNCTION_BASE}/admin/resync-sm-panel-submissions`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: ADMIN_ANON_KEY,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ campaign_id: selectedCampaign.id }),
+        },
+      );
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = (json as { error?: string }).error ?? (json as { message?: string }).message ?? `Resync failed (${res.status})`;
+        throw new Error(msg);
+      }
+      const ok = (json as { ok?: boolean }).ok;
+      const results = (json as {
+        results?: { creatorCampaignId: string; success: boolean; error?: string }[];
+      }).results ?? [];
+      const succeeded = results.filter((r) => r.success).length;
+      const failed = results.filter((r) => !r.success).length;
+      const firstError = failed > 0 ? results.find((r) => !r.success)?.error : undefined;
+      if (ok && failed === 0) {
+        toast.success(
+          succeeded > 0
+            ? `Resynced ${succeeded} submissions to DTTracker.`
+            : "No completed submissions to resync. Progress sent.",
+        );
+      } else if (succeeded > 0) {
+        toast.warning(
+          `Resynced ${succeeded} submissions; ${failed} failed. Check DTTracker link.`,
+          firstError ? { description: firstError } : undefined,
+        );
+      } else {
+        if (failed > 0) {
+          console.warn("[DTTracker resync] Failed:", results.filter((r) => !r.success));
+        }
+        toast.warning(
+          failed > 0
+            ? `Resync had failures (${failed}). Check activation ID and DTTracker. See console for details.`
+            : "Resync failed. Check activation ID and DTTracker.",
+          firstError ? { description: firstError } : undefined,
+        );
+      }
+    } catch (err) {
+      console.warn("[DTTracker resync] Error:", err);
+      const message = err instanceof Error ? err.message : "Resync failed. Check DTTracker.";
+      toast.warning(message, { duration: 6000 });
+    } finally {
+      setResyncLoading(false);
+    }
+  };
+
   const getStatusBadge = (status: string | null) => {
     const s = status || "pending";
     const styles: Record<string, string> = {
@@ -334,6 +522,7 @@ export const SMPanelReviewPanel: React.FC = () => {
               setSelectedCampaign(null);
               setSubmissions([]);
               setSelectedSubmissions(new Set());
+              setCampaignSourceId(null);
             }}
             className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors mb-2"
           >
@@ -386,6 +575,64 @@ export const SMPanelReviewPanel: React.FC = () => {
             )}
           </button>
         </div>
+      </div>
+
+      {/* DTTracker link: required for submissions to sync to DTTracker sm panel */}
+      <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+        {dttrackerLinkLoading ? (
+          <p className="text-sm text-slate-400">Loading link status…</p>
+        ) : campaignSourceId ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-sm text-slate-300">
+              <span className="font-medium text-emerald-400">
+                Linked to DTTracker
+              </span>{" "}
+              (activation ID:{" "}
+              <code className="text-slate-400">{campaignSourceId}</code>).
+              Approved entries will sync to sm panel.
+            </p>
+            <button
+              type="button"
+              onClick={handleResyncToDttracker}
+              disabled={resyncLoading}
+              className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/20 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 disabled:pointer-events-none"
+            >
+              {resyncLoading ? "Resyncing…" : "Resync entries (send post to DTTracker)"}
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {dttrackerConfigured === false && (
+              <div className="p-2 rounded-lg bg-red-500/10 border border-red-500/20">
+                <p className="text-xs text-red-400">
+                  DTTracker API is not configured on the server. Set
+                  DTTRACKER_API_URL and DTTRACKER_API_KEY before linking.
+                </p>
+              </div>
+            )}
+            <p className="text-sm text-amber-400/90">
+              Not linked to DTTracker. Link this activation so approved
+              submissions sync to DTTracker sm panel.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={dttrackerInputValue}
+                onChange={(e) => setDttrackerInputValue(e.target.value)}
+                placeholder="DTTracker activation / campaign ID"
+                className="min-w-[200px] flex-1 max-w-xs px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder:text-slate-500 focus:border-[#0ea5e9] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleLinkDttracker}
+                disabled={dttrackerLinkSaving || !dttrackerInputValue.trim()}
+                className="px-4 py-2 rounded-lg bg-[#0ea5e9]/20 text-[#0ea5e9] text-sm font-medium hover:bg-[#0ea5e9]/30 disabled:opacity-50 disabled:pointer-events-none"
+              >
+                {dttrackerLinkSaving ? "Linking…" : "Link to DTTracker"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <AnimatePresence>

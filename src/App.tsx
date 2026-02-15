@@ -278,21 +278,34 @@ export default function App() {
         const { data: ccRows, error: ccError } = await supabase
           .from("creator_campaigns")
           .select(
-            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,proof_asset_url,sm_verification_status,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id)",
+            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,proof_asset_url,proof_link,sm_verification_status,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id)",
           )
           .eq("creator_id", session!.user!.id)
           .order("offer_date", { ascending: false });
 
         const nowIso = new Date().toISOString();
-        const { data: contestRows, error: contestError } = await supabase
-          .from("campaigns")
-          .select(
-            "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id,created_at",
-          )
-          .eq("campaign_type", "contest")
-          .eq("source", "dttracker")
-          .gt("contest_end_at", nowIso)
-          .order("created_at", { ascending: false });
+        const [
+          { data: contestRows, error: contestError },
+          { data: smPanelRows, error: smPanelError },
+        ] = await Promise.all([
+          supabase
+            .from("campaigns")
+            .select(
+              "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id,created_at",
+            )
+            .eq("campaign_type", "contest")
+            .eq("source", "dttracker")
+            .gt("contest_end_at", nowIso)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("campaigns")
+            .select(
+              "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,sm_panel_activity_type,source,source_campaign_id,created_at",
+            )
+            .eq("campaign_type", "sm_panel")
+            .eq("source", "dttracker")
+            .order("created_at", { ascending: false }),
+        ]);
 
         if (ccError) {
           console.error("Creator campaigns fetch error:", ccError);
@@ -350,6 +363,9 @@ export default function App() {
                   : new Date(row.deadline).toISOString()
                 : undefined,
               offerDate: formatDate(row.offer_date),
+              offerDateISO: row.offer_date
+                ? new Date(row.offer_date).toISOString()
+                : undefined,
               lastFeedback: row.last_feedback ?? undefined,
               campaignType: c?.campaign_type ?? "request",
               prizePoolTotal:
@@ -367,6 +383,7 @@ export default function App() {
               smPanelActivityType: c?.sm_panel_activity_type ?? undefined,
               postUrl: row.post_url ?? undefined,
               proofAssetUrl: row.proof_asset_url ?? undefined,
+              proofLink: row.proof_link ?? undefined,
               smVerificationStatus: row.sm_verification_status ?? undefined,
               source: (c?.source as "standalone" | "dttracker") ?? "standalone",
               sourceCampaignId: c?.source_campaign_id ?? undefined,
@@ -383,6 +400,9 @@ export default function App() {
 
           if (contestError) {
             console.warn("Contest campaigns fetch error:", contestError);
+          }
+          if (smPanelError) {
+            console.warn("SM panel campaigns fetch error:", smPanelError);
           }
 
           const existingCampaignIds = new Set(
@@ -420,6 +440,9 @@ export default function App() {
                     : new Date(contestEndAt).toISOString()
                   : undefined,
                 offerDate: formatDate(row.created_at),
+                offerDateISO: row.created_at
+                  ? new Date(row.created_at).toISOString()
+                  : undefined,
                 campaignType: row.campaign_type ?? "contest",
                 prizePoolTotal:
                   row.prize_pool_total != null
@@ -440,7 +463,37 @@ export default function App() {
               };
             });
 
-          setCampaigns([...baseCampaigns, ...extraContests]);
+          const extraSmPanels = (smPanelRows ?? [])
+            .filter(
+              (row: any) =>
+                row?.campaign_id && !existingCampaignIds.has(row.campaign_id),
+            )
+            .map((row: any) => ({
+              id: `sm_panel-${row.campaign_id}`,
+              campaignId: row.campaign_id,
+              brand: row.brand ?? "—",
+              brandLogo: row.brand_logo_url ?? undefined,
+              title: row.title ?? "Untitled",
+              platform: row.platform ?? "tiktok",
+              deliverable: row.deliverable ?? "",
+              compensation: Number(row.compensation ?? 0),
+              rate: Number(row.compensation ?? 0),
+              timeline: row.timeline ?? "",
+              status: "offered",
+              deadline: undefined,
+              deadlineISO: undefined,
+              offerDate: formatDate(row.created_at),
+              offerDateISO: row.created_at
+                ? new Date(row.created_at).toISOString()
+                : undefined,
+              campaignType: "sm_panel" as const,
+              smPanelActivityType: row.sm_panel_activity_type ?? undefined,
+              source:
+                (row.source as "standalone" | "dttracker") ?? "standalone",
+              sourceCampaignId: row.source_campaign_id ?? undefined,
+            }));
+
+          setCampaigns([...baseCampaigns, ...extraContests, ...extraSmPanels]);
         }
 
         // Profile
@@ -460,12 +513,11 @@ export default function App() {
         ]);
 
         // All users are creators in Dobble Tap
-        setRole(
-          profileRow?.role === "admin" ||
-            session!.user!.email === "solomonidrissu@gmail.com"
-            ? "admin"
-            : "creator",
-        );
+        const isAdmin =
+          (profileRow?.role &&
+            String(profileRow.role).toLowerCase() === "admin") ||
+          session!.user!.email === "solomonidrissu@gmail.com";
+        setRole(isAdmin ? "admin" : "creator");
         setProfile({
           fullName:
             profileRow?.full_name ??
@@ -499,7 +551,14 @@ export default function App() {
           referrals: [],
         });
 
-        // Referral list, bank, creator profile/social/packages are lazy-loaded when user navigates to Profile (see useEffect below) to improve first-paint.
+        // Load creator social accounts so contest campaign detail can check connected platform (e.g. Instagram) without requiring a Profile visit first.
+        const { data: csaData } = await supabase
+          .from("creator_social_accounts")
+          .select("*")
+          .eq("creator_id", session!.user!.id);
+        setCreatorSocial((csaData ?? []) as CreatorSocialRow[]);
+
+        // Referral list, bank, creator profile/packages are lazy-loaded when user navigates to Profile (see useEffect below) to improve first-paint.
 
         // Wallet (creators only; agencies may have no wallet)
         const { data: creator } = await supabase
@@ -1183,7 +1242,7 @@ export default function App() {
     }
     if (data.manual && data.status === "pending") {
       toast.success(
-        "Withdrawal requested. You'll be paid manually within a few business days."
+        "Withdrawal requested. You'll be paid manually within a few business days.",
       );
     } else {
       toast.success("Withdrawal initiated");
@@ -1228,21 +1287,24 @@ export default function App() {
 
   // Real-time verification status updates for SM Panel and Contests
   useVerificationStatus({
-    creatorId: session?.user?.id ?? '',
+    creatorId: session?.user?.id ?? "",
     onStatusChange: (update) => {
-      console.log('[App] Verification status changed:', update);
+      console.log("[App] Verification status changed:", update);
 
       // Update campaigns state to reflect new status
-      setCampaigns(prevCampaigns =>
-        prevCampaigns.map(campaign => {
-          if (update.type === 'sm_panel' && campaign.id === update.campaignId) {
+      setCampaigns((prevCampaigns) =>
+        prevCampaigns.map((campaign) => {
+          if (update.type === "sm_panel" && campaign.id === update.campaignId) {
             return {
               ...campaign,
               smVerificationStatus: update.newStatus,
               status: update.campaignStatus || campaign.status,
             };
           }
-          if (update.type === 'contest' && campaign.campaignId === update.campaignId) {
+          if (
+            update.type === "contest" &&
+            campaign.campaignId === update.campaignId
+          ) {
             return {
               ...campaign,
               // Contest verification status would be on the entry, not the campaign
@@ -1250,15 +1312,15 @@ export default function App() {
             };
           }
           return campaign;
-        })
+        }),
       );
 
       // Trigger wallet refresh if payment processed
-      if (update.newStatus === 'verified' || update.campaignStatus === 'paid') {
-        console.log('[App] Payment processed, refreshing wallet');
-        setRefreshSeq(n => n + 1);
+      if (update.newStatus === "verified" || update.campaignStatus === "paid") {
+        console.log("[App] Payment processed, refreshing wallet");
+        setRefreshSeq((n) => n + 1);
       }
-    }
+    },
   });
 
   const handleSaveProfile = async (next: ProfileData) => {
@@ -1396,15 +1458,47 @@ export default function App() {
   const handleAcceptOffer = async (amount: number) => {
     if (!selectedCampaign?.id || !session?.user) return;
     const oldStatus = selectedCampaign.status;
-    await supabase
-      .from("creator_campaigns")
-      .update({
-        status: "accepted",
-        rate: amount,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", selectedCampaign.id)
-      .eq("creator_id", session.user.id);
+    const isSyntheticId =
+      typeof selectedCampaign.id === "string" &&
+      (selectedCampaign.id.startsWith("contest-") ||
+        selectedCampaign.id.startsWith("sm_panel-"));
+    const campaignId = selectedCampaign.campaignId;
+
+    let creatorCampaignId: string = selectedCampaign.id;
+
+    if (isSyntheticId && campaignId) {
+      const { data: row, error: upsertErr } = await supabase
+        .from("creator_campaigns")
+        .upsert(
+          {
+            creator_id: session.user.id,
+            campaign_id: campaignId,
+            status: "accepted",
+            rate: amount,
+            offer_date: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "creator_id,campaign_id" }
+        )
+        .select("id")
+        .single();
+      if (upsertErr || !row?.id) {
+        console.error("[accept] Upsert creator_campaigns error:", upsertErr);
+        toast.error(upsertErr?.message ?? "Failed to accept offer");
+        return;
+      }
+      creatorCampaignId = row.id;
+    } else {
+      await supabase
+        .from("creator_campaigns")
+        .update({
+          status: "accepted",
+          rate: amount,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", selectedCampaign.id)
+        .eq("creator_id", session.user.id);
+    }
 
     // Sync status change to DTTracker
     if (session.access_token) {
@@ -1417,7 +1511,7 @@ export default function App() {
             Authorization: `Bearer ${session.access_token}`,
           },
           body: JSON.stringify({
-            creatorCampaignId: selectedCampaign.id,
+            creatorCampaignId,
             oldStatus: oldStatus || "offered",
             newStatus: "accepted",
           }),
@@ -1430,8 +1524,11 @@ export default function App() {
     }
 
     setRefreshSeq((n) => n + 1);
-    setCurrentScreen("campaigns");
-    setSelectedCampaign(null);
+    setSelectedCampaign((prev) =>
+      prev
+        ? { ...prev, id: creatorCampaignId, status: "accepted", rate: amount }
+        : null,
+    );
   };
 
   const handleDeclineOffer = async () => {
@@ -1503,45 +1600,102 @@ export default function App() {
     );
   };
 
-  const handleSmPanelSubmit = async (proofFile: File) => {
+  const handleSmPanelSubmit = async (
+    proofFile?: File,
+    storyUrl?: string,
+  ) => {
     if (!selectedCampaign?.id || !session?.user) return;
+    const isStoryCampaign =
+      selectedCampaign.smPanelActivityType === "instagram_story" ||
+      selectedCampaign.smPanelActivityType === "tiktok_story";
+    if (!proofFile && !storyUrl) {
+      toast.error("Please provide a screenshot or story link");
+      return;
+    }
+    if (!isStoryCampaign && !proofFile && storyUrl) {
+      toast.error("This task requires a screenshot. Story link is only for story post campaigns.");
+      return;
+    }
+
+    const isSyntheticId =
+      typeof selectedCampaign.id === "string" &&
+      (selectedCampaign.id.startsWith("contest-") ||
+        selectedCampaign.id.startsWith("sm_panel-"));
+    let creatorCampaignId: string = selectedCampaign.id;
+    if (isSyntheticId && selectedCampaign.campaignId) {
+      const { data: row } = await supabase
+        .from("creator_campaigns")
+        .select("id")
+        .eq("creator_id", session.user.id)
+        .eq("campaign_id", selectedCampaign.campaignId)
+        .maybeSingle();
+      if (row?.id) {
+        creatorCampaignId = row.id;
+      } else {
+        const { data: upserted, error: upsertErr } = await supabase
+          .from("creator_campaigns")
+          .upsert(
+            {
+              creator_id: session.user.id,
+              campaign_id: selectedCampaign.campaignId,
+              status: "accepted",
+              rate: selectedCampaign.rate ?? selectedCampaign.compensation ?? 0,
+              offer_date: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "creator_id,campaign_id" }
+          )
+          .select("id")
+          .single();
+        if (upsertErr || !upserted?.id) {
+          toast.error(upsertErr?.message ?? "Failed to resolve campaign");
+          return;
+        }
+        creatorCampaignId = upserted.id;
+      }
+    }
+
     try {
-      // 1. Upload proof screenshot
-      const fileExt = proofFile.name.split(".").pop() || "png";
-      const objectPath = `${session.user.id}/${selectedCampaign.id}/${Date.now()}.${fileExt}`;
-      const { error: uploadErr } = await supabase.storage
-        .from("proofs")
-        .upload(objectPath, proofFile, {
-          upsert: true,
-          contentType: proofFile.type,
-        });
-      if (uploadErr) {
-        console.error("[sm-panel] Storage upload error:", uploadErr);
-        toast.error(`Upload failed: ${uploadErr.message}`);
-        return;
+      let proofUrl: string | undefined;
+      if (proofFile) {
+        const fileExt = proofFile.name.split(".").pop() || "png";
+        const objectPath = `${session.user.id}/${creatorCampaignId}/${Date.now()}.${fileExt}`;
+        const { error: uploadErr } = await supabase.storage
+          .from("proofs")
+          .upload(objectPath, proofFile, {
+            upsert: true,
+            contentType: proofFile.type,
+          });
+        if (uploadErr) {
+          console.error("[sm-panel] Storage upload error:", uploadErr);
+          toast.error(`Upload failed: ${uploadErr.message}`);
+          return;
+        }
+        const { data: signedUrlData, error: signedUrlErr } =
+          await supabase.storage
+            .from("proofs")
+            .createSignedUrl(objectPath, 60 * 60 * 24 * 365); // 1 year
+        if (signedUrlErr || !signedUrlData?.signedUrl) {
+          console.error("[sm-panel] Signed URL error:", signedUrlErr);
+          toast.error("Failed to generate proof URL");
+          return;
+        }
+        proofUrl = signedUrlData.signedUrl;
       }
 
-      const { data: signedUrlData, error: signedUrlErr } = await supabase.storage
-        .from("proofs")
-        .createSignedUrl(objectPath, 60 * 60 * 24 * 365); // 1 year
-      if (signedUrlErr || !signedUrlData?.signedUrl) {
-        console.error("[sm-panel] Signed URL error:", signedUrlErr);
-        toast.error("Failed to generate proof URL");
-        return;
-      }
-      const proofUrl = signedUrlData.signedUrl;
-
-      // 2. Update creator_campaigns
       const oldStatus = selectedCampaign.status;
+      const updatePayload: Record<string, unknown> = {
+        status: "posted_submitted",
+        sm_verification_status: "pending",
+        updated_at: new Date().toISOString(),
+      };
+      if (proofUrl) updatePayload.proof_asset_url = proofUrl;
+      if (isStoryCampaign && storyUrl) updatePayload.proof_link = storyUrl;
+
       const { error: updateErr } = await supabase
         .from("creator_campaigns")
-        .update({
-          status: "posted_submitted",
-          proof_asset_url: proofUrl,
-          sm_verification_status: "pending",
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", selectedCampaign.id)
+        .update(updatePayload as Record<string, string | undefined>)
+        .eq("id", creatorCampaignId)
         .eq("creator_id", session.user.id);
       if (updateErr) {
         console.error("[sm-panel] DB update error:", updateErr);
@@ -1549,26 +1703,54 @@ export default function App() {
         return;
       }
 
-      // 3. Sync to DTTracker
+      let syncFailed = false;
+      const activationId = selectedCampaign?.sourceCampaignId;
+
       if (session.access_token) {
+        const baseUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e`;
+        const headers = {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        };
+
         try {
-          const syncUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/sync/status-change`;
-          await fetch(syncUrl, {
+          const statusRes = await fetch(`${baseUrl}/sync/status-change`, {
             method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${session.access_token}`,
-            },
+            headers,
             body: JSON.stringify({
-              creatorCampaignId: selectedCampaign.id,
+              creatorCampaignId,
               oldStatus: oldStatus || "accepted",
               newStatus: "posted_submitted",
             }),
-          }).catch((err) => {
-            console.error("[sync] Failed to sync SM panel submit:", err);
           });
+          if (!statusRes.ok) {
+            syncFailed = true;
+            const errBody = await statusRes.text().catch(() => "");
+            console.warn("[sync] status-change failed:", statusRes.status, errBody);
+          }
+
+          if (selectedCampaign?.campaignType === "sm_panel") {
+            const progressRes = await fetch(`${baseUrl}/sync/sm-panel-progress`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({ creatorCampaignId }),
+            });
+            if (!progressRes.ok) {
+              syncFailed = true;
+              const errBody = await progressRes.text().catch(() => "");
+              console.warn("[sync] sm-panel-progress failed:", progressRes.status, errBody);
+            }
+          }
         } catch (err) {
+          syncFailed = true;
           console.error("[sync] Error syncing SM panel submit:", err);
+        }
+
+        if (syncFailed) {
+          const msg = activationId
+            ? `Proof saved. Could not notify DTTracker (activation ID: ${activationId}). Link campaign in Admin if needed.`
+            : "Proof saved. Could not notify DTTracker. Link this campaign in Admin to sync.";
+          toast.warning(msg, { duration: 6000 });
         }
       }
 
@@ -1578,9 +1760,11 @@ export default function App() {
         prev
           ? {
               ...prev,
+              id: creatorCampaignId,
               status: "posted_submitted",
               smVerificationStatus: "pending",
-              proofAssetUrl: proofUrl,
+              ...(proofUrl && { proofAssetUrl: proofUrl }),
+              ...(isStoryCampaign && storyUrl && { proofLink: storyUrl }),
             }
           : null,
       );
@@ -1796,6 +1980,9 @@ export default function App() {
                       engagementData={engagementData}
                       priorityItems={priorityItems}
                       accountType={accountType}
+                      userDisplayName={
+                        profile?.fullName || profile?.brandName || undefined
+                      }
                       onViewOffers={() => setCurrentScreen("campaigns")}
                       onViewNeedsAction={() => setCurrentScreen("campaigns")}
                       onViewCampaigns={() => setCurrentScreen("campaigns")}
@@ -1912,6 +2099,7 @@ export default function App() {
                       onPostConfirm={handlePostConfirm}
                       onDemoApprove={handleDemoApprove}
                       onSmPanelSubmit={handleSmPanelSubmit}
+                      creatorSocial={creatorSocial}
                       currency={currency}
                     />
                   )}
@@ -1925,7 +2113,6 @@ export default function App() {
             currentScreen={currentScreen}
             accountType={accountType}
             onNavigate={handleNavigate}
-            pendingRequestsCount={creatorRequestPendingCount}
           />
         )}
 

@@ -92,6 +92,8 @@ export interface Campaign {
   deadline?: string;
   deadlineISO?: string;
   offerDate?: string;
+  /** ISO string for sorting/filtering by when offer or campaign entered the list */
+  offerDateISO?: string;
   lastFeedback?: string;
   campaignType?: CampaignType;
   prizePoolTotal?: number;
@@ -102,6 +104,8 @@ export interface Campaign {
   contestAudience?: "public" | "fans_only";
   postUrl?: string;
   proofAssetUrl?: string;
+  /** SM panel: optional story/link proof URL. */
+  proofLink?: string;
   smVerificationStatus?: string;
   source?: "standalone" | "dttracker";
   sourceCampaignId?: string;

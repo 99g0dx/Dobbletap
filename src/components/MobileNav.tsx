@@ -5,8 +5,6 @@ import {
   Wallet as WalletIcon,
   TrendingUp,
   User,
-  Users,
-  Mail,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import type { Screen, AccountType } from "../app-types";
@@ -43,8 +41,8 @@ export function MobileNav({
   };
 
   const navLabel = (screen: Screen, defaultLabel: string) => {
-    if (screen === "home") return "Work Hub";
-    if (screen === "campaigns") return "My Work";
+    if (screen === "home") return "Home";
+    if (screen === "campaigns") return "Campaigns";
     if (screen === "insights") return "My Performance";
     return defaultLabel;
   };
@@ -59,12 +57,6 @@ export function MobileNav({
       screen: "campaigns" as Screen,
       label: navLabel("campaigns", "Campaigns"),
       icon: Briefcase,
-      show: true,
-    },
-    {
-      screen: "creator-requests" as Screen,
-      label: "Campaign Requests",
-      icon: Mail,
       show: true,
     },
     {
@@ -139,12 +131,6 @@ export function MobileNav({
                     >
                       <Icon className="w-5 h-5" />
                       <span className="flex-1 text-left">{item.label}</span>
-                      {item.screen === "creator-requests" &&
-                        pendingRequestsCount > 0 && (
-                          <span className="bg-purple-600 text-white rounded-full px-2 py-0.5 text-xs">
-                            {pendingRequestsCount}
-                          </span>
-                        )}
                     </button>
                   );
                 })}

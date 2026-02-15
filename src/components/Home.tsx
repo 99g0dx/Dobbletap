@@ -58,6 +58,8 @@ interface HomeProps {
   onWithdraw: () => void;
   onNavigateToWallet: () => void;
   currency?: Currency;
+  /** User's display name for the welcome heading (e.g. profile fullName or brandName) */
+  userDisplayName?: string;
 }
 
 export function Home({
@@ -72,8 +74,11 @@ export function Home({
   onWithdraw,
   onNavigateToWallet,
   currency = "NGN",
+  userDisplayName,
 }: HomeProps) {
-  const pageTitle = "Work Hub";
+  const pageTitle = userDisplayName
+    ? `Welcome, ${userDisplayName}`
+    : "Welcome";
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8">
       {pageTitle && (

@@ -12,6 +12,10 @@ interface ContestOfferPageProps {
   onSubmit: (e: React.FormEvent) => void;
   submitting: boolean;
   currency?: Currency;
+  /** Current number of entries (for X/5 display) */
+  entryCount?: number;
+  /** Max entries per creator (default 5) */
+  maxEntries?: number;
 }
 
 export function ContestOfferPage({
@@ -23,7 +27,27 @@ export function ContestOfferPage({
   onSubmit,
   submitting,
   currency = "NGN",
+  entryCount = 0,
+  maxEntries = 5,
 }: ContestOfferPageProps) {
+  const requiredPlatform = (
+    campaign.contestRules?.platform ?? campaign.platform ?? "tiktok"
+  ).toLowerCase();
+  const placeholderByPlatform: Record<string, string> = {
+    tiktok: "https://tiktok.com/@username/video/...",
+    instagram: "https://instagram.com/reel/...",
+    youtube: "https://youtube.com/watch?v=...",
+  };
+  const postUrlPlaceholder =
+    placeholderByPlatform[requiredPlatform] ??
+    placeholderByPlatform.tiktok;
+  const platformDisplayName =
+    requiredPlatform === "instagram"
+      ? "Instagram"
+      : requiredPlatform === "youtube"
+        ? "YouTube"
+        : "TikTok";
+
   const prizePool = campaign.prizePoolTotal ?? 0;
   const endDate = campaign.contestEndAt
     ? new Date(campaign.contestEndAt).toLocaleDateString(undefined, {
@@ -163,6 +187,27 @@ export function ContestOfferPage({
           </motion.div>
         )}
 
+        {campaign.deliverable?.trim() && (
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.65 }}
+            className="mb-8"
+          >
+            <div className="flex items-center gap-2 mb-4">
+              <div className="w-1 h-4 bg-[#0ea5e9] rounded-full" />
+              <h2 className="text-sm font-semibold text-white uppercase tracking-widest">
+                Campaign brief
+              </h2>
+            </div>
+            <div className="bg-[#0D0D0D] border border-white/[0.08] rounded-xl p-5">
+              <div className="text-sm text-slate-300 whitespace-pre-wrap leading-relaxed">
+                {campaign.deliverable.trim()}
+              </div>
+            </div>
+          </motion.div>
+        )}
+
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -215,6 +260,11 @@ export function ContestOfferPage({
             <p className="text-sm text-slate-400">
               Paste the link to your published post below
             </p>
+            {maxEntries > 0 && (
+              <p className="text-sm text-slate-500 mt-1">
+                Entries: {entryCount}/{maxEntries}
+              </p>
+            )}
           </div>
 
           <form onSubmit={onSubmit} className="space-y-4">
@@ -226,12 +276,12 @@ export function ContestOfferPage({
                 type="url"
                 value={postUrl}
                 onChange={(e) => onPostUrlChange(e.target.value)}
-                placeholder="https://tiktok.com/@username/video/..."
+                placeholder={postUrlPlaceholder}
                 required
                 className="w-full px-4 py-3 bg-white/[0.03] border border-white/[0.06] rounded-lg text-white placeholder:text-slate-500 focus:border-[#0ea5e9] focus:outline-none transition-colors"
               />
               <p className="mt-2 text-xs text-slate-500">
-                Supported platforms: TikTok, Instagram, YouTube
+                This contest requires a {platformDisplayName} post
               </p>
             </div>
 

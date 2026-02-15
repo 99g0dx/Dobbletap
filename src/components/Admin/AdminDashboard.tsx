@@ -20,6 +20,8 @@ import {
   ShieldBan,
   LogOut,
   Trash2,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { supabase } from "../../utils/supabase/client";
 import { formatCurrency } from "../../utils/currency";
@@ -110,6 +112,10 @@ export const AdminDashboard: React.FC = () => {
     "overview" | "contest-review" | "sm-panel-review" | "requests"
   >("overview");
   const [userListPage, setUserListPage] = useState(0);
+  const [adminAccessDenied, setAdminAccessDenied] = useState(false);
+  const [adminAccessDenialDetail, setAdminAccessDenialDetail] = useState<
+    string | null
+  >(null);
   const navigate = useNavigate();
 
   const USERS_PER_PAGE = 10;
@@ -142,10 +148,7 @@ export const AdminDashboard: React.FC = () => {
           .from("profiles")
           .select("*", { count: "exact", head: true })
           .gte("created_at", todayIso),
-        supabase
-          .from("campaigns")
-          .select("*", { count: "exact", head: true })
-          .in("status", ["active", "pending"]),
+        supabase.from("campaigns").select("*", { count: "exact", head: true }),
         supabase.from("wallet_ledger").select("amount"),
         supabase
           .from("profiles")
@@ -176,11 +179,11 @@ export const AdminDashboard: React.FC = () => {
     // Load metrics in background (do not block overview cards)
     (async () => {
       try {
-        const session = await supabase.auth.getSession();
-        if (session.data.session?.access_token) {
+        const token = await getValidToken().catch(() => null);
+        if (token) {
           const result = await fetch(`${ADMIN_FUNCTION_BASE}/admin/stats`, {
             headers: {
-              Authorization: `Bearer ${session.data.session.access_token}`,
+              Authorization: `Bearer ${token}`,
               apikey: ADMIN_ANON_KEY,
             },
           }).then((r) => r.json());
@@ -206,14 +209,23 @@ export const AdminDashboard: React.FC = () => {
     fetchStats();
   }, [fetchStats]);
 
-  const adminFetch = async (path: string, options: RequestInit = {}) => {
-    const {
-      data: { session: currentSession },
-    } = await supabase.auth.getSession();
-    const token = currentSession?.access_token;
-    if (!token) {
-      throw new Error("Session expired");
+  const getValidToken = async (): Promise<string> => {
+    // getSession() can return a stale cached token; getUser() forces a server
+    // round-trip which auto-refreshes an expired token and updates the cache.
+    const { error } = await supabase.auth.getUser();
+    if (error) {
+      // If getUser fails, try explicit refresh
+      await supabase.auth.refreshSession();
     }
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("Session expired");
+    return session.access_token;
+  };
+
+  const adminFetch = async (path: string, options: RequestInit = {}) => {
+    const token = await getValidToken();
     const mergedHeaders = {
       Authorization: `Bearer ${token}`,
       apikey: ADMIN_ANON_KEY,
@@ -234,10 +246,7 @@ export const AdminDashboard: React.FC = () => {
   const fetchAdminUsers = async () => {
     setUsersLoading(true);
     try {
-      const {
-        data: { session: currentSession },
-      } = await supabase.auth.getSession();
-      const token = currentSession?.access_token;
+      const token = await getValidToken().catch(() => null);
       if (!token) {
         toast.error("Please sign in to view admin users");
         setAdminUsers([]);
@@ -252,10 +261,17 @@ export const AdminDashboard: React.FC = () => {
       });
       const result = await res.json().catch(() => ({}));
       if (res.status === 401) {
+        setAdminAccessDenied(true);
+        setAdminAccessDenialDetail(
+          result?.detail ??
+            "Ensure your profile has role = 'admin' in Supabase (Table Editor → profiles).",
+        );
         toast.error("You don't have admin access");
         setAdminUsers([]);
         return;
       }
+      setAdminAccessDenied(false);
+      setAdminAccessDenialDetail(null);
       if (!res.ok) {
         const msg = result?.error ?? "Failed to load admin users";
         toast.error(msg);
@@ -545,6 +561,29 @@ export const AdminDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {adminAccessDenied && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3">
+          <div className="flex items-center gap-2 text-red-400 min-w-0">
+            <AlertCircle className="w-5 h-5 flex-shrink-0" />
+            <p className="text-sm">
+              {adminAccessDenialDetail ??
+                "Admin API returned Unauthorized. Ensure your profile has role = 'admin' in Supabase (Table Editor → profiles)."}{" "}
+              If you just updated it, click Refresh.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              fetchAdminUsers();
+              fetchAdminCampaigns();
+            }}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium bg-white/10 text-white hover:bg-white/20 shrink-0"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Refresh
+          </button>
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold mb-1">
@@ -881,7 +920,9 @@ export const AdminDashboard: React.FC = () => {
           <section className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
               <div>
-                <h3 className="text-lg font-semibold text-white">User controls</h3>
+                <h3 className="text-lg font-semibold text-white">
+                  User controls
+                </h3>
                 <p className="text-sm text-slate-400 mt-0.5">
                   Ban, delete, or force logout for registered accounts.{" "}
                   <button
@@ -967,7 +1008,11 @@ export const AdminDashboard: React.FC = () => {
                           {user.created_at
                             ? new Date(user.created_at).toLocaleDateString(
                                 undefined,
-                                { day: "2-digit", month: "short", year: "2-digit" },
+                                {
+                                  day: "2-digit",
+                                  month: "short",
+                                  year: "2-digit",
+                                },
                               )
                             : "—"}
                         </span>
@@ -981,7 +1026,9 @@ export const AdminDashboard: React.FC = () => {
                         onClick={() => handleToggleBan(user)}
                         disabled={userActionLoading === user.user_id}
                         className="flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium text-slate-400 hover:text-amber-400 hover:bg-white/[0.04] transition-colors disabled:opacity-40"
-                        title={user.status === "banned" ? "Unban user" : "Ban user"}
+                        title={
+                          user.status === "banned" ? "Unban user" : "Ban user"
+                        }
                       >
                         <ShieldBan className="w-3.5 h-3.5" />
                         {user.status === "banned" ? "Unban" : "Ban"}
@@ -1012,42 +1059,43 @@ export const AdminDashboard: React.FC = () => {
               )}
             </div>
 
-            {!usersLoading && adminUsers.length > 0 && userListTotalPages > 1 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-5 mt-2 border-t border-white/[0.06]">
-                <p className="text-sm text-slate-400">
-                  Page {userListCurrentPage + 1} of {userListTotalPages}
-                  <span className="ml-2 text-slate-500">
-                    ({adminUsers.length} user{adminUsers.length !== 1 ? "s" : ""})
-                  </span>
-                </p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setUserListPage((p) => Math.max(0, p - 1))
-                    }
-                    disabled={userListCurrentPage === 0}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setUserListPage((p) =>
-                        Math.min(userListTotalPages - 1, p + 1),
-                      )
-                    }
-                    disabled={userListCurrentPage >= userListTotalPages - 1}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                  >
-                    Next
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
+            {!usersLoading &&
+              adminUsers.length > 0 &&
+              userListTotalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-5 mt-2 border-t border-white/[0.06]">
+                  <p className="text-sm text-slate-400">
+                    Page {userListCurrentPage + 1} of {userListTotalPages}
+                    <span className="ml-2 text-slate-500">
+                      ({adminUsers.length} user
+                      {adminUsers.length !== 1 ? "s" : ""})
+                    </span>
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setUserListPage((p) => Math.max(0, p - 1))}
+                      disabled={userListCurrentPage === 0}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setUserListPage((p) =>
+                          Math.min(userListTotalPages - 1, p + 1),
+                        )
+                      }
+                      disabled={userListCurrentPage >= userListTotalPages - 1}
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                    >
+                      Next
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
           </section>
         </div>
       )}
@@ -1073,11 +1121,7 @@ export const AdminDashboard: React.FC = () => {
       )}
 
       {activeTab === "requests" && (
-        <div
-          role="tabpanel"
-          id="panel-requests"
-          aria-labelledby="tab-requests"
-        >
+        <div role="tabpanel" id="panel-requests" aria-labelledby="tab-requests">
           <AdminRequestsPanel />
         </div>
       )}

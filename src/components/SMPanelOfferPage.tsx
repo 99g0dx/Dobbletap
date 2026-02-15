@@ -111,7 +111,7 @@ export function SMPanelOfferPage({
           <div className="flex items-center gap-2 mb-4">
             <div className="w-1 h-4 bg-[#0ea5e9] rounded-full" />
             <h2 className="text-sm font-semibold text-white uppercase tracking-widest">
-              What You'll Do
+              Campaign brief
             </h2>
           </div>
 

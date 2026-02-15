@@ -17,7 +17,8 @@ export type SyncEventType =
   | "post_submitted"
   | "campaign_completed"
   | "verification_completed"
-  | "creator_sync";
+  | "creator_sync"
+  | "sm_panel_progress";
 
 export interface SyncPayload {
   eventType: SyncEventType;
@@ -75,7 +76,7 @@ export async function syncToDTTracker(
 
   if (!DTTRACKER_API_URL) {
     console.warn("[sync] DTTRACKER_API_URL not configured, skipping sync");
-    return { success: true, error: "DTTRACKER_API_URL not configured (skipped)" };
+    return { success: false, error: "DTTRACKER_API_URL not configured – sync skipped" };
   }
 
   const endpoint = getEndpointForEventType(payload.eventType);
@@ -88,15 +89,20 @@ export async function syncToDTTracker(
 
   let lastError: string | null = null;
 
+  // DTTracker may expect Bearer and/or API key headers; send both to avoid 401
+  const authHeaders: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-Source": "dobble-tap",
+    "Authorization": `Bearer ${DTTRACKER_API_KEY}`,
+    "X-API-Key": DTTRACKER_API_KEY,
+    "x-sync-api-key": DTTRACKER_API_KEY,
+  };
+
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${DTTRACKER_API_KEY}`,
-          "X-Source": "dobble-tap",
-        },
+        headers: authHeaders,
         body: JSON.stringify(body),
       });
 
@@ -271,6 +277,25 @@ export async function processSyncQueue(
 // Helpers
 // -------------------------------------------------------------------
 
+/**
+ * Map our task type to the activity_type value sent to DTTracker.
+ * DTTracker's campaigns constraint must allow these values (e.g. repost, comment, screenshot, like).
+ * Use this when building any payload that includes activity_type for DTTracker.
+ */
+export function getDobbleTapActivityType(taskType: string | null | undefined): string {
+  const t = typeof taskType === "string" ? taskType.trim().toLowerCase() : "";
+  if (t === "like") return "like";
+  if (t === "repost") return "repost";
+  if (t === "comment") return "comment";
+  if (t === "share") return "share";
+  if (t === "screenshot") return "screenshot";
+  // Story/reel/video and other known types pass through (normalized)
+  if (t === "instagram_story" || t === "instagram_reel") return t;
+  if (t === "tiktok_story" || t === "tiktok_video") return t;
+  if (t) return t;
+  return "screenshot";
+}
+
 function getEndpointForEventType(eventType: SyncEventType): string {
   switch (eventType) {
     case "creator_sync":
@@ -288,6 +313,8 @@ function getEndpointForEventType(eventType: SyncEventType): string {
       return "/dobbletap-webhook-campaign-completed";
     case "verification_completed":
       return "/dobbletap-webhook-verification-completed";
+    case "sm_panel_progress":
+      return "/dobbletap-webhook-sm-panel-progress";
     default:
       return "/dobbletap-webhook-generic";
   }

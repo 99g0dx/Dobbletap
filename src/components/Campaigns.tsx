@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import type { Campaign, CampaignType } from "../app-types";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { formatCurrency, Currency } from "../utils/currency";
 
 interface CampaignsProps {
@@ -31,6 +31,7 @@ interface CampaignsProps {
 
 type TabType = "offers" | "active" | "needsAction" | "completed";
 type CampaignTypeFilter = "all" | CampaignType;
+type DateFilter = "all" | "7d" | "30d";
 
 export function Campaigns({
   campaigns,
@@ -44,8 +45,12 @@ export function Campaigns({
   const [activeTab, setActiveTab] = useState<TabType>("offers");
   const [campaignTypeFilter, setCampaignTypeFilter] =
     useState<CampaignTypeFilter>("all");
+  const [dateFilter, setDateFilter] = useState<DateFilter>("all");
+  const [page, setPage] = useState(1);
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState("");
+
+  const ITEMS_PER_PAGE = 10;
 
   const offers = campaigns.filter((c) => c.status === "offered");
   const active = campaigns.filter((c) =>
@@ -56,13 +61,13 @@ export function Campaigns({
       "approved",
       "ready_to_post",
       "posted_submitted",
-    ].includes(c.status)
+    ].includes(c.status),
   );
   const needsAction = campaigns.filter((c) =>
-    ["needs_revision", "ready_to_post"].includes(c.status)
+    ["needs_revision", "ready_to_post"].includes(c.status),
   );
   const completed = campaigns.filter((c) =>
-    ["posted_verified", "paid"].includes(c.status)
+    ["posted_verified", "paid"].includes(c.status),
   );
 
   const getTabCampaigns = () => {
@@ -81,11 +86,48 @@ export function Campaigns({
         list = completed;
         break;
     }
-    if (campaignTypeFilter === "all") return list;
-    return list.filter(
-      (c) => (c.campaignType ?? "request") === campaignTypeFilter
-    );
+    if (campaignTypeFilter !== "all") {
+      list = list.filter(
+        (c) => (c.campaignType ?? "request") === campaignTypeFilter,
+      );
+    }
+    return list;
   };
+
+  const filterByDate = (list: Campaign[]): Campaign[] => {
+    if (dateFilter === "all") return list;
+    const days = dateFilter === "7d" ? 7 : 30;
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - days);
+    cutoff.setHours(0, 0, 0, 0);
+    return list.filter((c) => {
+      const dateStr = c.offerDateISO ?? c.deadlineISO;
+      if (!dateStr) return false;
+      const d = new Date(dateStr);
+      return Number.isFinite(d.getTime()) && d >= cutoff;
+    });
+  };
+
+  const sortByDateDesc = (list: Campaign[]): Campaign[] =>
+    [...list].sort((a, b) => {
+      const da = a.offerDateISO ?? a.deadlineISO ?? "";
+      const db = b.offerDateISO ?? b.deadlineISO ?? "";
+      return db.localeCompare(da);
+    });
+
+  const tabCampaigns = sortByDateDesc(filterByDate(getTabCampaigns()));
+  const totalPages = Math.max(
+    1,
+    Math.ceil(tabCampaigns.length / ITEMS_PER_PAGE),
+  );
+  const paginatedCampaigns = tabCampaigns.slice(
+    (page - 1) * ITEMS_PER_PAGE,
+    page * ITEMS_PER_PAGE,
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [activeTab, campaignTypeFilter, dateFilter]);
 
   const handleSeedDemo = async () => {
     if (!onSeedDemo) return;
@@ -158,7 +200,7 @@ export function Campaigns({
   };
 
   const getWorkInMotionStep = (
-    status: string
+    status: string,
   ): { label: string; color: string } => {
     const steps: Record<string, { label: string; color: string }> = {
       offered: {
@@ -345,12 +387,12 @@ export function Campaigns({
           <div className="text-xs sm:text-sm text-slate-500">
             {campaignTypeFilter === "all"
               ? `${campaigns.length} total`
-              : `Showing ${getTabCampaigns().length} ${
+              : `Showing ${tabCampaigns.length} ${
                   campaignTypeFilter === "request"
                     ? "request"
                     : campaignTypeFilter === "sm_panel"
-                    ? "SM Panel"
-                    : "contest"
+                      ? "SM Panel"
+                      : "contest"
                 }`}
           </div>
         </div>
@@ -375,16 +417,30 @@ export function Campaigns({
                   ? value === "all"
                     ? "bg-white text-black"
                     : value === "contest"
-                    ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                    : value === "sm_panel"
-                    ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
-                    : "bg-[#0ea5e9]/20 text-[#0ea5e9] border border-[#0ea5e9]/30"
+                      ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                      : value === "sm_panel"
+                        ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                        : "bg-[#0ea5e9]/20 text-[#0ea5e9] border border-[#0ea5e9]/30"
                   : "bg-white/[0.06] text-slate-400 border border-white/[0.06] hover:text-slate-300 hover:border-white/[0.1]"
               }`}
             >
               {label}
             </button>
           ))}
+        </div>
+
+        {/* Date filter */}
+        <div className="flex items-center gap-2 mb-4 flex-wrap">
+          <span className="text-xs text-slate-500 mr-1">Date:</span>
+          <select
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value as DateFilter)}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/[0.06] text-slate-300 border border-white/[0.06] hover:border-white/[0.1] focus:border-[#0ea5e9] focus:outline-none cursor-pointer"
+          >
+            <option value="all">All time</option>
+            <option value="30d">Last 30 days</option>
+            <option value="7d">Last 7 days</option>
+          </select>
         </div>
 
         {/* Tabs - Horizontal scroll on mobile */}
@@ -468,7 +524,7 @@ export function Campaigns({
 
         {/* Campaign Cards */}
         <AnimatePresence mode="wait">
-          {getTabCampaigns().length === 0 ? (
+          {tabCampaigns.length === 0 ? (
             <motion.div
               key="empty"
               initial={{ opacity: 0 }}
@@ -511,132 +567,157 @@ export function Campaigns({
               )}
             </motion.div>
           ) : (
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              className="space-y-3"
-            >
-              {getTabCampaigns().map((campaign, index) => {
-                const workStep = getWorkInMotionStep(campaign.status);
-                const typeBadge = getCampaignTypeBadge(campaign);
-                return (
-                  <motion.div
-                    key={campaign.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.03 }}
-                    onClick={() => onViewCampaign(campaign)}
-                    className="group bg-[#0D0D0D]/50 border border-white/[0.06] hover:border-white/[0.12] rounded-xl p-4 sm:p-5 cursor-pointer transition-all"
-                  >
-                    {/* Mobile Layout - Stack everything */}
-                    <div className="sm:hidden space-y-3">
-                      <div>
-                        <div className="flex items-start justify-between gap-2 mb-2">
-                          <h3 className="text-sm font-semibold text-white group-hover:text-[#0ea5e9] transition-colors flex-1 min-w-0">
-                            {campaign.title}
-                          </h3>
-                          <div className="text-base font-bold text-white whitespace-nowrap">
-                            {getCampaignAmountLabel(campaign)}
+            <>
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="space-y-3"
+              >
+                {paginatedCampaigns.map((campaign, index) => {
+                  const workStep = getWorkInMotionStep(campaign.status);
+                  const typeBadge = getCampaignTypeBadge(campaign);
+                  return (
+                    <motion.div
+                      key={campaign.id}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: index * 0.03 }}
+                      onClick={() => onViewCampaign(campaign)}
+                      className="group bg-[#0D0D0D]/50 border border-white/[0.06] hover:border-white/[0.12] rounded-xl p-4 sm:p-5 cursor-pointer transition-all"
+                    >
+                      {/* Mobile Layout - Stack everything */}
+                      <div className="sm:hidden space-y-3">
+                        <div>
+                          <div className="flex items-start justify-between gap-2 mb-2">
+                            <h3 className="text-sm font-semibold text-white group-hover:text-[#0ea5e9] transition-colors flex-1 min-w-0">
+                              {campaign.title}
+                            </h3>
+                            <div className="text-base font-bold text-white whitespace-nowrap">
+                              {getCampaignAmountLabel(campaign)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 mb-2 flex-wrap">
+                            {campaign.source === "dttracker" && (
+                              <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
+                                Managed via DTTracker
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
+                            >
+                              {typeBadge.label}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(
+                                campaign.platform,
+                              )}`}
+                            >
+                              {campaign.platform}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-xs font-medium border ${workStep.color}`}
+                            >
+                              {workStep.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-3 text-xs text-slate-400 mb-3">
+                            <span className="truncate">{campaign.brand}</span>
+                            <span className="flex items-center gap-1 whitespace-nowrap">
+                              <Clock className="w-3 h-3" />
+                              {getCampaignDateLabel(campaign)}
+                            </span>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2 mb-2 flex-wrap">
-                          {campaign.source === "dttracker" && (
-                            <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
-                              Managed via DTTracker
-                            </span>
-                          )}
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
-                          >
-                            {typeBadge.label}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(
-                              campaign.platform
-                            )}`}
-                          >
-                            {campaign.platform}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${workStep.color}`}
-                          >
-                            {workStep.label}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-3 text-xs text-slate-400 mb-3">
-                          <span className="truncate">{campaign.brand}</span>
-                          <span className="flex items-center gap-1 whitespace-nowrap">
-                            <Clock className="w-3 h-3" />
-                            {getCampaignDateLabel(campaign)}
-                          </span>
-                        </div>
-                      </div>
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full"
-                      >
-                        {getActionButton(campaign)}
-                      </div>
-                    </div>
-
-                    {/* Desktop Layout */}
-                    <div className="hidden sm:flex items-center justify-between gap-4">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-3 mb-2 flex-wrap">
-                          <h3 className="text-base font-semibold text-white group-hover:text-[#0ea5e9] transition-colors truncate">
-                            {campaign.title}
-                          </h3>
-                          {campaign.source === "dttracker" && (
-                            <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
-                              Managed via DTTracker
-                            </span>
-                          )}
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
-                          >
-                            {typeBadge.label}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(
-                              campaign.platform
-                            )}`}
-                          >
-                            {campaign.platform}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-xs font-medium border ${workStep.color}`}
-                          >
-                            {workStep.label}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-4 text-sm text-slate-400">
-                          <span>{campaign.brand}</span>
-                          <span className="flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5" />
-                            {campaign.campaignType === "contest"
-                              ? "Ends "
-                              : "Due "}
-                            {getCampaignDateLabel(campaign)}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-4">
-                        <div className="text-right">
-                          <div className="text-xl font-bold text-white">
-                            {getCampaignAmountLabel(campaign)}
-                          </div>
-                        </div>
-                        <div onClick={(e) => e.stopPropagation()}>
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="w-full"
+                        >
                           {getActionButton(campaign)}
                         </div>
                       </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
-            </motion.div>
+
+                      {/* Desktop Layout */}
+                      <div className="hidden sm:flex items-center justify-between gap-4">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-3 mb-2 flex-wrap">
+                            <h3 className="text-base font-semibold text-white group-hover:text-[#0ea5e9] transition-colors truncate">
+                              {campaign.title}
+                            </h3>
+                            {campaign.source === "dttracker" && (
+                              <span className="px-2 py-0.5 rounded-md text-xs font-medium border bg-indigo-500/10 text-indigo-400 border-indigo-500/20">
+                                Managed via DTTracker
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-xs font-medium border ${typeBadge.color}`}
+                            >
+                              {typeBadge.label}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-xs font-medium border ${getPlatformBadgeColor(
+                                campaign.platform,
+                              )}`}
+                            >
+                              {campaign.platform}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-xs font-medium border ${workStep.color}`}
+                            >
+                              {workStep.label}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-4 text-sm text-slate-400">
+                            <span>{campaign.brand}</span>
+                            <span className="flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5" />
+                              {campaign.campaignType === "contest"
+                                ? "Ends "
+                                : "Due "}
+                              {getCampaignDateLabel(campaign)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <div className="text-right">
+                            <div className="text-xl font-bold text-white">
+                              {getCampaignAmountLabel(campaign)}
+                            </div>
+                          </div>
+                          <div onClick={(e) => e.stopPropagation()}>
+                            {getActionButton(campaign)}
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </motion.div>
+              {tabCampaigns.length > ITEMS_PER_PAGE && (
+                <div className="flex items-center justify-center gap-4 mt-6 py-4 border-t border-white/[0.06]">
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page === 1}
+                    className="px-4 py-2 text-sm font-medium text-slate-400 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed border border-white/[0.06] rounded-lg hover:border-white/[0.12] transition-colors"
+                  >
+                    Previous
+                  </button>
+                  <span className="text-slate-500 text-sm">
+                    Page {page} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page >= totalPages}
+                    className="px-4 py-2 text-sm font-medium text-slate-400 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed border border-white/[0.06] rounded-lg hover:border-white/[0.12] transition-colors"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </AnimatePresence>
       </div>
