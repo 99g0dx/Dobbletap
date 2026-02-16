@@ -22,8 +22,8 @@ export function GradientButton({
 
   const variantClasses =
     variant === "primary"
-      ? "bg-[#FF0000] text-white hover:bg-[#FF2A2A] shadow-[0_0_18px_rgba(255,0,0,0.25)] hover:shadow-[0_0_24px_rgba(255,0,0,0.35)] hover:scale-[1.02]"
-      : "border border-white/15 text-white hover:border-white/30 hover:bg-white/5 backdrop-blur-sm";
+      ? "bg-[#FF0000] text-white hover:bg-[#FF2A2A] sm:shadow-[0_0_18px_rgba(255,0,0,0.25)] hover:shadow-[0_0_24px_rgba(255,0,0,0.35)] hover:scale-[1.02]"
+      : "border border-white/15 text-white hover:border-white/30 hover:bg-white/5 sm:backdrop-blur-sm";
 
   return (
     <button
