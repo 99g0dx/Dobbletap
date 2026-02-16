@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowRight,
@@ -16,25 +16,29 @@ import {
   Star,
 } from "lucide-react";
 import { GradientButton } from "./landing/GradientButton";
-import { RealDashboard } from "./landing/RealDashboard";
 import { BentoFeature } from "./landing/BentoFeature";
 import { CreatorCard } from "./landing/CreatorCard";
 import { PaymentLogos } from "./landing/PaymentLogos";
-import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
+
+const RealDashboard = lazy(() =>
+  import("./landing/RealDashboard").then((m) => ({ default: m.RealDashboard }))
+);
+
+const LOGO_SRC = "/email/logo.png";
 
 export function HeroPage() {
   return (
     <div className="dark min-h-screen bg-[#000000] text-white">
       <div className="fixed inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute top-0 right-1/4 w-[600px] h-[600px] bg-[#FF0000]/[0.05] rounded-full blur-[140px]" />
-        <div className="absolute bottom-0 left-1/4 w-[500px] h-[500px] bg-[#FF0000]/[0.08] rounded-full blur-[140px]" />
+        <div className="absolute top-0 right-1/4 w-[600px] h-[600px] bg-[#FF0000]/[0.05] rounded-full blur-[60px] sm:blur-[140px]" />
+        <div className="absolute bottom-0 left-1/4 w-[500px] h-[500px] bg-[#FF0000]/[0.08] rounded-full blur-[60px] sm:blur-[140px]" />
       </div>
 
-      <nav className="relative z-50 border-b border-white/[0.06] backdrop-blur-xl bg-[#000000]/80">
+      <nav className="relative z-50 border-b border-white/[0.06] backdrop-blur-md sm:backdrop-blur-xl bg-[#000000]/80">
         <div className="max-w-[1400px] mx-auto px-4 sm:px-8 py-4 sm:py-5 flex items-center justify-between">
           <div className="flex items-center gap-6 lg:gap-12">
             <div className="flex items-center gap-2.5 sm:gap-3">
-              <img src={logo} alt="Dobble Tap" className="w-8 h-8 sm:w-10 sm:h-10" />
+              <img src={LOGO_SRC} alt="Dobble Tap" className="w-8 h-8 sm:w-10 sm:h-10" decoding="async" />
               <span className="text-lg sm:text-xl font-bold tracking-tight">
                 Dobble Tap
               </span>
@@ -158,7 +162,9 @@ export function HeroPage() {
               <div className="relative">
                 <div className="absolute -inset-4 bg-[#FF0000]/[0.08] rounded-3xl blur-3xl" />
                 <div className="relative transform lg:scale-105 lg:translate-x-8">
-                  <RealDashboard />
+                  <Suspense fallback={null}>
+                    <RealDashboard />
+                  </Suspense>
                 </div>
                 <div className="absolute -bottom-6 -left-6 w-56 p-4 rounded-2xl bg-[#111111] backdrop-blur-xl border border-white/10 hidden lg:block">
                   <div className="flex items-center gap-3">
@@ -429,7 +435,7 @@ export function HeroPage() {
               name="Chioma Adeleke"
               location="Lagos, Nigeria"
               followers="145K"
-              image="https://images.unsplash.com/photo-1758521540445-d6e38cb25097?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwd29tYW4lMjBjYW1lcmElMjBzbWFydHBob25lfGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=1080"
+              image="https://images.unsplash.com/photo-1758521540445-d6e38cb25097?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwd29tYW4lMjBjYW1lcmElMjBzbWFydHBob25lfGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=480"
               niche="Fashion & Lifestyle"
               earnings="₦2.4M"
               verified
@@ -438,7 +444,7 @@ export function HeroPage() {
               name="Kwame Osei"
               location="Accra, Ghana"
               followers="98K"
-              image="https://images.unsplash.com/photo-1684337399050-0412ebed8005?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxuaWdlcmlhbiUyMGNyZWF0b3IlMjBjb250ZW50fGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=1080"
+              image="https://images.unsplash.com/photo-1684337399050-0412ebed8005?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxuaWdlcmlhbiUyMGNyZWF0b3IlMjBjb250ZW50fGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=480"
               niche="Tech & Innovation"
               earnings="$18K"
               verified
@@ -451,7 +457,7 @@ export function HeroPage() {
               name="Chioma Adeleke"
               location="Lagos, Nigeria"
               followers="145K"
-              image="https://images.unsplash.com/photo-1758521540445-d6e38cb25097?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwd29tYW4lMjBjYW1lcmElMjBzbWFydHBob25lfGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=1080"
+              image="https://images.unsplash.com/photo-1758521540445-d6e38cb25097?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwd29tYW4lMjBjYW1lcmElMjBzbWFydHBob25lfGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=480"
               niche="Fashion & Lifestyle"
               earnings="₦2.4M"
               verified
@@ -460,7 +466,7 @@ export function HeroPage() {
               name="Kwame Osei"
               location="Accra, Ghana"
               followers="98K"
-              image="https://images.unsplash.com/photo-1684337399050-0412ebed8005?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxuaWdlcmlhbiUyMGNyZWF0b3IlMjBjb250ZW50fGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=1080"
+              image="https://images.unsplash.com/photo-1684337399050-0412ebed8005?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxuaWdlcmlhbiUyMGNyZWF0b3IlMjBjb250ZW50fGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=480"
               niche="Tech & Innovation"
               earnings="$18K"
               verified
@@ -469,7 +475,7 @@ export function HeroPage() {
               name="Amara Okonkwo"
               location="Nairobi, Kenya"
               followers="210K"
-              image="https://images.unsplash.com/photo-1655720357761-f18ea9e5e7e6?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwZW50cmVwcmVuZXVyJTIwbGFwdG9wfGVufDF8fHx8MTc2OTc2MzI1MXww&ixlib=rb-4.1.0&q=80&w=1080"
+              image="https://images.unsplash.com/photo-1655720357761-f18ea9e5e7e6?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwZW50cmVwcmVuZXVyJTIwbGFwdG9wfGVufDF8fHx8MTc2OTc2MzI1MXww&ixlib=rb-4.1.0&q=80&w=480"
               niche="Business & Finance"
               earnings="$32K"
               verified
@@ -478,7 +484,7 @@ export function HeroPage() {
               name="Zainab Ibrahim"
               location="Kigali, Rwanda"
               followers="67K"
-              image="https://images.unsplash.com/photo-1751394211293-66bebbbd7149?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwdGVhbSUyMGNvbGxhYm9yYXRpb258ZW58MXx8fHwxNzY5NzYzMjUyfDA&ixlib=rb-4.1.0&q=80&w=1080"
+              image="https://images.unsplash.com/photo-1751394211293-66bebbbd7149?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwdGVhbSUyMGNvbGxhYm9yYXRpb258ZW58MXx8fHwxNzY5NzYzMjUyfDA&ixlib=rb-4.1.0&q=80&w=480"
               niche="Food & Travel"
               earnings="$15K"
               verified
@@ -639,7 +645,7 @@ export function HeroPage() {
           <div className="sm:hidden">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
-                <img src={logo} alt="Dobble Tap" className="w-7 h-7" />
+                <img src={LOGO_SRC} alt="Dobble Tap" className="w-7 h-7" decoding="async" loading="lazy" />
                 <span className="text-base font-bold">Dobble Tap</span>
               </div>
               <div className="flex gap-3">
@@ -666,7 +672,7 @@ export function HeroPage() {
             <div className="grid md:grid-cols-5 gap-12 mb-12">
               <div className="col-span-2">
                 <div className="flex items-center gap-3 mb-4">
-                  <img src={logo} alt="Dobble Tap" className="w-10 h-10" />
+                  <img src={LOGO_SRC} alt="Dobble Tap" className="w-10 h-10" decoding="async" loading="lazy" />
                   <span className="text-xl font-bold">Dobble Tap</span>
                 </div>
                 <p className="text-sm text-white/55 mb-6 max-w-sm">
