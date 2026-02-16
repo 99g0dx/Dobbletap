@@ -274,7 +274,7 @@ export function WithdrawModal({
                     <>
                       {testWithdraw
                         ? "Test withdrawal"
-                        : "Continue to Paystack"}
+                        : "Continue"}
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}

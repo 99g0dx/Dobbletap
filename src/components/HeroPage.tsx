@@ -31,11 +31,11 @@ export function HeroPage() {
       </div>
 
       <nav className="relative z-50 border-b border-white/[0.06] backdrop-blur-xl bg-[#000000]/80">
-        <div className="max-w-[1400px] mx-auto px-8 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-12">
-            <div className="flex items-center gap-3">
-              <img src={logo} alt="Dobble Tap" className="w-10 h-10" />
-              <span className="text-xl font-bold tracking-tight">
+        <div className="max-w-[1400px] mx-auto px-4 sm:px-8 py-4 sm:py-5 flex items-center justify-between">
+          <div className="flex items-center gap-6 lg:gap-12">
+            <div className="flex items-center gap-2.5 sm:gap-3">
+              <img src={logo} alt="Dobble Tap" className="w-8 h-8 sm:w-10 sm:h-10" />
+              <span className="text-lg sm:text-xl font-bold tracking-tight">
                 Dobble Tap
               </span>
             </div>
@@ -66,63 +66,58 @@ export function HeroPage() {
               </a>
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3 sm:gap-4">
             <Link
               to="/login"
-              className="text-sm text-white/75 hover:text-white transition-colors"
+              className="text-sm text-white/75 hover:text-white transition-colors hidden sm:inline"
             >
               Sign In
             </Link>
             <Link to="/signup">
               <GradientButton>
-                Get Started
-                <ArrowRight className="w-4 h-4 ml-2 inline" />
+                <span className="sm:hidden">Start</span>
+                <span className="hidden sm:inline">Get Started</span>
+                <ArrowRight className="w-4 h-4 ml-1.5 sm:ml-2 inline" />
               </GradientButton>
             </Link>
           </div>
         </div>
       </nav>
 
-      <section className="relative pt-24 pb-20 px-8 overflow-hidden">
+      <section className="relative pt-10 sm:pt-24 pb-8 sm:pb-20 px-4 sm:px-8 overflow-hidden">
         <div className="max-w-[1400px] mx-auto">
-          <div className="grid lg:grid-cols-12 gap-16 items-center">
-            <div className="lg:col-span-7 space-y-8">
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-sm">
+          <div className="grid lg:grid-cols-12 gap-10 lg:gap-16 items-center">
+            <div className="lg:col-span-7 space-y-4 sm:space-y-8">
+              <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white/5 border border-white/10 backdrop-blur-sm">
                 <div className="w-2 h-2 rounded-full bg-[#FF0000] animate-pulse" />
-                <span className="text-sm text-white/75 font-medium">
+                <span className="text-xs sm:text-sm text-white/75 font-medium">
                   Trusted by 15,000+ African creators
                 </span>
               </div>
 
-              <div className="space-y-4">
-                <h1 className="text-[3.5rem] lg:text-[4.5rem] font-bold leading-[1.1] tracking-tight">
-                  The creator
-                  <br />
-                  economy,
-                  <br />
-                  <span className="relative inline-block">
-                    <span className="relative z-10 text-white">reimagined</span>
-                    <div className="absolute bottom-2 left-0 right-0 h-1 bg-[#FF0000]" />
-                  </span>
-                </h1>
-              </div>
+              <h1 className="text-[2rem] sm:text-[3.5rem] lg:text-[4.5rem] font-bold leading-[1.1] tracking-tight">
+                The creator economy,{" "}
+                <span className="relative inline-block">
+                  <span className="relative z-10 text-white">reimagined</span>
+                  <div className="absolute bottom-1 sm:bottom-2 left-0 right-0 h-1 bg-[#FF0000]" />
+                </span>
+              </h1>
 
-              <p className="text-xl text-white/75 leading-relaxed max-w-2xl">
+              <p className="text-sm sm:text-xl text-white/75 leading-relaxed max-w-2xl">
                 Connect with premium brands, manage campaigns effortlessly, and
-                receive secure payments. Dobble Tap is the infrastructure
-                powering Africa&apos;s creator economy.
+                receive secure payments. The infrastructure powering Africa&apos;s creator economy.
               </p>
 
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-3 sm:gap-4">
                 <Link to="/signup">
-                  <GradientButton size="lg">
+                  <GradientButton size="lg" className="justify-center">
                     Start as a Creator
                     <ArrowRight className="w-5 h-5 ml-2 inline" />
                   </GradientButton>
                 </Link>
                 <button
                   type="button"
-                  className="group px-8 py-4 rounded-xl border border-white/15 hover:border-white/30 hover:bg-white/5 transition-all duration-300 flex items-center gap-3"
+                  className="hidden sm:flex group px-8 py-4 rounded-xl border border-white/15 hover:border-white/30 hover:bg-white/5 transition-all duration-300 items-center gap-3"
                 >
                   <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center group-hover:bg-white/20 transition-colors">
                     <Play className="w-4 h-4 text-white" fill="white" />
@@ -131,34 +126,35 @@ export function HeroPage() {
                 </button>
               </div>
 
-              <div className="flex items-center gap-8 pt-6">
-                <div className="flex -space-x-3">
+              {/* Social proof — compact on mobile */}
+              <div className="flex items-center gap-4 sm:gap-8 pt-1 sm:pt-6">
+                <div className="flex -space-x-2 sm:-space-x-3">
                   {[1, 2, 3, 4].map((i) => (
                     <div
                       key={i}
-                      className="w-11 h-11 rounded-full border-2 border-[#000000] bg-white/10"
+                      className="w-7 h-7 sm:w-11 sm:h-11 rounded-full border-2 border-[#000000] bg-white/10"
                     />
                   ))}
-                  <div className="w-11 h-11 rounded-full border-2 border-[#000000] bg-[#111111] flex items-center justify-center">
-                    <span className="text-xs font-semibold text-white/75">
+                  <div className="w-7 h-7 sm:w-11 sm:h-11 rounded-full border-2 border-[#000000] bg-[#111111] flex items-center justify-center">
+                    <span className="text-[8px] sm:text-xs font-semibold text-white/75">
                       +15K
                     </span>
                   </div>
                 </div>
                 <div>
-                  <div className="flex items-center gap-1 mb-1">
+                  <div className="flex items-center gap-0.5 sm:gap-1 mb-0.5 sm:mb-1">
                     {[1, 2, 3, 4, 5].map((i) => (
-                      <Star key={i} className="w-4 h-4 text-white fill-white" />
+                      <Star key={i} className="w-3 h-3 sm:w-4 sm:h-4 text-white fill-white" />
                     ))}
                   </div>
-                  <p className="text-sm text-white/75">
+                  <p className="text-[11px] sm:text-sm text-white/75">
                     4.9/5 from 2,400+ reviews
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="lg:col-span-5">
+            <div className="lg:col-span-5 hidden sm:block">
               <div className="relative">
                 <div className="absolute -inset-4 bg-[#FF0000]/[0.08] rounded-3xl blur-3xl" />
                 <div className="relative transform lg:scale-105 lg:translate-x-8">
@@ -200,31 +196,50 @@ export function HeroPage() {
         </div>
       </section>
 
-      <section id="platform" className="relative py-32 px-8">
+      <section id="platform" className="relative py-10 sm:py-32 px-4 sm:px-8">
         <div className="max-w-[1400px] mx-auto">
-          <div className="text-center max-w-3xl mx-auto mb-20">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 mb-6">
+          <div className="text-center max-w-3xl mx-auto mb-8 sm:mb-20">
+            <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white/5 border border-white/10 mb-3 sm:mb-6">
               <Sparkles className="w-4 h-4 text-[#FF0000]" />
-              <span className="text-sm text-white/75 font-medium">
+              <span className="text-xs sm:text-sm text-white/75 font-medium">
                 How It Works
               </span>
             </div>
-            <h2 className="text-5xl font-bold mb-6 tracking-tight">
-              From discovery to payout,
-              <br />
-              <span className="text-white/55">seamlessly simple</span>
+            <h2 className="text-2xl sm:text-5xl font-bold mb-2 sm:mb-6 tracking-tight">
+              From discovery to payout,{" "}
+              <span className="text-white/55 sm:block">seamlessly simple</span>
             </h2>
           </div>
 
-          <div className="mb-24">
-            <div className="flex items-center gap-3 mb-12">
+          {/* Mobile: compact numbered steps */}
+          <div className="sm:hidden space-y-3 mb-0">
+            {[
+              { step: "1", title: "Build your profile", desc: "Showcase content & audience insights. Get verified." },
+              { step: "2", title: "Receive campaign offers", desc: "Get matched with brands. Review terms upfront." },
+              { step: "3", title: "Create and get paid", desc: "Submit content, track performance, get paid instantly." },
+            ].map((item, i) => (
+              <div key={i} className="flex gap-3 items-start bg-[#111111] rounded-xl border border-white/[0.06] p-4">
+                <div className="w-8 h-8 rounded-lg bg-[#FF0000]/10 flex items-center justify-center flex-shrink-0">
+                  <span className="text-sm font-bold text-[#FF0000]">{item.step}</span>
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-sm font-semibold text-white">{item.title}</h4>
+                  <p className="text-xs text-white/55 mt-0.5 leading-relaxed">{item.desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop: full cards for Creators */}
+          <div className="hidden sm:block mb-14 sm:mb-24">
+            <div className="flex items-center gap-3 mb-8 sm:mb-12">
               <div className="p-2 rounded-lg bg-[#161616]">
                 <Users className="w-5 h-5 text-white" />
               </div>
               <h3 className="text-2xl font-semibold">For Creators</h3>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-8">
+            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-8">
               {[
                 {
                   step: "01",
@@ -247,8 +262,8 @@ export function HeroPage() {
               ].map((item, i) => (
                 <div key={i} className="group relative">
                   <div className="absolute inset-0 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500 shadow-[0_0_30px_rgba(255,0,0,0.2)]" />
-                  <div className="relative bg-[#111111] rounded-2xl border border-white/[0.06] p-8 hover:border-white/10 transition-all duration-300">
-                    <div className="text-6xl font-bold text-[#FF0000]/20 mb-6">
+                  <div className="relative bg-[#111111] rounded-2xl border border-white/[0.06] p-6 sm:p-8 hover:border-white/10 transition-all duration-300">
+                    <div className="text-4xl sm:text-6xl font-bold text-[#FF0000]/20 mb-4 sm:mb-6">
                       {item.step}
                     </div>
                     <h4 className="text-xl font-semibold text-white mb-3">
@@ -263,15 +278,16 @@ export function HeroPage() {
             </div>
           </div>
 
-          <div>
-            <div className="flex items-center gap-3 mb-12">
+          {/* For Brands — desktop only */}
+          <div className="hidden sm:block">
+            <div className="flex items-center gap-3 mb-8 sm:mb-12">
               <div className="p-2 rounded-lg bg-[#161616]">
                 <Target className="w-5 h-5 text-white" />
               </div>
               <h3 className="text-2xl font-semibold">For Brands & Agencies</h3>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-8">
+            <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-8">
               {[
                 {
                   step: "01",
@@ -294,8 +310,8 @@ export function HeroPage() {
               ].map((item, i) => (
                 <div key={i} className="group relative">
                   <div className="absolute inset-0 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500 shadow-[0_0_30px_rgba(255,0,0,0.2)]" />
-                  <div className="relative bg-[#111111] rounded-2xl border border-white/[0.06] p-8 hover:border-white/10 transition-all duration-300">
-                    <div className="text-6xl font-bold text-[#FF0000]/20 mb-6">
+                  <div className="relative bg-[#111111] rounded-2xl border border-white/[0.06] p-6 sm:p-8 hover:border-white/10 transition-all duration-300">
+                    <div className="text-4xl sm:text-6xl font-bold text-[#FF0000]/20 mb-4 sm:mb-6">
                       {item.step}
                     </div>
                     <h4 className="text-xl font-semibold text-white mb-3">
@@ -312,18 +328,43 @@ export function HeroPage() {
         </div>
       </section>
 
-      <section className="relative py-32 px-8">
+      <section className="relative py-10 sm:py-32 px-4 sm:px-8">
         <div className="max-w-[1400px] mx-auto">
-          <div className="text-center max-w-3xl mx-auto mb-20">
-            <h2 className="text-5xl font-bold mb-6 tracking-tight">
-              Everything you need to succeed
+          <div className="text-center max-w-3xl mx-auto mb-6 sm:mb-20">
+            <h2 className="text-2xl sm:text-5xl font-bold mb-2 sm:mb-6 tracking-tight">
+              Everything you need
             </h2>
-            <p className="text-xl text-white/75">
-              A complete platform built for the modern creator economy
+            <p className="text-sm sm:text-xl text-white/75">
+              Built for the modern creator economy
             </p>
           </div>
 
-          <div className="grid md:grid-cols-3 gap-6">
+          {/* Mobile: compact icon list */}
+          <div className="sm:hidden space-y-2.5">
+            {[
+              { icon: Target, title: "Smart Matching", desc: "AI connects you with the right brand opportunities." },
+              { icon: BarChart3, title: "Real-time Analytics", desc: "Track performance and engagement metrics." },
+              { icon: Users, title: "Creator Profiles", desc: "Verified portfolio to showcase your work." },
+              { icon: Shield, title: "Secure Payments", desc: "Escrow protection and verified partnerships." },
+              { icon: Globe, title: "Pan-African Reach", desc: "15+ countries with localized support." },
+            ].map((item, i) => {
+              const Icon = item.icon;
+              return (
+                <div key={i} className="flex gap-3 items-start bg-[#111111] rounded-xl border border-white/[0.06] p-3.5">
+                  <div className="p-2 rounded-lg bg-white/5 border border-white/10 flex-shrink-0">
+                    <Icon className="w-4 h-4 text-white" strokeWidth={1.5} />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-semibold text-white">{item.title}</h4>
+                    <p className="text-xs text-white/55 mt-0.5 leading-relaxed">{item.desc}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop: bento grid */}
+          <div className="hidden sm:grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-6">
             <BentoFeature
               icon={Target}
               title="Smart Campaign Matching"
@@ -355,20 +396,20 @@ export function HeroPage() {
         </div>
       </section>
 
-      <section id="creators" className="relative py-32 px-8">
+      <section id="creators" className="relative py-10 sm:py-32 px-4 sm:px-8">
         <div className="max-w-[1400px] mx-auto">
-          <div className="flex items-end justify-between mb-16">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 sm:mb-16">
             <div className="max-w-2xl">
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 mb-6">
+              <div className="inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-full bg-white/5 border border-white/10 mb-3 sm:mb-6">
                 <TrendingUp className="w-4 h-4 text-[#FF0000]" />
-                <span className="text-sm text-white/75 font-medium">
+                <span className="text-xs sm:text-sm text-white/75 font-medium">
                   Success Stories
                 </span>
               </div>
-              <h2 className="text-5xl font-bold mb-6 tracking-tight">
+              <h2 className="text-2xl sm:text-5xl font-bold mb-2 sm:mb-6 tracking-tight">
                 Meet our top creators
               </h2>
-              <p className="text-xl text-white/75">
+              <p className="text-sm sm:text-xl text-white/75">
                 Real people building sustainable careers through brand
                 partnerships
               </p>
@@ -382,7 +423,30 @@ export function HeroPage() {
             </button>
           </div>
 
-          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
+          {/* Mobile: only 2 creators */}
+          <div className="grid grid-cols-2 gap-3 sm:hidden">
+            <CreatorCard
+              name="Chioma Adeleke"
+              location="Lagos, Nigeria"
+              followers="145K"
+              image="https://images.unsplash.com/photo-1758521540445-d6e38cb25097?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxhZnJpY2FuJTIwd29tYW4lMjBjYW1lcmElMjBzbWFydHBob25lfGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=1080"
+              niche="Fashion & Lifestyle"
+              earnings="₦2.4M"
+              verified
+            />
+            <CreatorCard
+              name="Kwame Osei"
+              location="Accra, Ghana"
+              followers="98K"
+              image="https://images.unsplash.com/photo-1684337399050-0412ebed8005?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&ixid=M3w3Nzg4Nzd8MHwxfHNlYXJjaHwxfHxuaWdlcmlhbiUyMGNyZWF0b3IlMjBjb250ZW50fGVufDF8fHx8MTc2OTc2MzI1MHww&ixlib=rb-4.1.0&q=80&w=1080"
+              niche="Tech & Innovation"
+              earnings="$18K"
+              verified
+            />
+          </div>
+
+          {/* Desktop: all 4 creators */}
+          <div className="hidden sm:grid lg:grid-cols-4 sm:grid-cols-2 gap-6">
             <CreatorCard
               name="Chioma Adeleke"
               location="Lagos, Nigeria"
@@ -421,44 +485,55 @@ export function HeroPage() {
             />
           </div>
 
-          <div className="grid md:grid-cols-4 gap-8 mt-20 pt-20 border-t border-white/[0.06]">
+          {/* Stats — compact 2x2 on mobile */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 sm:gap-8 mt-8 sm:mt-20 pt-8 sm:pt-20 border-t border-white/[0.06]">
             {[
               { value: "15,000+", label: "Active Creators", isPayout: false },
               { value: "$2.5M+", label: "Total Payouts", isPayout: true },
               { value: "500+", label: "Brand Partners", isPayout: false },
-              { value: "98%", label: "Satisfaction Rate", isPayout: false },
+              { value: "98%", label: "Satisfaction", isPayout: false },
             ].map((stat, i) => (
               <div key={i} className="text-center">
                 <div
-                  className={`text-5xl font-bold mb-2 ${
+                  className={`text-2xl sm:text-5xl font-bold mb-1 sm:mb-2 ${
                     stat.isPayout ? "text-[#FF0000]" : "text-white"
                   }`}
                 >
                   {stat.value}
                 </div>
-                <div className="text-sm text-white/55">{stat.label}</div>
+                <div className="text-xs sm:text-sm text-white/55">{stat.label}</div>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      <section className="relative py-32 px-8">
+      <section className="relative py-10 sm:py-32 px-4 sm:px-8">
         <div className="max-w-[1400px] mx-auto">
-          <div className="text-center max-w-3xl mx-auto mb-20">
-            <h2 className="text-5xl font-bold mb-6 tracking-tight">
-              Secure payments,
-              <br />
-              <span className="text-white/55">built for Africa</span>
+          <div className="text-center max-w-3xl mx-auto mb-6 sm:mb-20">
+            <h2 className="text-2xl sm:text-5xl font-bold mb-2 sm:mb-6 tracking-tight">
+              Secure payments,{" "}
+              <span className="text-white/55 sm:block">built for Africa</span>
             </h2>
-            <p className="text-xl text-white/75">
+            <p className="text-sm sm:text-xl text-white/75">
               Enterprise-grade security with local payment infrastructure
             </p>
           </div>
 
           <PaymentLogos />
 
-          <div className="grid md:grid-cols-3 gap-8 mt-20">
+          {/* Mobile: compact inline features */}
+          <div className="sm:hidden flex flex-wrap justify-center gap-3 mt-6">
+            {["Escrow Protection", "Verified Partners", "Instant Withdrawals"].map((label) => (
+              <div key={label} className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/5 border border-white/[0.06]">
+                <CheckCircle className="w-3 h-3 text-[#FF0000]" />
+                <span className="text-xs text-white/75">{label}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop: full cards */}
+          <div className="hidden sm:grid sm:grid-cols-2 md:grid-cols-3 gap-4 sm:gap-8 mt-12 sm:mt-20">
             {[
               {
                 icon: Shield,
@@ -483,8 +558,8 @@ export function HeroPage() {
               return (
                 <div key={i} className="group relative">
                   <div className="absolute inset-0 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-500 shadow-[0_0_30px_rgba(255,0,0,0.2)]" />
-                  <div className="relative bg-[#111111] rounded-2xl border border-white/[0.06] p-8 hover:border-white/10 transition-all duration-300">
-                    <div className="inline-flex p-3 rounded-xl bg-[#161616] border border-white/10 mb-6">
+                  <div className="relative bg-[#111111] rounded-2xl border border-white/[0.06] p-6 sm:p-8 hover:border-white/10 transition-all duration-300">
+                    <div className="inline-flex p-3 rounded-xl bg-[#161616] border border-white/10 mb-4 sm:mb-6">
                       <Icon className="w-6 h-6 text-white" strokeWidth={1.5} />
                     </div>
                     <h3 className="text-xl font-semibold text-white mb-3">
@@ -501,10 +576,10 @@ export function HeroPage() {
         </div>
       </section>
 
-      <section className="relative py-40 px-8 overflow-hidden">
+      <section className="relative py-12 sm:py-40 px-4 sm:px-8 overflow-hidden">
         <div className="absolute inset-0 bg-[#000000]" />
         <div className="absolute inset-0 bg-gradient-to-br from-[#FF0000]/10 via-transparent to-[#FF0000]/5" />
-        <div className="absolute inset-0">
+        <div className="absolute inset-0 hidden sm:block">
           <div
             className="absolute inset-0 opacity-40"
             style={{
@@ -514,129 +589,149 @@ export function HeroPage() {
         </div>
 
         <div className="relative max-w-4xl mx-auto text-center">
-          <h2 className="text-6xl lg:text-7xl font-bold mb-8 leading-[1.1] tracking-tight">
-            Start earning from
-            <br />
-            <span className="relative inline-block mt-2">
-              <span className="text-white">your creativity today</span>
-              <div className="absolute bottom-0 left-0 right-0 h-1.5 bg-[#FF0000]" />
+          <h2 className="text-2xl sm:text-6xl lg:text-7xl font-bold mb-3 sm:mb-8 leading-[1.1] tracking-tight">
+            Start earning from{" "}
+            <span className="relative inline-block sm:mt-2">
+              <span className="text-white">your creativity</span>
+              <div className="absolute bottom-0 left-0 right-0 h-0.5 sm:h-1.5 bg-[#FF0000]" />
             </span>
           </h2>
 
-          <p className="text-xl text-white/75 mb-12 max-w-2xl mx-auto leading-relaxed">
-            Join thousands of African creators building sustainable careers
-            through brand partnerships. No setup fees, free to join, start
-            earning in 24 hours.
+          <p className="text-sm sm:text-xl text-white/75 mb-6 sm:mb-12 max-w-2xl mx-auto leading-relaxed">
+            Join thousands of African creators. No setup fees, free to join.
           </p>
 
-          <div className="flex flex-wrap justify-center gap-6 mb-12">
+          <div className="flex flex-col sm:flex-row flex-wrap justify-center gap-3 sm:gap-6 mb-6 sm:mb-12">
             <Link to="/signup">
-              <GradientButton size="lg">
-                Get Started as a Creator
+              <GradientButton size="lg" className="w-full sm:w-auto justify-center">
+                Get Started
                 <ArrowRight className="w-5 h-5 ml-2 inline" />
               </GradientButton>
             </Link>
             <button
               type="button"
-              className="px-8 py-4 rounded-xl border border-white/15 hover:border-white/30 hover:bg-white/5 transition-all duration-300 font-medium text-lg backdrop-blur-sm"
+              className="hidden sm:block px-8 py-4 rounded-xl border border-white/15 hover:border-white/30 hover:bg-white/5 transition-all duration-300 font-medium text-lg backdrop-blur-sm"
             >
               Talk to Sales
             </button>
           </div>
 
-          <div className="flex flex-wrap justify-center items-center gap-8 text-sm text-white/75">
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-[#FF0000]" />
-              <span>No credit card required</span>
+          <div className="flex flex-wrap justify-center items-center gap-x-4 gap-y-2 sm:gap-8 text-xs sm:text-sm text-white/75">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <CheckCircle className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-[#FF0000]" />
+              <span>No credit card</span>
             </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-[#FF0000]" />
-              <span>Free forever for creators</span>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <CheckCircle className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-[#FF0000]" />
+              <span>Free forever</span>
             </div>
-            <div className="flex items-center gap-2">
-              <CheckCircle className="w-5 h-5 text-[#FF0000]" />
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <CheckCircle className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-[#FF0000]" />
               <span>Setup in minutes</span>
             </div>
           </div>
         </div>
       </section>
 
-      <footer className="relative border-t border-white/[0.06] py-16 px-8">
+      <footer className="relative border-t border-white/[0.06] py-8 sm:py-16 px-4 sm:px-8">
         <div className="max-w-[1400px] mx-auto">
-          <div className="grid md:grid-cols-5 gap-12 mb-12">
-            <div className="md:col-span-2">
-              <div className="flex items-center gap-3 mb-4">
-                <img src={logo} alt="Dobble Tap" className="w-10 h-10" />
-                <span className="text-xl font-bold">Dobble Tap</span>
+          {/* Mobile: compact footer */}
+          <div className="sm:hidden">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <img src={logo} alt="Dobble Tap" className="w-7 h-7" />
+                <span className="text-base font-bold">Dobble Tap</span>
               </div>
-              <p className="text-sm text-white/55 mb-6 max-w-sm">
-                The infrastructure layer of the African creator economy.
-                Building the future of brand-creator partnerships.
-              </p>
-              <div className="flex gap-4">
-                {["Twitter", "Instagram", "LinkedIn"].map((social) => (
+              <div className="flex gap-3">
+                {["Tw", "Ig", "Li"].map((social) => (
                   <a
                     key={social}
                     href="#"
-                    className="w-10 h-10 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center hover:bg-white/10 hover:border-white/20 transition-all"
+                    className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center"
                   >
-                    <span className="text-xs text-white/55">
-                      {social.slice(0, 2)}
-                    </span>
+                    <span className="text-[10px] text-white/55">{social}</span>
                   </a>
                 ))}
               </div>
             </div>
-
-            {[
-              {
-                title: "Product",
-                links: [
-                  "Features",
-                  "Pricing",
-                  "For Creators",
-                  "For Brands",
-                  "API",
-                ],
-              },
-              {
-                title: "Company",
-                links: ["About", "Careers", "Blog", "Press Kit", "Contact"],
-              },
-              {
-                title: "Legal",
-                links: ["Privacy", "Terms", "Security", "Cookies", "Licenses"],
-              },
-            ].map((column, i) => (
-              <div key={i}>
-                <h4 className="font-semibold text-white mb-4">
-                  {column.title}
-                </h4>
-                <ul className="space-y-3">
-                  {column.links.map((link) => (
-                    <li key={link}>
-                      <a
-                        href="#"
-                        className="text-sm text-white/55 hover:text-white transition-colors"
-                      >
-                        {link}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-white/40">
+              <span>© 2026 Dobble Tap</span>
+              <a href="#" className="hover:text-white transition-colors">Privacy</a>
+              <a href="#" className="hover:text-white transition-colors">Terms</a>
+            </div>
           </div>
 
-          <div className="pt-8 border-t border-white/[0.06] flex flex-wrap justify-between items-center gap-4 text-sm text-white/55">
-            <p>© 2026 Dobble Tap Technologies. All rights reserved.</p>
-            <div className="flex gap-6">
-              <a href="#" className="hover:text-white transition-colors">
-                Privacy Policy
-              </a>
-              <a href="#" className="hover:text-white transition-colors">
-                Terms of Service
-              </a>
+          {/* Desktop: full footer */}
+          <div className="hidden sm:block">
+            <div className="grid md:grid-cols-5 gap-12 mb-12">
+              <div className="col-span-2">
+                <div className="flex items-center gap-3 mb-4">
+                  <img src={logo} alt="Dobble Tap" className="w-10 h-10" />
+                  <span className="text-xl font-bold">Dobble Tap</span>
+                </div>
+                <p className="text-sm text-white/55 mb-6 max-w-sm">
+                  The infrastructure layer of the African creator economy.
+                  Building the future of brand-creator partnerships.
+                </p>
+                <div className="flex gap-4">
+                  {["Twitter", "Instagram", "LinkedIn"].map((social) => (
+                    <a
+                      key={social}
+                      href="#"
+                      className="w-10 h-10 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center hover:bg-white/10 hover:border-white/20 transition-all"
+                    >
+                      <span className="text-xs text-white/55">
+                        {social.slice(0, 2)}
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+
+              {[
+                {
+                  title: "Product",
+                  links: ["Features", "Pricing", "For Creators", "For Brands", "API"],
+                },
+                {
+                  title: "Company",
+                  links: ["About", "Careers", "Blog", "Press Kit", "Contact"],
+                },
+                {
+                  title: "Legal",
+                  links: ["Privacy", "Terms", "Security", "Cookies", "Licenses"],
+                },
+              ].map((column, i) => (
+                <div key={i}>
+                  <h4 className="font-semibold text-white mb-4">
+                    {column.title}
+                  </h4>
+                  <ul className="space-y-3">
+                    {column.links.map((link) => (
+                      <li key={link}>
+                        <a
+                          href="#"
+                          className="text-sm text-white/55 hover:text-white transition-colors"
+                        >
+                          {link}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+            <div className="pt-8 border-t border-white/[0.06] flex flex-wrap justify-between items-center gap-4 text-sm text-white/55">
+              <p>© 2026 Dobble Tap Technologies. All rights reserved.</p>
+              <div className="flex gap-6">
+                <a href="#" className="hover:text-white transition-colors">
+                  Privacy Policy
+                </a>
+                <a href="#" className="hover:text-white transition-colors">
+                  Terms of Service
+                </a>
+              </div>
             </div>
           </div>
         </div>

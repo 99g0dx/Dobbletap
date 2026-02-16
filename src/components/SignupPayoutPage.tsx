@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import type { PayoutData } from "../app-types";
 import logo from 'figma:asset/136d294c79c3778ac95b0b1978b968aedfe25bbd.png';
+import { BANKS_FALLBACK } from '@/data/banks-fallback';
 
 interface SignupPayoutPageProps {
   onComplete: (data: PayoutData) => void;
@@ -17,15 +18,8 @@ const COUNTRIES = [
 ];
 
 const GHANA_NETWORKS = ['MTN', 'Vodafone', 'AirtelTigo'];
-const NIGERIAN_BANKS = [
-  'Access Bank',
-  'GTBank',
-  'First Bank',
-  'Zenith Bank',
-  'UBA',
-  'Kuda Bank',
-  'Other',
-];
+/** Full Nigerian bank list (Paystack-aligned) + Other for signup payout. */
+const NIGERIAN_BANKS = [...BANKS_FALLBACK.map((b) => b.name), 'Other'];
 
 export function SignupPayoutPage({ onComplete, onBack }: SignupPayoutPageProps) {
   const [country, setCountry] = useState('');

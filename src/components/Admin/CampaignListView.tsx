@@ -39,6 +39,7 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<"newest" | "most_pending">("newest");
   const [page, setPage] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -132,34 +133,89 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
     setPage(0);
   }, [search, sortBy]);
 
+  const toggleSelected = useCallback((campaignId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(campaignId)) next.delete(campaignId);
+      else next.add(campaignId);
+      return next;
+    });
+  }, []);
+
+  const selectAllOnPage = useCallback(() => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      paginated.forEach((c) => next.add(c.campaign_id));
+      return next;
+    });
+  }, [paginated]);
+
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
+  const deleteConfirmMessage =
+    campaignType === "contest"
+      ? "Delete this contest and all its entries? This cannot be undone."
+      : "Delete this campaign and all related data? This cannot be undone.";
+  const deleteSuccessMessage =
+    campaignType === "contest" ? "Contest deleted" : "Campaign deleted";
+
   const handleDeleteCampaign = useCallback(
     async (e: React.MouseEvent, campaignId: string) => {
       e.stopPropagation();
-      if (
-        !window.confirm(
-          "Delete this contest and all its entries? This cannot be undone.",
-        )
-      )
-        return;
+      if (!window.confirm(deleteConfirmMessage)) return;
       try {
         const { error } = await supabase
           .from("campaigns")
           .delete()
           .eq("campaign_id", campaignId);
         if (error) throw error;
-        toast.success("Contest deleted");
+        toast.success(deleteSuccessMessage);
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(campaignId);
+          return next;
+        });
         fetchData();
       } catch (err) {
-        console.error("Delete contest error:", err);
+        console.error("Delete campaign error:", err);
         toast.error(
           err instanceof Error
             ? err.message
-            : "Failed to delete contest. It may have related offers or data.",
+            : "Failed to delete campaign. It may have related data.",
         );
       }
     },
-    [fetchData],
+    [fetchData, deleteConfirmMessage, deleteSuccessMessage],
   );
+
+  const handleDeleteSelected = useCallback(async () => {
+    if (selectedIds.size === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${selectedIds.size} selected campaign${selectedIds.size !== 1 ? "s" : ""} and all their entries? This cannot be undone.`,
+      )
+    )
+      return;
+    try {
+      for (const id of selectedIds) {
+        const { error } = await supabase
+          .from("campaigns")
+          .delete()
+          .eq("campaign_id", id);
+        if (error) throw error;
+      }
+      toast.success(`${selectedIds.size} campaign${selectedIds.size !== 1 ? "s" : ""} deleted`);
+      setSelectedIds(new Set());
+      fetchData();
+    } catch (err) {
+      console.error("Bulk delete error:", err);
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Failed to delete some campaigns. They may have related data.",
+      );
+    }
+  }, [selectedIds, fetchData]);
 
   if (loading) {
     return (
@@ -199,6 +255,36 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
         </div>
       ) : (
         <>
+          {selectedIds.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 py-2 px-3 rounded-lg bg-white/[0.06] border border-white/[0.08]">
+              <span className="text-sm text-slate-300">
+                {selectedIds.size} selected
+              </span>
+              <button
+                type="button"
+                onClick={selectAllOnPage}
+                className="text-xs font-medium text-slate-400 hover:text-white transition-colors"
+              >
+                Select all on page
+              </button>
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="text-xs font-medium text-slate-400 hover:text-white transition-colors"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteSelected}
+                className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 text-sm font-medium transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                Delete selected
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
             {paginated.map((c) => (
               <button
@@ -214,26 +300,41 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
                   c.pending > 0
                     ? "border-l-4 border-l-amber-500/60 border-t-white/[0.06] border-r-white/[0.06] border-b-white/[0.06]"
                     : "border-white/[0.06]"
-                }`}
+                } ${selectedIds.has(c.campaign_id) ? "ring-2 ring-[#0ea5e9]/50 ring-offset-2 ring-offset-black" : ""}`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs text-slate-500 mb-0.5">{c.brand}</p>
-                    <p className="text-sm font-semibold text-white truncate">
-                      {c.title}
-                    </p>
+                  <div className="flex items-start gap-2 min-w-0 flex-1">
+                    <label
+                      className="flex-shrink-0 mt-0.5 cursor-pointer"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(c.campaign_id)}
+                        onChange={() => toggleSelected(c.campaign_id)}
+                        className="w-4 h-4 rounded border-white/30 bg-white/5 text-[#0ea5e9] focus:ring-[#0ea5e9] focus:ring-offset-0"
+                      />
+                    </label>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-slate-500 mb-0.5">{c.brand}</p>
+                      <p className="text-sm font-semibold text-white truncate">
+                        {c.title}
+                      </p>
+                    </div>
                   </div>
                   <div className="flex items-center gap-1 flex-shrink-0">
-                    {campaignType === "contest" && (
-                      <button
-                        type="button"
-                        onClick={(e) => handleDeleteCampaign(e, c.campaign_id)}
-                        className="p-1.5 rounded-lg text-slate-500 hover:bg-red-500/20 hover:text-red-400 transition-colors"
-                        title="Delete this contest"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => handleDeleteCampaign(e, c.campaign_id)}
+                      className="p-1.5 rounded-lg text-slate-500 hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                      title={
+                        campaignType === "contest"
+                          ? "Delete this contest"
+                          : "Delete this campaign"
+                      }
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                     <ChevronRight className="w-4 h-4 text-slate-600 group-hover:text-slate-400 transition-colors mt-1" />
                   </div>
                 </div>

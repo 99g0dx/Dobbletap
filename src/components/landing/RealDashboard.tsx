@@ -65,7 +65,7 @@ export function RealDashboard() {
             </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
             <div className="bg-[#111111] rounded-xl border border-white/[0.06] p-5 hover:border-white/10 transition-colors">
               <div className="flex items-start justify-between mb-3">
                 <div className="p-2 rounded-lg bg-white/5">

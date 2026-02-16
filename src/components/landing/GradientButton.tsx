@@ -18,7 +18,7 @@ export function GradientButton({
   const baseClasses =
     "rounded-xl font-medium transition-all duration-300 relative overflow-hidden group";
 
-  const sizeClasses = size === "lg" ? "px-8 py-4 text-lg" : "px-6 py-3";
+  const sizeClasses = size === "lg" ? "px-6 sm:px-8 py-3.5 sm:py-4 text-base sm:text-lg" : "px-5 sm:px-6 py-2.5 sm:py-3 text-sm sm:text-base";
 
   const variantClasses =
     variant === "primary"

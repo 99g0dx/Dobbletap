@@ -19,10 +19,10 @@ export function BentoFeature({
   return (
     <div
       className={`group relative rounded-2xl bg-[#111111] border border-white/[0.06] overflow-hidden hover:border-white/10 hover:shadow-[0_8px_30px_rgba(0,0,0,0.5)] transition-all duration-500 ${
-        size === "large" ? "col-span-2" : ""
+        size === "large" ? "sm:col-span-2" : ""
       }`}
     >
-      <div className="relative p-8 h-full flex flex-col">
+      <div className="relative p-6 sm:p-8 h-full flex flex-col">
         <div className="flex items-start justify-between mb-4">
           <div className="p-3 rounded-xl bg-white/5 border border-white/10">
             <Icon className="w-5 h-5 text-white" strokeWidth={1.5} />

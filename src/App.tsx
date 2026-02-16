@@ -919,6 +919,7 @@ export default function App() {
               ? "unlocked"
               : "locked") as "locked" | "unlocked" | "paid",
           amount: c.rate ?? c.compensation ?? 0,
+          campaignType: c.campaignType ?? undefined,
         };
       });
   }, [campaigns]);

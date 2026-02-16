@@ -2,7 +2,7 @@ import React from "react";
 
 export function PaymentLogos() {
   return (
-    <div className="flex flex-wrap items-center justify-center gap-12 opacity-50 hover:opacity-70 transition-opacity">
+    <div className="flex flex-wrap items-center justify-center gap-6 sm:gap-12 opacity-50 hover:opacity-70 transition-opacity">
       <div className="flex items-center gap-2">
         <svg className="w-12 h-12" viewBox="0 0 24 24" fill="none">
           <rect
