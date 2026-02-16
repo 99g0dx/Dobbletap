@@ -617,33 +617,44 @@ export const AdminDashboard: React.FC = () => {
         )}
       </div>
 
+      {/* Tabs: 2x2 grid on mobile, horizontal on md+ */}
       <div
         role="tablist"
         aria-label="Dashboard sections"
-        className="flex items-center gap-6 border-b border-white/[0.06] overflow-x-auto"
+        className="md:flex md:items-center md:gap-6 md:border-b md:border-white/[0.06] md:overflow-visible md:h-9"
       >
-        {tabs.map((tab) => {
-          const isActive = activeTab === tab.id;
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              role="tab"
-              aria-selected={isActive}
-              id={`tab-${tab.id}`}
-              aria-controls={`panel-${tab.id}`}
-              onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={`flex items-center gap-2 pb-2.5 text-sm font-medium transition-colors whitespace-nowrap border-b-2 -mb-px ${
-                isActive
-                  ? "text-white border-white"
-                  : "text-zinc-500 border-transparent hover:text-zinc-300"
-              }`}
-            >
-              <Icon className="w-4 h-4 flex-shrink-0" />
-              {tab.label}
-            </button>
-          );
-        })}
+        <div className="grid grid-cols-2 gap-2 md:contents">
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                id={`tab-${tab.id}`}
+                aria-controls={`panel-${tab.id}`}
+                onClick={() => setActiveTab(tab.id as typeof activeTab)}
+                className={`
+                  flex items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-medium transition-all
+                  min-h-[44px] touch-manipulation
+                  md:rounded-none md:justify-start md:px-0 md:py-0 md:min-h-0 md:pb-2.5 md:border-b-2 md:-mb-px
+                  ${
+                    isActive
+                      ? "bg-white/10 text-white border border-white/20 md:bg-transparent md:border-transparent md:border-white"
+                      : "bg-white/[0.04] text-zinc-500 border border-transparent hover:bg-white/[0.06] hover:text-zinc-300 md:border-transparent md:hover:bg-transparent"
+                  }
+                `}
+              >
+                <Icon className="w-4 h-4 flex-shrink-0 md:w-4 md:h-4" />
+                <span className="text-left md:whitespace-nowrap">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {activeTab === "overview" && (

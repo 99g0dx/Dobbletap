@@ -6,7 +6,7 @@ import { SignupPayoutPage } from "./components/SignupPayoutPage";
 import { SignupSuccessPage } from "./components/SignupSuccessPage";
 import { LoginPage } from "./components/LoginPage";
 import { Home } from "./components/Home";
-import { Campaigns } from "./components/Campaigns";
+import { Campaigns, type TabType as CampaignTabType } from "./components/Campaigns";
 import { Wallet } from "./components/Wallet";
 import { Profile } from "./components/Profile";
 import { Insights } from "./components/Insights";
@@ -49,9 +49,10 @@ import { AdminReferrals } from "./components/Admin/AdminReferrals";
 import { AdminWithdrawals } from "./components/Admin/AdminWithdrawals";
 import { AdminAnalytics } from "./components/Admin/AdminAnalytics";
 import { AdminSettings } from "./components/Admin/AdminSettings";
-import { CampaignListView } from "./components/Admin/CampaignListView";
+import { AdminCampaignsPage } from "./components/Admin/AdminCampaignsPage";
 import { ExecuteFromDTTracker } from "./components/ExecuteFromDTTracker";
-import { ActivityFeed } from "./components/ActivityFeed";
+import { HeroPage } from "./components/HeroPage";
+import { ActivityFeed, UnreadDot, clearAllActivities } from "./components/ActivityFeed";
 import {
   Popover,
   PopoverContent,
@@ -118,6 +119,7 @@ export default function App() {
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(
     null,
   );
+  const [campaignInitialTab, setCampaignInitialTab] = useState<CampaignTabType | undefined>(undefined);
   const accountType: AccountType = "creator";
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
@@ -551,14 +553,52 @@ export default function App() {
           referrals: [],
         });
 
-        // Load creator social accounts so contest campaign detail can check connected platform (e.g. Instagram) without requiring a Profile visit first.
-        const { data: csaData } = await supabase
-          .from("creator_social_accounts")
-          .select("*")
-          .eq("creator_id", session!.user!.id);
+        // Eager-load creator data so the Home setup guide can show completion status without requiring a Profile visit first.
+        const [
+          { data: csaData },
+          { data: cpData },
+          { data: cpkgData },
+          { data: bankData },
+        ] = await Promise.all([
+          supabase
+            .from("creator_social_accounts")
+            .select("*")
+            .eq("creator_id", session!.user!.id),
+          supabase
+            .from("creator_profiles")
+            .select("*")
+            .eq("user_id", session!.user!.id)
+            .maybeSingle(),
+          supabase
+            .from("creator_packages")
+            .select("*")
+            .eq("creator_id", session!.user!.id),
+          supabase
+            .from("bank_accounts")
+            .select(
+              "id,bank_name,bank_code,account_number,account_name,is_primary",
+            )
+            .eq("user_id", session!.user!.id)
+            .order("is_primary", { ascending: false })
+            .limit(1),
+        ]);
         setCreatorSocial((csaData ?? []) as CreatorSocialRow[]);
+        setCreatorProfile((cpData ?? null) as CreatorProfileRow | null);
+        setCreatorPackages((cpkgData ?? []) as CreatorPackageRow[]);
+        const b = (bankData ?? [])[0];
+        setBankAccount(
+          b
+            ? {
+                id: b.id,
+                bankName: b.bank_name,
+                bankCode: b.bank_code ?? undefined,
+                accountNumber: b.account_number,
+                accountName: b.account_name,
+              }
+            : undefined,
+        );
 
-        // Referral list, bank, creator profile/packages are lazy-loaded when user navigates to Profile (see useEffect below) to improve first-paint.
+        // Referral list is still lazy-loaded when user navigates to Profile (see useEffect below) to improve first-paint.
 
         // Wallet (creators only; agencies may have no wallet)
         const { data: creator } = await supabase
@@ -1123,6 +1163,8 @@ export default function App() {
   const handleNavigate = (screen: Screen) => {
     setCurrentScreen(screen);
     if (screen !== "campaign-detail") setSelectedCampaign(null);
+    // Clear campaign tab override unless it was explicitly set just before this call
+    if (screen !== "campaigns") setCampaignInitialTab(undefined);
     navigate(screenToPath(screen, accountType));
   };
 
@@ -1478,7 +1520,7 @@ export default function App() {
             offer_date: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           },
-          { onConflict: "creator_id,campaign_id" }
+          { onConflict: "creator_id,campaign_id" },
         )
         .select("id")
         .single();
@@ -1600,10 +1642,7 @@ export default function App() {
     );
   };
 
-  const handleSmPanelSubmit = async (
-    proofFile?: File,
-    storyUrl?: string,
-  ) => {
+  const handleSmPanelSubmit = async (proofFile?: File, storyUrl?: string) => {
     if (!selectedCampaign?.id || !session?.user) return;
     const isStoryCampaign =
       selectedCampaign.smPanelActivityType === "instagram_story" ||
@@ -1613,7 +1652,9 @@ export default function App() {
       return;
     }
     if (!isStoryCampaign && !proofFile && storyUrl) {
-      toast.error("This task requires a screenshot. Story link is only for story post campaigns.");
+      toast.error(
+        "This task requires a screenshot. Story link is only for story post campaigns.",
+      );
       return;
     }
 
@@ -1643,7 +1684,7 @@ export default function App() {
               offer_date: new Date().toISOString(),
               updated_at: new Date().toISOString(),
             },
-            { onConflict: "creator_id,campaign_id" }
+            { onConflict: "creator_id,campaign_id" },
           )
           .select("id")
           .single();
@@ -1726,19 +1767,30 @@ export default function App() {
           if (!statusRes.ok) {
             syncFailed = true;
             const errBody = await statusRes.text().catch(() => "");
-            console.warn("[sync] status-change failed:", statusRes.status, errBody);
+            console.warn(
+              "[sync] status-change failed:",
+              statusRes.status,
+              errBody,
+            );
           }
 
           if (selectedCampaign?.campaignType === "sm_panel") {
-            const progressRes = await fetch(`${baseUrl}/sync/sm-panel-progress`, {
-              method: "POST",
-              headers,
-              body: JSON.stringify({ creatorCampaignId }),
-            });
+            const progressRes = await fetch(
+              `${baseUrl}/sync/sm-panel-progress`,
+              {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ creatorCampaignId }),
+              },
+            );
             if (!progressRes.ok) {
               syncFailed = true;
               const errBody = await progressRes.text().catch(() => "");
-              console.warn("[sync] sm-panel-progress failed:", progressRes.status, errBody);
+              console.warn(
+                "[sync] sm-panel-progress failed:",
+                progressRes.status,
+                errBody,
+              );
             }
           }
         } catch (err) {
@@ -1808,17 +1860,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<AdminDashboard />} />
           <Route path="/users" element={<AdminUsers />} />
-          <Route
-            path="/campaigns"
-            element={
-              <CampaignListView
-                campaignType="contest"
-                onSelectCampaign={(campaign) => {
-                  console.log("Selected campaign:", campaign);
-                }}
-              />
-            }
-          />
+          <Route path="/campaigns" element={<AdminCampaignsPage />} />
           <Route path="/referrals" element={<AdminReferrals />} />
           <Route path="/withdrawals" element={<AdminWithdrawals />} />
           <Route path="/analytics" element={<AdminAnalytics />} />
@@ -1887,10 +1929,11 @@ export default function App() {
                   <PopoverTrigger asChild>
                     <button
                       type="button"
-                      className="p-2 text-slate-400 hover:text-white transition-colors rounded-lg"
+                      className="relative p-2 text-slate-400 hover:text-white transition-colors rounded-lg"
                       aria-label="Notifications"
                     >
                       <Bell className="w-6 h-6" />
+                      <UnreadDot userId={session.user.id} />
                     </button>
                   </PopoverTrigger>
                   <PopoverContent
@@ -1898,16 +1941,38 @@ export default function App() {
                     side="bottom"
                     className="w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto p-0 bg-[#0D0D0D] border-white/[0.06] rounded-xl shadow-xl"
                   >
-                    <div className="p-3 border-b border-white/[0.06]">
+                    <div className="flex items-center justify-between p-3 border-b border-white/[0.06]">
                       <h2 className="text-sm font-semibold text-white">
                         Activity
                       </h2>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearAllActivities(session.user.id);
+                          setNotificationOpen(false);
+                        }}
+                        className="text-[11px] font-medium text-slate-500 hover:text-white transition-colors"
+                      >
+                        Clear all
+                      </button>
                     </div>
                     <div className="p-2">
                       <ActivityFeed
                         userId={session.user.id}
                         variant="dropdown"
                       />
+                    </div>
+                    <div className="border-t border-white/[0.06] p-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNotificationOpen(false);
+                          handleNavigate("activity");
+                        }}
+                        className="w-full text-center text-xs font-medium text-slate-400 hover:text-white py-2 rounded-lg hover:bg-white/[0.04] transition-colors"
+                      >
+                        View all activity
+                      </button>
                     </div>
                   </PopoverContent>
                 </Popover>
@@ -1983,9 +2048,9 @@ export default function App() {
                       userDisplayName={
                         profile?.fullName || profile?.brandName || undefined
                       }
-                      onViewOffers={() => setCurrentScreen("campaigns")}
-                      onViewNeedsAction={() => setCurrentScreen("campaigns")}
-                      onViewCampaigns={() => setCurrentScreen("campaigns")}
+                      onViewOffers={() => { setCampaignInitialTab("offers"); handleNavigate("campaigns"); }}
+                      onViewNeedsAction={() => { setCampaignInitialTab("needsAction"); handleNavigate("campaigns"); }}
+                      onViewCampaigns={() => { setCampaignInitialTab("active"); handleNavigate("campaigns"); }}
                       onHandlePriority={(item) => {
                         const c = (item as { campaignRef?: Campaign })
                           .campaignRef;
@@ -1997,6 +2062,12 @@ export default function App() {
                       onWithdraw={() => handleNavigate("wallet")}
                       onNavigateToWallet={() => handleNavigate("wallet")}
                       currency={currency}
+                      profile={profile}
+                      creatorProfile={creatorProfile}
+                      creatorSocial={creatorSocial}
+                      creatorPackages={creatorPackages}
+                      bankAccount={bankAccount}
+                      onNavigateToProfile={() => handleNavigate("profile")}
                     />
                   )}
 
@@ -2009,6 +2080,7 @@ export default function App() {
                       onNavigateToWallet={() => handleNavigate("wallet")}
                       onSeedDemo={handleSeedDemoOffers}
                       currency={currency}
+                      initialTab={campaignInitialTab}
                     />
                   )}
 
@@ -2073,6 +2145,23 @@ export default function App() {
                       posts={insightsPosts}
                       engagementData={engagementData}
                       currency={currency}
+                    />
+                  )}
+
+                  {currentScreen === "activity" && session?.user?.id && (
+                    <ActivityFeed
+                      userId={session.user.id}
+                      variant="page"
+                      onNavigateToCampaign={(campaignId) => {
+                        const c = campaigns.find(
+                          (c) => c.campaignId === campaignId || c.id === campaignId,
+                        );
+                        if (c) {
+                          setSelectedCampaign(c);
+                          setCurrentScreen("campaign-detail");
+                        }
+                      }}
+                      onClearAll={() => clearAllActivities(session.user.id)}
                     />
                   )}
 
@@ -2200,7 +2289,7 @@ export default function App() {
                 <Navigate to="/app" replace />
               )
             ) : (
-              <Navigate to="/login" replace />
+              <HeroPage />
             )
           }
         />

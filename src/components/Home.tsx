@@ -14,6 +14,8 @@ import { motion } from "motion/react";
 import type { Campaign } from "../app-types";
 import { formatCurrency, Currency } from "../utils/currency";
 import { EngagementChart } from "./EngagementChart";
+import { CreatorSetupGuide } from "./CreatorSetupGuide";
+import type { CreatorProfileRow, CreatorSocialRow, CreatorPackageRow } from "./CreatorProfile/types";
 
 interface HomeProps {
   walletBalance: {
@@ -60,6 +62,13 @@ interface HomeProps {
   currency?: Currency;
   /** User's display name for the welcome heading (e.g. profile fullName or brandName) */
   userDisplayName?: string;
+  /** Setup guide data */
+  profile?: { fullName: string; brandName: string; email: string; phone: string } | null;
+  creatorProfile?: CreatorProfileRow | null;
+  creatorSocial?: CreatorSocialRow[];
+  creatorPackages?: CreatorPackageRow[];
+  bankAccount?: { id: string; bankName: string; bankCode?: string; accountNumber: string; accountName: string };
+  onNavigateToProfile?: () => void;
 }
 
 export function Home({
@@ -75,6 +84,12 @@ export function Home({
   onNavigateToWallet,
   currency = "NGN",
   userDisplayName,
+  profile: setupProfile,
+  creatorProfile,
+  creatorSocial = [],
+  creatorPackages = [],
+  bankAccount,
+  onNavigateToProfile,
 }: HomeProps) {
   const pageTitle = userDisplayName
     ? `Welcome, ${userDisplayName}`
@@ -86,6 +101,19 @@ export function Home({
           {pageTitle}
         </h1>
       )}
+
+      {/* Creator Setup Guide */}
+      {onNavigateToProfile && (
+        <CreatorSetupGuide
+          profile={setupProfile ?? null}
+          creatorProfile={creatorProfile ?? null}
+          creatorSocial={creatorSocial}
+          creatorPackages={creatorPackages}
+          bankAccount={bankAccount}
+          onNavigateToProfile={onNavigateToProfile}
+        />
+      )}
+
       {/* Wallet Summary Strip */}
       <div className="mb-4 sm:mb-6 lg:mb-8 bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4 sm:p-5">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 sm:gap-6">

@@ -27,9 +27,11 @@ interface CampaignsProps {
   onNavigateToWallet: () => void;
   onSeedDemo?: () => Promise<{ ok: boolean; error?: string }>;
   currency?: Currency;
+  /** Which tab to open initially (e.g. when navigating from the home stat cards) */
+  initialTab?: TabType;
 }
 
-type TabType = "offers" | "active" | "needsAction" | "completed";
+export type TabType = "offers" | "active" | "needsAction" | "completed";
 type CampaignTypeFilter = "all" | CampaignType;
 type DateFilter = "all" | "7d" | "30d";
 
@@ -41,14 +43,20 @@ export function Campaigns({
   onNavigateToWallet,
   onSeedDemo,
   currency,
+  initialTab,
 }: CampaignsProps) {
-  const [activeTab, setActiveTab] = useState<TabType>("offers");
+  const [activeTab, setActiveTab] = useState<TabType>(initialTab ?? "offers");
   const [campaignTypeFilter, setCampaignTypeFilter] =
     useState<CampaignTypeFilter>("all");
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
   const [page, setPage] = useState(1);
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState("");
+
+  // Sync tab when navigating from another page with a specific tab
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
 
   const ITEMS_PER_PAGE = 10;
 

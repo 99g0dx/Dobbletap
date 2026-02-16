@@ -1,6 +1,13 @@
 import React, { useEffect, useState, useCallback, useMemo } from "react";
-import { Search, ChevronRight, ArrowUpDown, ChevronLeft } from "lucide-react";
+import {
+  Search,
+  ChevronRight,
+  ArrowUpDown,
+  ChevronLeft,
+  Trash2,
+} from "lucide-react";
 import { supabase } from "../../utils/supabase/client";
+import { toast } from "sonner";
 
 const ACTIVATIONS_PER_PAGE = 10;
 
@@ -15,7 +22,7 @@ interface CampaignWithCounts {
 }
 
 interface CampaignListViewProps {
-  campaignType: "contest" | "sm_panel";
+  campaignType: "contest" | "sm_panel" | "request";
   onSelectCampaign: (campaign: {
     id: string;
     title: string;
@@ -111,7 +118,10 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
     return list;
   }, [campaigns, search, sortBy]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / ACTIVATIONS_PER_PAGE));
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filtered.length / ACTIVATIONS_PER_PAGE),
+  );
   const currentPage = Math.min(page, totalPages - 1);
   const paginated = filtered.slice(
     currentPage * ACTIVATIONS_PER_PAGE,
@@ -121,6 +131,35 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
   useEffect(() => {
     setPage(0);
   }, [search, sortBy]);
+
+  const handleDeleteCampaign = useCallback(
+    async (e: React.MouseEvent, campaignId: string) => {
+      e.stopPropagation();
+      if (
+        !window.confirm(
+          "Delete this contest and all its entries? This cannot be undone.",
+        )
+      )
+        return;
+      try {
+        const { error } = await supabase
+          .from("campaigns")
+          .delete()
+          .eq("campaign_id", campaignId);
+        if (error) throw error;
+        toast.success("Contest deleted");
+        fetchData();
+      } catch (err) {
+        console.error("Delete contest error:", err);
+        toast.error(
+          err instanceof Error
+            ? err.message
+            : "Failed to delete contest. It may have related offers or data.",
+        );
+      }
+    },
+    [fetchData],
+  );
 
   if (loading) {
     return (
@@ -162,53 +201,65 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
         <>
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
             {paginated.map((c) => (
-            <button
-              key={c.campaign_id}
-              onClick={() =>
-                onSelectCampaign({
-                  id: c.campaign_id,
-                  title: c.title,
-                  brand: c.brand,
-                })
-              }
-              className={`text-left bg-white/[0.03] border rounded-xl p-4 hover:bg-white/[0.06] transition-colors group ${
-                c.pending > 0
-                  ? "border-l-4 border-l-amber-500/60 border-t-white/[0.06] border-r-white/[0.06] border-b-white/[0.06]"
-                  : "border-white/[0.06]"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs text-slate-500 mb-0.5">{c.brand}</p>
-                  <p className="text-sm font-semibold text-white truncate">
-                    {c.title}
-                  </p>
+              <button
+                key={c.campaign_id}
+                onClick={() =>
+                  onSelectCampaign({
+                    id: c.campaign_id,
+                    title: c.title,
+                    brand: c.brand,
+                  })
+                }
+                className={`text-left bg-white/[0.03] border rounded-xl p-4 hover:bg-white/[0.06] transition-colors group ${
+                  c.pending > 0
+                    ? "border-l-4 border-l-amber-500/60 border-t-white/[0.06] border-r-white/[0.06] border-b-white/[0.06]"
+                    : "border-white/[0.06]"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs text-slate-500 mb-0.5">{c.brand}</p>
+                    <p className="text-sm font-semibold text-white truncate">
+                      {c.title}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 flex-shrink-0">
+                    {campaignType === "contest" && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteCampaign(e, c.campaign_id)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                        title="Delete this contest"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                    <ChevronRight className="w-4 h-4 text-slate-600 group-hover:text-slate-400 transition-colors mt-1" />
+                  </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-600 group-hover:text-slate-400 transition-colors flex-shrink-0 mt-1" />
-              </div>
 
-              {c.platform && (
-                <span className="inline-block mt-2 px-2 py-0.5 text-[10px] font-medium rounded bg-white/5 text-slate-400 capitalize">
-                  {c.platform}
-                </span>
-              )}
-
-              <div className="flex items-center gap-3 mt-3 text-xs">
-                <span className="text-slate-500">
-                  {c.total} submission{c.total !== 1 ? "s" : ""}
-                </span>
-                {c.pending > 0 && (
-                  <span className="text-amber-400 font-medium">
-                    {c.pending} pending
+                {c.platform && (
+                  <span className="inline-block mt-2 px-2 py-0.5 text-[10px] font-medium rounded bg-white/5 text-slate-400 capitalize">
+                    {c.platform}
                   </span>
                 )}
-              </div>
 
-              <p className="text-[10px] text-slate-600 mt-2">
-                {new Date(c.created_at).toLocaleDateString()}
-              </p>
-            </button>
-          ))}
+                <div className="flex items-center gap-3 mt-3 text-xs">
+                  <span className="text-slate-500">
+                    {c.total} submission{c.total !== 1 ? "s" : ""}
+                  </span>
+                  {c.pending > 0 && (
+                    <span className="text-amber-400 font-medium">
+                      {c.pending} pending
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-[10px] text-slate-600 mt-2">
+                  {new Date(c.created_at).toLocaleDateString()}
+                </p>
+              </button>
+            ))}
           </div>
 
           {totalPages > 1 && (
@@ -231,7 +282,9 @@ export const CampaignListView: React.FC<CampaignListViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  onClick={() =>
+                    setPage((p) => Math.min(totalPages - 1, p + 1))
+                  }
                   disabled={currentPage >= totalPages - 1}
                   className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
                 >

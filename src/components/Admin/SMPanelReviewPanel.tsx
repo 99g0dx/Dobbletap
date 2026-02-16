@@ -56,12 +56,24 @@ const ADMIN_FUNCTION_BASE = `${
 }/functions/v1/make-server-8061e72e`;
 const ADMIN_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 
-export const SMPanelReviewPanel: React.FC = () => {
+interface SMPanelReviewPanelProps {
+  initialCampaign?: { id: string; title: string; brand: string } | null;
+  onBack?: () => void;
+}
+
+export const SMPanelReviewPanel: React.FC<SMPanelReviewPanelProps> = ({
+  initialCampaign = null,
+  onBack,
+}) => {
   const [selectedCampaign, setSelectedCampaign] = useState<{
     id: string;
     title: string;
     brand: string;
-  } | null>(null);
+  } | null>(initialCampaign ?? null);
+
+  useEffect(() => {
+    if (initialCampaign) setSelectedCampaign(initialCampaign);
+  }, [initialCampaign?.id]);
   const [submissions, setSubmissions] = useState<SMPanelSubmission[]>([]);
   const [loading, setLoading] = useState(false);
   const [filters, setFilters] = useState<Filters>({
@@ -80,13 +92,13 @@ export const SMPanelReviewPanel: React.FC = () => {
     dir: "desc",
   });
   const [selectedSubmissions, setSelectedSubmissions] = useState<Set<string>>(
-    new Set()
+    new Set(),
   );
   const [reviewingSubmission, setReviewingSubmission] = useState<string | null>(
-    null
+    null,
   );
   const [viewingScreenshot, setViewingScreenshot] = useState<string | null>(
-    null
+    null,
   );
   const [updating, setUpdating] = useState(false);
   const [campaignSourceId, setCampaignSourceId] = useState<string | null>(null);
@@ -202,7 +214,10 @@ export const SMPanelReviewPanel: React.FC = () => {
         params.append("screenshot_verified", filters.screenshot_verified);
       }
       if (filters.task_completed_verified !== null) {
-        params.append("task_completed_verified", filters.task_completed_verified);
+        params.append(
+          "task_completed_verified",
+          filters.task_completed_verified,
+        );
       }
       if (filters.suspicious !== null) {
         params.append("suspicious", filters.suspicious ? "true" : "false");
@@ -224,7 +239,7 @@ export const SMPanelReviewPanel: React.FC = () => {
             apikey: ADMIN_ANON_KEY,
             "Content-Type": "application/json",
           },
-        }
+        },
       );
 
       const result = await response.json();
@@ -272,7 +287,10 @@ export const SMPanelReviewPanel: React.FC = () => {
       setSubmissions(formattedSubmissions);
     } catch (error) {
       console.error("Failed to fetch SM panel submissions:", error);
-      const message = error instanceof Error ? error.message : "Failed to load SM panel submissions";
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to load SM panel submissions";
       toast.error(message);
       setSubmissions([]);
     } finally {
@@ -294,7 +312,7 @@ export const SMPanelReviewPanel: React.FC = () => {
   const handleReview = async (
     submissionId: string,
     status: "verified" | "rejected",
-    notes?: string
+    notes?: string,
   ) => {
     setUpdating(true);
     try {
@@ -314,7 +332,7 @@ export const SMPanelReviewPanel: React.FC = () => {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({ status, notes }),
-        }
+        },
       );
 
       const result = await response.json();
@@ -323,14 +341,14 @@ export const SMPanelReviewPanel: React.FC = () => {
       }
 
       toast.success(
-        `Submission ${status === "verified" ? "verified" : "rejected"}`
+        `Submission ${status === "verified" ? "verified" : "rejected"}`,
       );
       fetchSubmissions();
       setReviewingSubmission(null);
     } catch (error) {
       console.error("Review error:", error);
       toast.error(
-        error instanceof Error ? error.message : "Failed to update submission"
+        error instanceof Error ? error.message : "Failed to update submission",
       );
     } finally {
       setUpdating(false);
@@ -346,12 +364,12 @@ export const SMPanelReviewPanel: React.FC = () => {
     setUpdating(true);
     try {
       const promises = Array.from(selectedSubmissions).map((submissionId) =>
-        handleReview(submissionId, action)
+        handleReview(submissionId, action),
       );
       await Promise.all(promises);
       setSelectedSubmissions(new Set());
       toast.success(
-        `Bulk ${action === "verified" ? "verification" : "rejection"} completed`
+        `Bulk ${action === "verified" ? "verification" : "rejection"} completed`,
       );
     } catch (error) {
       console.error("Bulk action error:", error);
@@ -424,16 +442,27 @@ export const SMPanelReviewPanel: React.FC = () => {
       );
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const msg = (json as { error?: string }).error ?? (json as { message?: string }).message ?? `Resync failed (${res.status})`;
+        const msg =
+          (json as { error?: string }).error ??
+          (json as { message?: string }).message ??
+          `Resync failed (${res.status})`;
         throw new Error(msg);
       }
       const ok = (json as { ok?: boolean }).ok;
-      const results = (json as {
-        results?: { creatorCampaignId: string; success: boolean; error?: string }[];
-      }).results ?? [];
+      const results =
+        (
+          json as {
+            results?: {
+              creatorCampaignId: string;
+              success: boolean;
+              error?: string;
+            }[];
+          }
+        ).results ?? [];
       const succeeded = results.filter((r) => r.success).length;
       const failed = results.filter((r) => !r.success).length;
-      const firstError = failed > 0 ? results.find((r) => !r.success)?.error : undefined;
+      const firstError =
+        failed > 0 ? results.find((r) => !r.success)?.error : undefined;
       if (ok && failed === 0) {
         toast.success(
           succeeded > 0
@@ -447,7 +476,10 @@ export const SMPanelReviewPanel: React.FC = () => {
         );
       } else {
         if (failed > 0) {
-          console.warn("[DTTracker resync] Failed:", results.filter((r) => !r.success));
+          console.warn(
+            "[DTTracker resync] Failed:",
+            results.filter((r) => !r.success),
+          );
         }
         toast.warning(
           failed > 0
@@ -458,7 +490,8 @@ export const SMPanelReviewPanel: React.FC = () => {
       }
     } catch (err) {
       console.warn("[DTTracker resync] Error:", err);
-      const message = err instanceof Error ? err.message : "Resync failed. Check DTTracker.";
+      const message =
+        err instanceof Error ? err.message : "Resync failed. Check DTTracker.";
       toast.warning(message, { duration: 6000 });
     } finally {
       setResyncLoading(false);
@@ -497,6 +530,7 @@ export const SMPanelReviewPanel: React.FC = () => {
   ].filter(Boolean).length;
 
   if (!selectedCampaign) {
+    if (onBack) return null;
     return (
       <div className="space-y-6">
         <div>
@@ -519,6 +553,7 @@ export const SMPanelReviewPanel: React.FC = () => {
         <div>
           <button
             onClick={() => {
+              if (onBack) onBack();
               setSelectedCampaign(null);
               setSubmissions([]);
               setSelectedSubmissions(new Set());
@@ -597,7 +632,9 @@ export const SMPanelReviewPanel: React.FC = () => {
               disabled={resyncLoading}
               className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/20 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 disabled:pointer-events-none"
             >
-              {resyncLoading ? "Resyncing…" : "Resync entries (send post to DTTracker)"}
+              {resyncLoading
+                ? "Resyncing…"
+                : "Resync entries (send post to DTTracker)"}
             </button>
           </div>
         ) : (
@@ -654,7 +691,7 @@ export const SMPanelReviewPanel: React.FC = () => {
                   onChange={(e) => {
                     const values = Array.from(
                       e.target.selectedOptions,
-                      (opt) => opt.value
+                      (opt) => opt.value,
                     );
                     setFilters({ ...filters, verification_status: values });
                   }}
@@ -736,8 +773,8 @@ export const SMPanelReviewPanel: React.FC = () => {
                     filters.suspicious === null
                       ? ""
                       : filters.suspicious
-                      ? "true"
-                      : "false"
+                        ? "true"
+                        : "false"
                   }
                   onChange={(e) =>
                     setFilters({
@@ -866,7 +903,7 @@ export const SMPanelReviewPanel: React.FC = () => {
                     </div>
                     <span
                       className={`px-2 py-0.5 rounded text-xs font-medium border ${getStatusBadge(
-                        submission.sm_verification_status
+                        submission.sm_verification_status,
                       )}`}
                     >
                       {submission.sm_verification_status?.replace(/_/g, " ") ||
@@ -901,7 +938,7 @@ export const SMPanelReviewPanel: React.FC = () => {
                         {submission.screenshot_authenticity_score !== null && (
                           <span className="ml-1">
                             {Math.round(
-                              submission.screenshot_authenticity_score
+                              submission.screenshot_authenticity_score,
                             )}
                             %
                           </span>
@@ -946,7 +983,7 @@ export const SMPanelReviewPanel: React.FC = () => {
                       <span>
                         Verified:{" "}
                         {new Date(
-                          submission.last_verified_at
+                          submission.last_verified_at,
                         ).toLocaleDateString()}
                       </span>
                     )}

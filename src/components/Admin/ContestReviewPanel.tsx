@@ -11,6 +11,7 @@ import {
   Calendar,
   Search,
   ArrowLeft,
+  Trash2,
 } from "lucide-react";
 import { supabase } from "../../utils/supabase/client";
 import { toast } from "sonner";
@@ -59,12 +60,26 @@ const ADMIN_FUNCTION_BASE = `${
 }/functions/v1/make-server-8061e72e`;
 const ADMIN_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 
-export const ContestReviewPanel: React.FC = () => {
+interface ContestReviewPanelProps {
+  /** When provided, open directly to this campaign (e.g. from Admin Campaigns page). */
+  initialCampaign?: { id: string; title: string; brand: string } | null;
+  /** When provided, Back to Campaigns calls this instead of clearing selection (parent handles list). */
+  onBack?: () => void;
+}
+
+export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
+  initialCampaign = null,
+  onBack,
+}) => {
   const [selectedCampaign, setSelectedCampaign] = useState<{
     id: string;
     title: string;
     brand: string;
-  } | null>(null);
+  } | null>(initialCampaign ?? null);
+
+  useEffect(() => {
+    if (initialCampaign) setSelectedCampaign(initialCampaign);
+  }, [initialCampaign?.id]);
   const [entries, setEntries] = useState<ContestEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [filters, setFilters] = useState<Filters>({
@@ -329,14 +344,21 @@ export const ContestReviewPanel: React.FC = () => {
 
       toast.success(`Entry ${status === "approved" ? "approved" : "rejected"}`);
       if (result.syncedToDTTracker === true && status === "approved") {
-        toast.success("Synced to DTTracker. Link should appear on the contest.");
+        toast.success(
+          "Synced to DTTracker. Link should appear on the contest.",
+        );
       }
-      if (result.syncedToDTTracker === false && result.syncError && status === "approved") {
+      if (
+        result.syncedToDTTracker === false &&
+        result.syncError &&
+        status === "approved"
+      ) {
         const err = result.syncError as string;
         console.warn("[DTTracker sync] Approval sync failed:", err);
-        const friendly = err.includes("404") || /not found/i.test(err)
-          ? "DTTracker couldn't find this contest/activation. Check that the activation ID is correct in DTTracker."
-          : "Sync to DTTracker failed. Check activation ID and DTTracker.";
+        const friendly =
+          err.includes("404") || /not found/i.test(err)
+            ? "DTTracker couldn't find this contest/activation. Check that the activation ID is correct in DTTracker."
+            : "Sync to DTTracker failed. Check activation ID and DTTracker.";
         toast.warning(`Approved. ${friendly}`, { duration: 5000 });
       }
       if (result.warnings?.length) {
@@ -348,6 +370,100 @@ export const ContestReviewPanel: React.FC = () => {
       console.error("Review error:", error);
       toast.error(
         error instanceof Error ? error.message : "Failed to update entry",
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    if (!window.confirm("Delete this contest entry? This cannot be undone."))
+      return;
+    setUpdating(true);
+    try {
+      const { error } = await supabase
+        .from("contest_entries")
+        .delete()
+        .eq("id", entryId);
+      if (error) throw error;
+      toast.success("Entry deleted");
+      fetchEntries();
+      setSelectedEntries((prev) => {
+        const next = new Set(prev);
+        next.delete(entryId);
+        return next;
+      });
+    } catch (err) {
+      console.error("Delete entry error:", err);
+      toast.error(
+        err instanceof Error ? err.message : "Failed to delete entry",
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedEntries.size === 0) {
+      toast.error("No entries selected");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Delete ${selectedEntries.size} selected entr${selectedEntries.size === 1 ? "y" : "ies"}? This cannot be undone.`,
+      )
+    )
+      return;
+    setUpdating(true);
+    try {
+      for (const entryId of selectedEntries) {
+        const { error } = await supabase
+          .from("contest_entries")
+          .delete()
+          .eq("id", entryId);
+        if (error) throw error;
+      }
+      toast.success(
+        `${selectedEntries.size} entr${selectedEntries.size === 1 ? "y" : "ies"} deleted`,
+      );
+      setSelectedEntries(new Set());
+      fetchEntries();
+    } catch (err) {
+      console.error("Bulk delete error:", err);
+      toast.error(
+        err instanceof Error ? err.message : "Failed to delete entries",
+      );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleDeleteContest = async () => {
+    if (!selectedCampaign) return;
+    if (
+      !window.confirm(
+        "Delete this contest and all its entries? This cannot be undone.",
+      )
+    )
+      return;
+    setUpdating(true);
+    try {
+      const { error } = await supabase
+        .from("campaigns")
+        .delete()
+        .eq("campaign_id", selectedCampaign.id);
+      if (error) throw error;
+      toast.success("Contest deleted");
+      setSelectedCampaign(null);
+      setEntries([]);
+      setSelectedEntries(new Set());
+      setCampaignSourceId(null);
+    } catch (err) {
+      console.error("Delete contest error:", err);
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Failed to delete contest. It may have related offers or data.",
       );
     } finally {
       setUpdating(false);
@@ -444,13 +560,22 @@ export const ContestReviewPanel: React.FC = () => {
         throw new Error(json.error || "Resync failed");
       }
       const ok = (json as { ok?: boolean }).ok;
-      const results = (json as { results?: { entryId: string; success: boolean; error?: string }[] }).results ?? [];
+      const results =
+        (
+          json as {
+            results?: { entryId: string; success: boolean; error?: string }[];
+          }
+        ).results ?? [];
       const succeeded = results.filter((r) => r.success).length;
       const failed = results.filter((r) => !r.success).length;
       if (ok && failed === 0) {
-        toast.success(`Resynced ${succeeded} entries to DTTracker (post URLs sent).`);
+        toast.success(
+          `Resynced ${succeeded} entries to DTTracker (post URLs sent).`,
+        );
       } else if (succeeded > 0) {
-        toast.warning(`Resynced ${succeeded} entries; ${failed} failed. Check DTTracker link.`);
+        toast.warning(
+          `Resynced ${succeeded} entries; ${failed} failed. Check DTTracker link.`,
+        );
       } else {
         const failedResults = results.filter((r) => !r.success);
         if (failedResults.length) {
@@ -459,12 +584,14 @@ export const ContestReviewPanel: React.FC = () => {
         toast.warning(
           failed > 0
             ? `Resync had failures (${failed} entries). Check activation ID and DTTracker. See console for details.`
-            : "Resync failed. Check activation ID and DTTracker."
+            : "Resync failed. Check activation ID and DTTracker.",
         );
       }
     } catch (err) {
       console.warn("[DTTracker resync] Error:", err);
-      toast.warning(err instanceof Error ? err.message : "Resync failed. Check DTTracker.");
+      toast.warning(
+        err instanceof Error ? err.message : "Resync failed. Check DTTracker.",
+      );
     } finally {
       setResyncLoading(false);
     }
@@ -493,6 +620,7 @@ export const ContestReviewPanel: React.FC = () => {
   ].filter(Boolean).length;
 
   if (!selectedCampaign) {
+    if (onBack) return null;
     return (
       <div className="space-y-6">
         <div>
@@ -515,6 +643,9 @@ export const ContestReviewPanel: React.FC = () => {
         <div>
           <button
             onClick={() => {
+              if (onBack) {
+                onBack();
+              }
               setSelectedCampaign(null);
               setEntries([]);
               setSelectedEntries(new Set());
@@ -551,6 +682,15 @@ export const ContestReviewPanel: React.FC = () => {
                 Bulk Reject
               </button>
               <button
+                onClick={handleBulkDelete}
+                disabled={updating}
+                className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/30 disabled:opacity-50 flex items-center gap-1"
+                title="Delete selected entries"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Bulk Delete
+              </button>
+              <button
                 onClick={() => setSelectedEntries(new Set())}
                 className="px-3 py-1.5 rounded-lg bg-white/5 text-slate-400 text-sm font-medium hover:bg-white/10"
               >
@@ -558,6 +698,16 @@ export const ContestReviewPanel: React.FC = () => {
               </button>
             </div>
           )}
+          <button
+            type="button"
+            onClick={handleDeleteContest}
+            disabled={updating}
+            className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/30 disabled:opacity-50 flex items-center gap-1"
+            title="Delete this contest and all its entries"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete contest
+          </button>
           <button
             onClick={() => setShowFilters(!showFilters)}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-white hover:bg-white/10"
@@ -593,7 +743,9 @@ export const ContestReviewPanel: React.FC = () => {
               disabled={resyncLoading}
               className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/20 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 disabled:pointer-events-none"
             >
-              {resyncLoading ? "Resyncing…" : "Resync entries (send post URLs to DTTracker)"}
+              {resyncLoading
+                ? "Resyncing…"
+                : "Resync entries (send post URLs to DTTracker)"}
             </button>
           </div>
         ) : (
@@ -971,6 +1123,15 @@ export const ContestReviewPanel: React.FC = () => {
                         Reject
                       </button>
                     )}
+                    <button
+                      onClick={() => handleDeleteEntry(entry.id)}
+                      disabled={updating}
+                      className="px-3 py-1.5 rounded-lg bg-white/5 text-slate-400 text-xs font-medium hover:bg-red-500/20 hover:text-red-400 disabled:opacity-50 flex items-center gap-1"
+                      title="Delete this entry"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Delete
+                    </button>
                   </div>
                 </div>
               </div>

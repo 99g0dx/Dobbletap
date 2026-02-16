@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import type { AccountData } from "../app-types";
 import logo from "figma:asset/136d294c79c3778ac95b0b1978b968aedfe25bbd.png";
@@ -61,11 +62,14 @@ export function SignupAccountPage({
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
       <div className="w-full max-w-md">
-        {/* Logo and Brand */}
-        <div className="flex items-center justify-center gap-3 mb-8">
+        {/* Logo and Brand - tap to go to hero */}
+        <Link
+          to="/"
+          className="flex items-center justify-center gap-3 mb-8 hover:opacity-90 transition-opacity"
+        >
           <img src={logo} alt="DobbleTap" className="w-10 h-10" />
           <span className="text-2xl font-semibold">DobbleTap</span>
-        </div>
+        </Link>
 
         {/* Auth Card */}
         <div
@@ -162,7 +166,6 @@ export function SignupAccountPage({
               )}
             </div>
 
-
             <>
               {/* Password */}
               <div>
@@ -190,9 +193,7 @@ export function SignupAccountPage({
                   </button>
                 </div>
                 {errors.password && (
-                  <p className="text-red-400 text-xs mt-1">
-                    {errors.password}
-                  </p>
+                  <p className="text-red-400 text-xs mt-1">{errors.password}</p>
                 )}
               </div>
 
@@ -215,9 +216,7 @@ export function SignupAccountPage({
                   />
                   <button
                     type="button"
-                    onClick={() =>
-                      setShowConfirmPassword(!showConfirmPassword)
-                    }
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-white/60 hover:text-white transition-colors"
                   >
                     {showConfirmPassword ? (

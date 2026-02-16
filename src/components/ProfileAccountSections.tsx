@@ -193,7 +193,7 @@ export function ProfileAccountSections({
           {!editMode ? (
             <button
               onClick={() => setEditMode(true)}
-              className="text-sm text-slate-400 hover:text-white transition-colors"
+              className="px-3 py-1.5 text-sm font-medium bg-white text-black rounded-lg hover:bg-white/90 transition-colors"
             >
               Edit
             </button>
@@ -515,7 +515,7 @@ export function ProfileAccountSections({
                 if (!editMode) return setEditMode(true);
                 void onSave();
               }}
-              className="px-4 py-2 bg-white/[0.05] border border-white/[0.06] rounded-lg text-sm font-medium text-white hover:bg-white/[0.08] transition-colors"
+              className="px-4 py-2 bg-white text-black border border-white rounded-lg text-sm font-medium hover:bg-white/90 transition-colors"
             >
               {editMode ? "Save Bank Details" : "Edit Bank Details"}
             </button>
