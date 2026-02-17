@@ -16,7 +16,7 @@ import {
   emailSubtext,
   emailButton,
   emailLinkText,
-  emailStyles,
+  emailInfoCallout,
 } from "../_shared/email-template.ts";
 
 const corsHeaders = {
@@ -158,7 +158,7 @@ serve(async (req) => {
         ${emailSubtext(bodyText)}
         ${emailButton(buttonText, verifyUrl)}
         ${emailLinkText("Or copy this link", verifyUrl)}
-        <p style="color: ${emailStyles.TEXT_MUTED}; font-size: 13px; text-align: center; margin-top: 24px;">This link expires in 1 hour. If you didn't request this, you can safely ignore this email.</p>
+        ${emailInfoCallout("This link expires in 1 hour. If you didn't request this, you can safely ignore this email.")}
 ${emailFooter()}`;
 
   const fromEmail = Deno.env.get("RESEND_FROM_EMAIL") ?? "Dobbletap <no-reply@dobbletap.com>";
