@@ -87,6 +87,15 @@ interface ProfileProps {
   /** From Supabase auth user.email_confirmed_at */
   emailVerified?: boolean;
   onResendVerificationEmail?: () => void | Promise<void>;
+  /** Creator tier (rising, building, pro, elite) for badge on Creator tab */
+  creatorTier?: string;
+  /** Tier progress for "X more to next tier" on Creator tab */
+  tierProgress?: {
+    tier: string;
+    completed_count: number;
+    next_tier: string | null;
+    completions_needed_for_next: number;
+  } | null;
 }
 
 export function Profile({
@@ -111,6 +120,8 @@ export function Profile({
   role,
   emailVerified,
   onResendVerificationEmail,
+  creatorTier,
+  tierProgress,
 }: ProfileProps) {
   const [creatorTab, setCreatorTab] = useState<"creator" | "account">(
     "account",
@@ -304,7 +315,47 @@ export function Profile({
           </button>
         </div>
         {creatorTab === "creator" && userId && creatorId && (
-          <CreatorProfile
+          <>
+            {(creatorTier || tierProgress) && (
+              <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+                <span
+                  className={`inline-flex items-center px-2.5 py-1 rounded-md font-medium ${
+                    creatorTier === "elite"
+                      ? "bg-amber-500/20 text-amber-400"
+                      : creatorTier === "pro"
+                        ? "bg-sky-500/20 text-sky-400"
+                        : creatorTier === "building"
+                          ? "bg-emerald-500/20 text-emerald-400"
+                          : "bg-slate-500/20 text-slate-400"
+                  }`}
+                >
+                  {creatorTier === "elite"
+                    ? "Elite"
+                    : creatorTier === "pro"
+                      ? "Pro"
+                      : creatorTier === "building"
+                        ? "Building"
+                        : "Rising"}{" "}
+                  Creator
+                </span>
+                {tierProgress?.next_tier && tierProgress.completions_needed_for_next > 0 && (
+                  <span className="text-slate-400">
+                    {tierProgress.completions_needed_for_next} more to{" "}
+                    {tierProgress.next_tier === "elite"
+                      ? "Elite"
+                      : tierProgress.next_tier === "pro"
+                        ? "Pro"
+                        : tierProgress.next_tier === "building"
+                          ? "Building"
+                          : tierProgress.next_tier}
+                  </span>
+                )}
+                {tierProgress?.tier === "elite" && (
+                  <span className="text-slate-400">Top tier reached.</span>
+                )}
+              </div>
+            )}
+            <CreatorProfile
             userId={userId}
             creatorId={creatorId}
             initialProfile={creatorProfile ?? null}
@@ -313,6 +364,7 @@ export function Profile({
             currency={currency ?? "NGN"}
             onRefresh={onRefreshCreatorProfile}
           />
+          </>
         )}
         {creatorTab === "account" && (
           <div className="space-y-6">

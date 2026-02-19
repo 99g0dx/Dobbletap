@@ -1618,6 +1618,17 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
         ),
       ];
       if (creatorIds.length === 0) return c.json({ creators: [] });
+      const { data: creatorTierRows } = await supabase
+        .from("creators")
+        .select("creator_id, tier")
+        .in("creator_id", creatorIds);
+      const tierByCreator = (creatorTierRows ?? []).reduce(
+        (acc: Record<string, string>, r: { creator_id: string; tier?: string }) => {
+          acc[r.creator_id] = r.tier ?? "rising";
+          return acc;
+        },
+        {},
+      );
       const { data: profByCreator } = await supabase
         .from("profiles")
         .select("user_id, email, full_name, brand_name")
@@ -1657,6 +1668,7 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
         },
         {},
       );
+      const tierOrder: Record<string, number> = { elite: 4, pro: 3, building: 2, rising: 1 };
       const creators = creatorIds
         .map((uid) => {
           const p = byId[uid];
@@ -1673,19 +1685,32 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
             full_name: p.full_name ?? p.brand_name ?? null,
             display_name: p.full_name ?? p.brand_name ?? p.email,
             platforms: platforms,
+            tier: tierByCreator[uid] ?? "rising",
           };
         })
         .filter(Boolean)
+        .sort(
+          (a, b) =>
+            (tierOrder[(b as any).tier] ?? 0) - (tierOrder[(a as any).tier] ?? 0) ||
+            String((a as any).display_name).localeCompare(String((b as any).display_name)),
+        )
         .slice(0, limit);
       return c.json({ creators });
     }
     const { data: creatorRows } = await supabase
       .from("creators")
-      .select("creator_id, display_name")
+      .select("creator_id, display_name, tier")
       .in("creator_id", userIds);
     const displayByUser = (creatorRows ?? []).reduce(
       (acc: Record<string, string>, r: any) => {
         acc[r.creator_id] = r.display_name ?? "";
+        return acc;
+      },
+      {},
+    );
+    const tierByUser = (creatorRows ?? []).reduce(
+      (acc: Record<string, string>, r: any) => {
+        acc[r.creator_id] = r.tier ?? "rising";
         return acc;
       },
       {},
@@ -1730,11 +1755,17 @@ app.get("/make-server-8061e72e/admin/creators/search", async (c) => {
           display_name:
             displayByUser[uid] || p.full_name || p.brand_name || p.email,
           platforms: platformsList,
+          tier: tierByUser[uid] ?? "rising",
         };
       })
-      .filter(Boolean)
-      .slice(0, limit);
-    return c.json({ creators: creatorsList });
+      .filter(Boolean);
+    const tierOrder: Record<string, number> = { elite: 4, pro: 3, building: 2, rising: 1 };
+    creatorsList.sort(
+      (a, b) =>
+        (tierOrder[(b as any).tier] ?? 0) - (tierOrder[(a as any).tier] ?? 0) ||
+        String((a as any).display_name).localeCompare(String((b as any).display_name)),
+    );
+    return c.json({ creators: creatorsList.slice(0, limit) });
   } catch (err) {
     console.error("Admin creators search error:", err);
     return c.json({ error: "Failed to search creators" }, 500);
@@ -3322,6 +3353,392 @@ app.post("/make-server-8061e72e/community-form/submit", async (c) => {
   } catch (err) {
     console.error("Community form submit error:", err);
     return c.json({ error: "Failed to submit" }, 500);
+  }
+});
+
+// ----- Community Invite Links (public + authenticated) -----
+
+// POST /make-server-8061e72e/community-invite/verify — public, no auth
+// Validates an invite token and returns brand info for the landing page.
+app.post("/make-server-8061e72e/community-invite/verify", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as { token?: string };
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    if (!token) return c.json({ error: "Token required" }, 400);
+
+    const { data, error } = await supabase.rpc(
+      "get_community_invite_by_token",
+      { p_token: token },
+    );
+    if (error) {
+      console.error("[community-invite] RPC error:", error);
+      return c.json({ error: "Failed to verify invite" }, 500);
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) return c.json({ error: "Invite not found or expired" }, 404);
+
+    return c.json({
+      valid: true,
+      brand_name: row.brand_name,
+      brand_user_id: row.brand_user_id,
+      join_count: row.join_count,
+    });
+  } catch (err) {
+    console.error("[community-invite] Verify error:", err);
+    return c.json({ error: "Failed to verify invite" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/community-invite/join — public, no auth
+// Creates brand_fan record, generates connect token, returns DT signup redirect URL.
+app.post("/make-server-8061e72e/community-invite/join", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as Record<
+      string,
+      unknown
+    >;
+    const inviteToken =
+      typeof body.invite_token === "string" ? body.invite_token.trim() : "";
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const email =
+      typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const handle =
+      typeof body.handle === "string"
+        ? body.handle.trim().replace(/^@/, "")
+        : "";
+    const platform =
+      typeof body.platform === "string"
+        ? body.platform.trim().toLowerCase()
+        : "";
+    const phone =
+      typeof body.phone === "string" ? body.phone.trim() || null : null;
+    // Path A: existing DT user — their dobble_tap_user_id is known from the verify step
+    const dobbleTapUserId =
+      typeof body.dobble_tap_user_id === "string" ? body.dobble_tap_user_id.trim() || null : null;
+
+    // Validate required fields
+    if (!inviteToken) return c.json({ error: "invite_token required" }, 400);
+    if (!handle || handle.length < 2 || handle.length > 50)
+      return c.json({ error: "handle must be 2-50 characters" }, 400);
+    if (!["tiktok", "instagram", "youtube"].includes(platform))
+      return c.json(
+        { error: "platform must be tiktok, instagram, or youtube" },
+        400,
+      );
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      return c.json({ error: "Invalid email format" }, 400);
+
+    // Validate invite token
+    const { data: inviteData } = await supabase.rpc(
+      "get_community_invite_by_token",
+      { p_token: inviteToken },
+    );
+    const invite = Array.isArray(inviteData) ? inviteData[0] : inviteData;
+    if (!invite) return c.json({ error: "Invalid or expired invite link" }, 404);
+
+    const brandUserId = invite.brand_user_id;
+    const displayName = name || handle;
+
+    // Upsert into brand_fans — include creator_id immediately for Path A fans
+    const { data: fanData, error: fanErr } = await supabase
+      .from("brand_fans")
+      .upsert(
+        {
+          brand_user_id: brandUserId,
+          name: displayName,
+          platform,
+          handle: handle.toLowerCase(),
+          email: email || null,
+          phone,
+          followers: 0,
+          ...(dobbleTapUserId && { creator_id: dobbleTapUserId }),
+        },
+        {
+          onConflict: "brand_user_id,platform,handle",
+        },
+      )
+      .select("id, name")
+      .single();
+
+    if (fanErr) {
+      console.error("[community-invite] Fan upsert error:", fanErr);
+      return c.json({ error: "Failed to join community" }, 500);
+    }
+
+    // Increment join_count on invite link
+    await supabase
+      .from("community_invite_links")
+      .update({ join_count: (invite.join_count ?? 0) + 1 })
+      .eq("id", invite.id);
+
+    // For Path A (existing DT account): sync the fan join to DTTracker immediately.
+    // For Path B (new to DT): generate a connect token and redirect to DT signup.
+    if (dobbleTapUserId) {
+      // Path A — fan already has DT account; notify DTTracker so activation targeting works
+      const fanJoinedPayload: SyncPayload = {
+        eventType: "community_fan_joined",
+        timestamp: new Date().toISOString(),
+        data: {
+          brand_user_id: brandUserId,
+          fan_id: fanData.id,
+          dobble_tap_user_id: dobbleTapUserId,
+          handle,
+          platform,
+          email: email || null,
+        },
+      };
+      const syncResult = await syncToDTTracker(fanJoinedPayload, supabase);
+      if (!syncResult.success) {
+        console.warn("[community-invite] Fan join sync failed:", syncResult.error);
+        // Non-fatal — fan is still added; queue for retry
+        await queueForRetry(fanJoinedPayload, "brand_fan", fanData.id, syncResult.error ?? "sync failed", supabase);
+      }
+
+      return c.json({ success: true, fan_id: fanData.id });
+    }
+
+    // Path B — generate connect token for DT signup redirect
+    const connectToken = crypto.randomUUID();
+    const { error: ctErr } = await supabase
+      .from("community_fan_connect_tokens")
+      .insert({
+        brand_fan_id: fanData.id,
+        brand_user_id: brandUserId,
+        token: connectToken,
+        status: "pending",
+      });
+
+    if (ctErr) {
+      console.error("[community-invite] Connect token insert error:", ctErr);
+      // Fan was still added, just can't generate redirect
+    }
+
+    const redirectParams = new URLSearchParams({
+      ...(email && { email }),
+      ...(name && { name }),
+      ...(handle && { handle }),
+      ...(platform && { platform }),
+      community_token: connectToken,
+      ref: "dttracker",
+      brand_user_id: brandUserId,
+    });
+    const redirectUrl = `https://www.dobbletap.com/signup?${redirectParams.toString()}`;
+
+    return c.json({
+      success: true,
+      fan_id: fanData.id,
+      redirect_url: redirectUrl,
+    });
+  } catch (err) {
+    console.error("[community-invite] Join error:", err);
+    return c.json({ error: "Failed to join community" }, 500);
+  }
+});
+
+// POST /make-server-8061e72e/community-invite/connect-webhook — DT webhook
+// Called by Dobble Tap when fan completes signup after redirect (Path B completion).
+app.post(
+  "/make-server-8061e72e/community-invite/connect-webhook",
+  async (c) => {
+    try {
+      // Auth: SYNC_API_KEY
+      const syncKey =
+        Deno.env.get("SYNC_API_KEY") || Deno.env.get("DTTRACKER_API_KEY") || "";
+      const authHeader = c.req.header("Authorization") ?? "";
+      const apiKeyHeader = c.req.header("x-sync-api-key") ?? "";
+      const providedKey =
+        authHeader.replace("Bearer ", "") || apiKeyHeader;
+
+      if (!syncKey || providedKey !== syncKey) {
+        return c.json({ error: "Unauthorized" }, 401);
+      }
+
+      const body = (await c.req.json().catch(() => ({}))) as Record<
+        string,
+        unknown
+      >;
+      const communityToken =
+        typeof body.community_token === "string"
+          ? body.community_token.trim()
+          : "";
+      const dobbleTapUserId =
+        typeof body.dobble_tap_user_id === "string"
+          ? body.dobble_tap_user_id.trim()
+          : "";
+      const handle =
+        typeof body.handle === "string"
+          ? body.handle.trim().replace(/^@/, "")
+          : "";
+      const platform =
+        typeof body.platform === "string"
+          ? body.platform.trim().toLowerCase()
+          : "";
+      const email =
+        typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+
+      if (!communityToken)
+        return c.json({ error: "community_token required" }, 400);
+      if (!dobbleTapUserId)
+        return c.json({ error: "dobble_tap_user_id required" }, 400);
+
+      // Look up connect token
+      const { data: tokenData, error: tokenErr } = await supabase
+        .from("community_fan_connect_tokens")
+        .select("*, brand_fan:brand_fans(*)")
+        .eq("token", communityToken)
+        .eq("status", "pending")
+        .maybeSingle();
+
+      if (tokenErr || !tokenData) {
+        return c.json(
+          { error: "Connect token not found or already used" },
+          404,
+        );
+      }
+
+      // Check expiry
+      if (
+        tokenData.expires_at &&
+        new Date(tokenData.expires_at) < new Date()
+      ) {
+        await supabase
+          .from("community_fan_connect_tokens")
+          .update({ status: "expired" })
+          .eq("id", tokenData.id);
+        return c.json({ error: "Connect token expired" }, 410);
+      }
+
+      // Update brand_fan with creator_id (= dobble_tap_user_id from DT)
+      await supabase
+        .from("brand_fans")
+        .update({
+          creator_id: dobbleTapUserId,
+          ...(email && { email }),
+          ...(handle && { name: handle }),
+        })
+        .eq("id", tokenData.brand_fan_id);
+
+      // Mark token completed
+      await supabase
+        .from("community_fan_connect_tokens")
+        .update({
+          status: "completed",
+          completed_at: new Date().toISOString(),
+        })
+        .eq("id", tokenData.id);
+
+      // Notify DTTracker that this fan's DT account is now linked — enables activation targeting
+      const fanJoinedPayload: SyncPayload = {
+        eventType: "community_fan_joined",
+        timestamp: new Date().toISOString(),
+        data: {
+          brand_user_id: tokenData.brand_user_id,
+          fan_id: tokenData.brand_fan_id,
+          dobble_tap_user_id: dobbleTapUserId,
+          handle: handle || null,
+          platform: platform || null,
+          email: email || null,
+        },
+      };
+      const fanSyncResult = await syncToDTTracker(fanJoinedPayload, supabase);
+      if (!fanSyncResult.success) {
+        console.warn("[community-invite] Fan join sync to DTTracker failed:", fanSyncResult.error);
+        await queueForRetry(fanJoinedPayload, "brand_fan", tokenData.brand_fan_id, fanSyncResult.error ?? "sync failed", supabase);
+      }
+
+      return c.json({
+        success: true,
+        brand_fan_id: tokenData.brand_fan_id,
+        message: "Fan connected to Dobble Tap account",
+      });
+    } catch (err) {
+      console.error("[community-invite] Connect webhook error:", err);
+      return c.json({ error: "Webhook processing failed" }, 500);
+    }
+  },
+);
+
+// POST /make-server-8061e72e/community-fan-verify-dt — public, no auth
+// Called from the community join page: accepts email, returns all linked handles.
+// Primary lookup: profiles → creator_social_accounts (accurate per-platform data).
+// No handle/platform needed — avoids the bug where creators.platform is wrong.
+app.post("/make-server-8061e72e/community-fan-verify-dt", async (c) => {
+  try {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return c.json({ error: "Valid email required" }, 400);
+    }
+
+    // 1. Look up user by email — check both profiles and creators tables in parallel.
+    // profiles.email may not be populated if the account was created via DTTracker sync;
+    // creators.email is the authoritative source in that case.
+    const [profileResult, creatorByEmailResult] = await Promise.all([
+      supabase.from("profiles").select("user_id").eq("email", email).maybeSingle(),
+      supabase.from("creators").select("creator_id, dobble_tap_user_id").eq("email", email).maybeSingle(),
+    ]);
+
+    // Prefer profiles match; fall back to creators match
+    const userId = (profileResult.data?.user_id ?? creatorByEmailResult.data?.creator_id) as string | undefined;
+
+    if (!userId) {
+      console.log(`[community-fan-verify-dt] No user found for email: ${email}`);
+      return c.json({ found: false });
+    }
+
+    // 2. Get dobble_tap_user_id — may already be on creatorByEmailResult
+    const creatorRow = creatorByEmailResult.data?.creator_id === userId
+      ? creatorByEmailResult.data
+      : await supabase
+          .from("creators")
+          .select("creator_id, dobble_tap_user_id")
+          .eq("creator_id", userId)
+          .maybeSingle()
+          .then((r) => r.data);
+
+    // 3. Fetch all social accounts — these have the correct handle↔platform mapping
+    const { data: socialRows } = await supabase
+      .from("creator_social_accounts")
+      .select("platform, handle")
+      .eq("creator_id", userId)
+      .in("platform", ["tiktok", "instagram", "youtube"]);
+
+    const handles = ((socialRows ?? []) as Array<{ platform: string; handle: string }>).map(
+      (r) => ({
+        handle: r.handle.startsWith("@") ? r.handle.slice(1) : r.handle,
+        platform: r.platform,
+      })
+    );
+
+    // Fall back to the creators.handle if no social accounts found
+    if (handles.length === 0 && creatorRow) {
+      const { data: creatorsRow } = await supabase
+        .from("creators")
+        .select("handle, platform")
+        .eq("creator_id", userId)
+        .maybeSingle();
+      if (creatorsRow?.handle) {
+        handles.push({
+          handle: (creatorsRow.handle as string).replace(/^@/, ""),
+          platform: creatorsRow.platform as string,
+        });
+      }
+    }
+
+    if (handles.length === 0) {
+      return c.json({ found: false });
+    }
+
+    return c.json({
+      found: true,
+      user_id: userId,
+      dobble_tap_user_id: creatorRow?.dobble_tap_user_id ?? null,
+      handles,
+    });
+  } catch (err) {
+    console.error("[community-fan-verify-dt] Error:", err);
+    return c.json({ error: "Verification failed" }, 500);
   }
 });
 
@@ -5205,7 +5622,7 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
         );
       }
       userId = user.id;
-      isAdmin = isAdminUser(user);
+      isAdmin = await isAdminUser(user);
       console.log(
         `[creator-sync] ✅ User authenticated: ${user.id}, isAdmin: ${isAdmin}`,
       );
@@ -5289,7 +5706,7 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       .in("user_id", creatorIdSet);
     const { data: creatorProfilesRows } = await supabase
       .from("creator_profiles")
-      .select("user_id, bio, location, niches")
+      .select("user_id, bio, location, niches, status")
       .in("user_id", creatorIdSet);
 
     const byCreator = (creatorsRows ?? []).reduce(
@@ -5323,18 +5740,41 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       (
         acc: Record<
           string,
-          { bio?: string; location?: string; niches?: string[] }
+          { bio?: string; location?: string; niches?: string[]; status?: string }
         >,
         r: any,
       ) => {
-        acc[r.user_id] = { bio: r.bio, location: r.location, niches: r.niches };
+        acc[r.user_id] = { bio: r.bio, location: r.location, niches: r.niches, status: r.status };
         return acc;
       },
       {},
     );
 
+    // Group social accounts by creator_id so each creator is sent once
+    const socialsByCreator: Record<string, Array<{
+      platform: string;
+      handle: string;
+      followerCount: number;
+    }>> = {};
+
+    for (const row of socialRows as Array<{
+      creator_id: string;
+      platform: string;
+      handle: string;
+      follower_range?: string;
+    }>) {
+      let handleStr = (row.handle ?? "").trim();
+      if (handleStr && !handleStr.startsWith("@")) handleStr = `@${handleStr}`;
+      if (!socialsByCreator[row.creator_id]) socialsByCreator[row.creator_id] = [];
+      socialsByCreator[row.creator_id].push({
+        platform: row.platform,
+        handle: handleStr || `@unknown`,
+        followerCount: parseFollowerRangeToNumber(row.follower_range),
+      });
+    }
+
     const creators: Array<{
-      id: string;
+      creator_id: string;
       handle: string;
       platform: string;
       followerCount: number;
@@ -5344,35 +5784,40 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       bio?: string;
       categories?: string[];
       verificationStatus?: string;
+      profileStatus?: string;
+      socialAccounts?: Array<{ platform: string; handle: string; followers: number }>;
     }> = [];
 
-    for (const row of socialRows as Array<{
-      creator_id: string;
-      platform: string;
-      handle: string;
-      follower_range?: string;
-    }>) {
-      const cid = row.creator_id;
+    for (const [cid, socials] of Object.entries(socialsByCreator)) {
       const cr = byCreator[cid];
       const pr = byProfile[cid];
       const cp = byCreatorProfile[cid];
-      let handleStr = (row.handle ?? "").trim();
-      if (handleStr && !handleStr.startsWith("@")) handleStr = `@${handleStr}`;
       const categories: string[] = [];
       if (cp?.niches?.length) categories.push(...cp.niches);
       if (cr?.niche && !categories.includes(cr.niche))
         categories.push(cr.niche);
+
+      // Pick the social with the highest follower count as the primary
+      const primary = socials.reduce((best, s) =>
+        s.followerCount > best.followerCount ? s : best, socials[0]);
+
       creators.push({
-        id: cid,
-        handle: handleStr || `@unknown`,
-        platform: row.platform,
-        followerCount: parseFollowerRangeToNumber(row.follower_range),
+        creator_id: cid,
+        handle: primary.handle,
+        platform: primary.platform,
+        followerCount: primary.followerCount,
         email: pr?.email ?? undefined,
         phone: pr?.phone ?? undefined,
         location: cp?.location ?? undefined,
         bio: cp?.bio ?? undefined,
         categories: categories.length ? categories : undefined,
         verificationStatus: "pending",
+        profileStatus: cp?.status ?? "draft",
+        socialAccounts: socials.map((s) => ({
+          platform: s.platform,
+          handle: s.handle,
+          followers: s.followerCount,
+        })),
       });
     }
 
@@ -5381,15 +5826,36 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
     let failed = 0;
     const errors: string[] = [];
 
-    for (let i = 0; i < creators.length; i += BATCH_SIZE) {
-      const batch = creators.slice(i, i + BATCH_SIZE);
+    const liveCreators = creators.filter((cr) => cr.profileStatus === "live");
+    const removedCreators = creators.filter((cr) => cr.profileStatus !== "live");
+
+    // Sync live creators to DTTracker
+    for (let i = 0; i < liveCreators.length; i += BATCH_SIZE) {
+      const batch = liveCreators.slice(i, i + BATCH_SIZE);
       const payload: SyncPayload = {
         eventType: "creator_sync",
         timestamp: new Date().toISOString(),
         creators: batch,
       };
-      console.log(`[creator-sync] Syncing batch of ${batch.length} creators`);
+      console.log(`[creator-sync] Syncing batch of ${batch.length} live creators`);
       console.log(`[creator-sync] Sample creator:`, JSON.stringify(batch[0]));
+      const result = await syncToDTTracker(payload, supabase);
+      if (result.success) synced += batch.length;
+      else {
+        failed += batch.length;
+        errors.push(result.error ?? "Unknown error");
+      }
+    }
+
+    // Remove unpublished (draft) creators from DTTracker
+    for (let i = 0; i < removedCreators.length; i += BATCH_SIZE) {
+      const batch = removedCreators.slice(i, i + BATCH_SIZE);
+      const payload: SyncPayload = {
+        eventType: "creator_removed",
+        timestamp: new Date().toISOString(),
+        creators: batch,
+      };
+      console.log(`[creator-sync] Removing batch of ${batch.length} unpublished creators from DTTracker`);
       const result = await syncToDTTracker(payload, supabase);
       if (result.success) synced += batch.length;
       else {
@@ -5623,7 +6089,7 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
             : null;
 
         const smPanelActivityType =
-          (campaignType === "sm_panel" || campaignType === "contest")
+          campaignType === "sm_panel"
             ? getDobbleTapActivityType(normalizeText(payload.task_type))
             : null;
 
@@ -5748,20 +6214,23 @@ app.post("/make-server-8061e72e/webhooks/dttracker", async (c) => {
           // Direct lookup by creator_id (Dobbletap user ID)
           userId = creator_id;
         } else if (creatorEmail) {
-          // Lookup by email
-          const { data: profile } = await supabase
-            .from("profiles")
-            .select("user_id")
-            .eq("email", creatorEmail.toLowerCase())
-            .maybeSingle();
+          // Lookup by email — check both profiles and creators tables in parallel
+          const normalizedEmail = creatorEmail.toLowerCase();
+          const [{ data: profile }, { data: creatorByEmail }] = await Promise.all([
+            supabase.from("profiles").select("user_id").eq("email", normalizedEmail).maybeSingle(),
+            supabase.from("creators").select("creator_id").eq("email", normalizedEmail).maybeSingle(),
+          ]);
 
-          if (!profile) {
+          const resolvedId = (profile as { user_id: string } | null)?.user_id
+            ?? (creatorByEmail as { creator_id: string } | null)?.creator_id;
+
+          if (!resolvedId) {
             console.warn(
               `[webhook] Creator not found for email: ${creatorEmail}`,
             );
             return c.json({ error: "Creator not found" }, 404);
           }
-          userId = (profile as { user_id: string }).user_id;
+          userId = resolvedId;
         } else {
           return c.json({ error: "No creator identifier provided" }, 400);
         }

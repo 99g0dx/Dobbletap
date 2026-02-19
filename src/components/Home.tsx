@@ -69,6 +69,15 @@ interface HomeProps {
   creatorPackages?: CreatorPackageRow[];
   bankAccount?: { id: string; bankName: string; bankCode?: string; accountNumber: string; accountName: string };
   onNavigateToProfile?: () => void;
+  /** Creator tier for badge (rising, building, pro, elite) */
+  creatorTier?: string;
+  /** Tier progress: completed count and completions needed for next tier */
+  tierProgress?: {
+    tier: string;
+    completed_count: number;
+    next_tier: string | null;
+    completions_needed_for_next: number;
+  } | null;
 }
 
 export function Home({
@@ -90,6 +99,8 @@ export function Home({
   creatorPackages = [],
   bankAccount,
   onNavigateToProfile,
+  creatorTier,
+  tierProgress,
 }: HomeProps) {
   const pageTitle = userDisplayName
     ? `Welcome, ${userDisplayName}`
@@ -112,6 +123,50 @@ export function Home({
           bankAccount={bankAccount}
           onNavigateToProfile={onNavigateToProfile}
         />
+      )}
+
+      {/* Tier card + progress */}
+      {(creatorTier || tierProgress) && (
+        <div className="mb-4 sm:mb-6 lg:mb-8 bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4 sm:p-5">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <span
+              className={`inline-flex items-center px-3 py-1.5 rounded-lg text-sm font-semibold ${
+                creatorTier === "elite"
+                  ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                  : creatorTier === "pro"
+                    ? "bg-sky-500/20 text-sky-400 border border-sky-500/30"
+                    : creatorTier === "building"
+                      ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30"
+                      : "bg-slate-500/20 text-slate-400 border border-slate-500/30"
+              }`}
+            >
+              {creatorTier === "elite"
+                ? "Elite Creator"
+                : creatorTier === "pro"
+                  ? "Pro Creator"
+                  : creatorTier === "building"
+                    ? "Building Creator"
+                    : "Rising Creator"}
+            </span>
+            {tierProgress?.next_tier && tierProgress.completions_needed_for_next > 0 && (
+              <span className="text-sm text-slate-400">
+                {tierProgress.completions_needed_for_next} more completed{" "}
+                {tierProgress.completions_needed_for_next === 1 ? "campaign" : "campaigns"}{" "}
+                to{" "}
+                {tierProgress.next_tier === "elite"
+                  ? "Elite"
+                  : tierProgress.next_tier === "pro"
+                    ? "Pro"
+                    : tierProgress.next_tier === "building"
+                      ? "Building"
+                      : tierProgress.next_tier}
+              </span>
+            )}
+            {tierProgress?.tier === "elite" && (
+              <span className="text-sm text-slate-400">You&apos;ve reached the top tier.</span>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Wallet Summary Strip */}

@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { motion } from "motion/react";
 import { CheckCircle2, Circle, Send, Target } from "lucide-react";
+import { toast } from "sonner";
 import { supabase } from "../../utils/supabase/client";
 import { SocialTab } from "./SocialTab";
 import { PackagesTab } from "./PackagesTab";
@@ -72,18 +73,51 @@ export function CreatorProfile({
     if (!complete || !profile?.id) return;
     setPublishing(true);
     try {
+      const newStatus = isLive ? "draft" : "live";
       const { error } = await supabase
         .from("creator_profiles")
         .update({
-          status: isLive ? "draft" : "live",
+          status: newStatus,
           updated_at: new Date().toISOString(),
         })
         .eq("id", profile.id);
       if (error) throw error;
-      setProfile((p) =>
-        p ? { ...p, status: isLive ? "draft" : "live" } : null,
-      );
+      setProfile((p) => (p ? { ...p, status: newStatus } : null));
       refresh();
+
+      // Sync updated profile to DTTracker so it appears on / is removed from the discover page
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (sessionData?.session?.access_token) {
+        const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+        if (baseUrl) {
+          try {
+            const syncRes = await fetch(
+              `${baseUrl}/functions/v1/make-server-8061e72e/sync/creator-sync`,
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${sessionData.session.access_token}`,
+                },
+                body: JSON.stringify({ creatorIds: [creatorId] }),
+              },
+            );
+            const syncJson = await syncRes.json().catch(() => ({}));
+            if (!syncRes.ok || syncJson.failed > 0) {
+              const errMsg = syncJson.errors?.[0] ?? syncJson.error ?? "Sync failed";
+              console.error("[sync] Creator sync response:", syncJson);
+              toast.warning(`Profile ${newStatus === "live" ? "published" : "unpublished"} locally, but DTTracker sync failed: ${errMsg}`, { duration: 8000 });
+            } else if (syncJson.synced > 0) {
+              toast.success(`Profile ${newStatus === "live" ? "published" : "unpublished"} and synced to DTTracker`);
+            } else {
+              toast.warning(`Profile ${newStatus === "live" ? "published" : "unpublished"}, but no creators were synced. Check that you have social accounts linked.`, { duration: 6000 });
+            }
+          } catch (err) {
+            console.warn("[sync] Creator sync to DTTracker failed:", err);
+            toast.warning(`Profile ${newStatus === "live" ? "published" : "unpublished"} locally, but couldn't reach DTTracker.`, { duration: 6000 });
+          }
+        }
+      }
     } finally {
       setPublishing(false);
     }

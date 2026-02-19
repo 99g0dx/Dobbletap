@@ -18,7 +18,9 @@ export type SyncEventType =
   | "campaign_completed"
   | "verification_completed"
   | "creator_sync"
-  | "sm_panel_progress";
+  | "creator_removed"
+  | "sm_panel_progress"
+  | "community_fan_joined";
 
 export interface SyncPayload {
   eventType: SyncEventType;
@@ -83,7 +85,7 @@ export async function syncToDTTracker(
   const url = `${DTTRACKER_API_URL}${endpoint}`;
 
   const body =
-    payload.eventType === "creator_sync" && Array.isArray(payload.creators)
+    (payload.eventType === "creator_sync" || payload.eventType === "creator_removed") && Array.isArray(payload.creators)
       ? { eventType: payload.eventType, timestamp: payload.timestamp, creators: payload.creators }
       : payload;
 
@@ -108,7 +110,13 @@ export async function syncToDTTracker(
 
       if (response.ok) {
         const json = await response.json().catch(() => ({}));
-        console.log(`[sync] Success: ${payload.eventType} synced to DTTracker`);
+        // DTTracker returns 200 even when individual creators fail — check the failed count
+        if (json?.failed > 0 && json?.synced === 0) {
+          const errMsg = json.errors?.[0]?.error ?? json.errors?.[0] ?? "All creators failed on DTTracker";
+          console.error(`[sync] DTTracker returned 200 but all creators failed:`, JSON.stringify(json));
+          return { success: false, error: errMsg };
+        }
+        console.log(`[sync] Success: ${payload.eventType} synced to DTTracker (synced: ${json?.synced ?? "?"}, failed: ${json?.failed ?? 0})`);
         return {
           success: true,
           dttrackerId: json?.id ?? json?.dttrackerId ?? undefined,
@@ -300,6 +308,8 @@ function getEndpointForEventType(eventType: SyncEventType): string {
   switch (eventType) {
     case "creator_sync":
       return "/creator-sync-from-dobbletap";
+    case "creator_removed":
+      return "/creator-remove-from-dobbletap";
     case "submission_created":
     case "submission_updated":
       return "/dobbletap-webhook-submission";
@@ -315,6 +325,8 @@ function getEndpointForEventType(eventType: SyncEventType): string {
       return "/dobbletap-webhook-verification-completed";
     case "sm_panel_progress":
       return "/dobbletap-webhook-sm-panel-progress";
+    case "community_fan_joined":
+      return "/dobbletap-webhook-community-fan-joined";
     default:
       return "/dobbletap-webhook-generic";
   }

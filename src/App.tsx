@@ -52,6 +52,7 @@ import { AdminSettings } from "./components/Admin/AdminSettings";
 import { AdminCampaignsPage } from "./components/Admin/AdminCampaignsPage";
 import { ExecuteFromDTTracker } from "./components/ExecuteFromDTTracker";
 import { HeroPage } from "./components/HeroPage";
+import { CommunityJoin } from "./components/CommunityJoin";
 import { ActivityFeed, UnreadDot, clearAllActivities } from "./components/ActivityFeed";
 import {
   Popover,
@@ -182,6 +183,13 @@ export default function App() {
   const [creatorPackages, setCreatorPackages] = useState<CreatorPackageRow[]>(
     [],
   );
+  const [creatorTier, setCreatorTier] = useState<string | null>(null);
+  const [tierProgress, setTierProgress] = useState<{
+    tier: string;
+    completed_count: number;
+    next_tier: string | null;
+    completions_needed_for_next: number;
+  } | null>(null);
   const forceLogoutVersionRef = useRef(0);
   const [withdrawalModeManual, setWithdrawalModeManual] = useState(true);
   const [minWithdrawalAmount, setMinWithdrawalAmount] = useState<number>(5000);
@@ -269,6 +277,8 @@ export default function App() {
       setDataLoading(false);
       setDataError(null);
       setCreatorRequestPendingCount(0);
+      setCreatorTier(null);
+      setTierProgress(null);
       return;
     }
 
@@ -297,7 +307,7 @@ export default function App() {
             )
             .eq("campaign_type", "contest")
             .eq("source", "dttracker")
-            .gt("contest_end_at", nowIso)
+            .or(`contest_end_at.gt.${nowIso},contest_end_at.is.null`)
             .order("created_at", { ascending: false }),
           supabase
             .from("campaigns")
@@ -509,7 +519,7 @@ export default function App() {
             .maybeSingle(),
           supabase
             .from("creators")
-            .select("display_name")
+            .select("display_name, tier")
             .eq("creator_id", session!.user!.id)
             .maybeSingle(),
         ]);
@@ -520,6 +530,7 @@ export default function App() {
             String(profileRow.role).toLowerCase() === "admin") ||
           session!.user!.email === "solomonidrissu@gmail.com";
         setRole(isAdmin ? "admin" : "creator");
+        setCreatorTier(creatorRow?.tier ?? null);
         setProfile({
           fullName:
             profileRow?.full_name ??
@@ -597,6 +608,21 @@ export default function App() {
               }
             : undefined,
         );
+
+        // Tier progress for creator dashboard (tier card + "X more to next tier")
+        const { data: tierProgressRows } = await supabase.rpc(
+          "get_creator_tier_progress",
+          { p_creator_id: session!.user!.id },
+        );
+        const tp = (Array.isArray(tierProgressRows) ? tierProgressRows[0] : tierProgressRows) as { tier?: string; completed_count?: number; next_tier?: string | null; completions_needed_for_next?: number } | undefined;
+        if (tp) {
+          setTierProgress({
+            tier: tp.tier ?? "rising",
+            completed_count: Number(tp.completed_count ?? 0),
+            next_tier: tp.next_tier ?? null,
+            completions_needed_for_next: Number(tp.completions_needed_for_next ?? 0),
+          });
+        }
 
         // Referral list is still lazy-loaded when user navigates to Profile (see useEffect below) to improve first-paint.
 
@@ -2069,6 +2095,8 @@ export default function App() {
                       creatorPackages={creatorPackages}
                       bankAccount={bankAccount}
                       onNavigateToProfile={() => handleNavigate("profile")}
+                      creatorTier={creatorTier ?? undefined}
+                      tierProgress={tierProgress}
                     />
                   )}
 
@@ -2137,6 +2165,8 @@ export default function App() {
                         )
                       }
                       onResendVerificationEmail={handleResendVerificationEmail}
+                      creatorTier={creatorTier ?? undefined}
+                      tierProgress={tierProgress}
                     />
                   )}
 
@@ -2274,6 +2304,7 @@ export default function App() {
         />
         <Route path="/join/:code" element={<JoinRedirect />} />
         <Route path="/execute" element={<ExecuteFromDTTracker />} />
+        <Route path="/community/join/:token" element={<CommunityJoin />} />
         <Route
           path="/creator-requests"
           element={<Navigate to="/app/requests" replace />}

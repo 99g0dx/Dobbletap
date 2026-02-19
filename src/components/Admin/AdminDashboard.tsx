@@ -44,6 +44,7 @@ interface AdminCreatorSearchResult {
   full_name?: string | null;
   display_name: string;
   platforms: { platform: string; handle: string }[];
+  tier?: string;
 }
 
 interface SelectedCreator {
@@ -777,8 +778,29 @@ export const AdminDashboard: React.FC = () => {
                           key={r.user_id}
                           className="flex items-center justify-between gap-2 text-sm min-w-0"
                         >
-                          <span className="text-slate-200 truncate min-w-0">
+                          <span className="text-slate-200 truncate min-w-0 flex items-center gap-2">
                             {r.display_name}
+                            {r.tier && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium flex-shrink-0 ${
+                                  r.tier === "elite"
+                                    ? "bg-amber-500/20 text-amber-400"
+                                    : r.tier === "pro"
+                                      ? "bg-sky-500/20 text-sky-400"
+                                      : r.tier === "building"
+                                        ? "bg-emerald-500/20 text-emerald-400"
+                                        : "bg-slate-500/20 text-slate-400"
+                                }`}
+                              >
+                                {r.tier === "elite"
+                                  ? "Elite"
+                                  : r.tier === "pro"
+                                    ? "Pro"
+                                    : r.tier === "building"
+                                      ? "Building"
+                                      : "Rising"}
+                              </span>
+                            )}
                           </span>
                           <span className="text-slate-500 text-xs truncate min-w-0 shrink">
                             {r.email}
