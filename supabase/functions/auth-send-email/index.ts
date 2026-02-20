@@ -15,7 +15,6 @@ import {
   emailHeading,
   emailSubtext,
   emailButton,
-  emailLinkText,
   emailInfoCallout,
 } from "../_shared/email-template.ts";
 
@@ -157,7 +156,6 @@ serve(async (req) => {
         ${emailHeading(heading)}
         ${emailSubtext(bodyText)}
         ${emailButton(buttonText, verifyUrl)}
-        ${emailLinkText("Or copy this link", verifyUrl)}
         ${emailInfoCallout("This link expires in 1 hour. If you didn't request this, you can safely ignore this email.")}
 ${emailFooter()}`;
 
