@@ -5,6 +5,7 @@ import { SignupSocialPage } from "./components/SignupSocialPage";
 import { SignupPayoutPage } from "./components/SignupPayoutPage";
 import { SignupSuccessPage } from "./components/SignupSuccessPage";
 import { LoginPage } from "./components/LoginPage";
+import { ResetPasswordPage } from "./components/ResetPasswordPage";
 import { Home } from "./components/Home";
 import { Campaigns, type TabType as CampaignTabType } from "./components/Campaigns";
 import { Wallet } from "./components/Wallet";
@@ -2302,6 +2303,7 @@ export default function App() {
             )
           }
         />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/join/:code" element={<JoinRedirect />} />
         <Route path="/execute" element={<ExecuteFromDTTracker />} />
         <Route path="/community/join/:token" element={<CommunityJoin />} />

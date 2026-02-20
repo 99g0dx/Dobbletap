@@ -9,7 +9,11 @@ import {
   Bell,
   Users,
   AlertCircle,
+  Lock,
+  Eye,
+  EyeOff,
 } from "lucide-react";
+import { supabase } from "../utils/supabase/client";
 import { motion } from "motion/react";
 import { BankSelector } from "./BankSelector";
 import { formatCurrency, Currency } from "../utils/currency";
@@ -523,6 +527,8 @@ export function ProfileAccountSections({
         </div>
       </motion.div>
 
+      <ChangePasswordSection />
+
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -698,5 +704,131 @@ export function ProfileAccountSections({
         </div>
       </motion.div>
     </div>
+  );
+}
+
+function ChangePasswordSection() {
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [pwStatus, setPwStatus] = useState<"idle" | "saving" | "success" | "error">("idle");
+  const [pwError, setPwError] = useState("");
+  const [errors, setErrors] = useState<{ newPassword?: string; confirmPassword?: string }>({});
+
+  const validate = () => {
+    const e: typeof errors = {};
+    if (!newPassword) e.newPassword = "Password is required";
+    else if (newPassword.length < 8) e.newPassword = "Must be at least 8 characters";
+    if (!confirmPassword) e.confirmPassword = "Please confirm your password";
+    else if (newPassword !== confirmPassword) e.confirmPassword = "Passwords do not match";
+    setErrors(e);
+    return Object.keys(e).length === 0;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validate()) return;
+    setPwStatus("saving");
+    setPwError("");
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      setPwStatus("error");
+      setPwError(error.message);
+    } else {
+      setPwStatus("success");
+      setNewPassword("");
+      setConfirmPassword("");
+      setErrors({});
+      setTimeout(() => setPwStatus("idle"), 4000);
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.15 }}
+      className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
+    >
+      <div className="flex items-center gap-2 mb-5">
+        <Lock className="w-4 h-4 text-slate-400" />
+        <h2 className="text-base font-semibold text-white">Password</h2>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={baseLabel}>New password</label>
+          <div className="relative">
+            <input
+              type={showNew ? "text" : "password"}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              className={`${baseInput} pr-10`}
+              placeholder="Min. 8 characters"
+              disabled={pwStatus === "saving"}
+            />
+            <button
+              type="button"
+              onClick={() => setShowNew((v) => !v)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
+            >
+              {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
+          {errors.newPassword && (
+            <p className="text-red-400 text-xs mt-1">{errors.newPassword}</p>
+          )}
+        </div>
+
+        <div>
+          <label className={baseLabel}>Confirm new password</label>
+          <div className="relative">
+            <input
+              type={showConfirm ? "text" : "password"}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              className={`${baseInput} pr-10`}
+              placeholder="Re-enter your password"
+              disabled={pwStatus === "saving"}
+            />
+            <button
+              type="button"
+              onClick={() => setShowConfirm((v) => !v)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
+            >
+              {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
+          {errors.confirmPassword && (
+            <p className="text-red-400 text-xs mt-1">{errors.confirmPassword}</p>
+          )}
+        </div>
+
+        {pwStatus === "success" && (
+          <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-sm">
+            <CheckCircle2 size={15} />
+            <span>Password updated successfully</span>
+          </div>
+        )}
+
+        {pwStatus === "error" && pwError && (
+          <div className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-red-500/10 border border-red-500/20 text-red-300 text-sm">
+            <AlertCircle size={15} />
+            <span>{pwError}</span>
+          </div>
+        )}
+
+        <div className="pt-1">
+          <button
+            type="submit"
+            disabled={!newPassword || !confirmPassword || pwStatus === "saving"}
+            className="px-4 py-2 bg-white text-black rounded-lg text-sm font-medium hover:bg-white/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {pwStatus === "saving" ? "Updating…" : "Update Password"}
+          </button>
+        </div>
+      </form>
+    </motion.div>
   );
 }
