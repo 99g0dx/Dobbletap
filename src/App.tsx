@@ -1857,7 +1857,8 @@ export default function App() {
   };
 
   // Render auth flow
-  if (roleLoading) {
+  // Always render reset-password immediately — it handles its own auth state
+  if (roleLoading && window.location.pathname !== "/reset-password") {
     return (
       <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center">
         <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
