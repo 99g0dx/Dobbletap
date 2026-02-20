@@ -198,12 +198,15 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange(
-      (_event, newSession) => {
+      (event, newSession) => {
         setSession(newSession);
+        if (event === "PASSWORD_RECOVERY") {
+          navigate("/reset-password");
+        }
       },
     );
     return () => sub.subscription.unsubscribe();
-  }, []);
+  }, [navigate]);
 
   // Redirect from /join/:code stores code and sends ?signup=1
   useEffect(() => {
