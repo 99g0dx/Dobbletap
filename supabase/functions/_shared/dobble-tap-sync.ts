@@ -55,9 +55,13 @@ export interface SyncQueueItem {
 
 const DTTRACKER_API_URL = Deno.env.get("DTTRACKER_API_URL") ?? "";
 const DTTRACKER_API_KEY = Deno.env.get("DTTRACKER_API_KEY") ?? "";
+const SYNC_API_KEY = Deno.env.get("SYNC_API_KEY") ?? DTTRACKER_API_KEY;
 
 if (DTTRACKER_API_URL && !DTTRACKER_API_KEY) {
   console.warn("[config] DTTRACKER_API_KEY is not set, sync will fail");
+}
+if (DTTRACKER_API_URL && !SYNC_API_KEY) {
+  console.warn("[config] SYNC_API_KEY is not set, x-sync-api-key header will be empty");
 }
 const DEFAULT_MAX_RETRIES = 5;
 const RETRY_DELAYS_MS = [1000, 5000, 30000, 120000, 600000]; // 1s, 5s, 30s, 2m, 10m
@@ -91,13 +95,13 @@ export async function syncToDTTracker(
 
   let lastError: string | null = null;
 
-  // DTTracker may expect Bearer and/or API key headers; send both to avoid 401
+  // Authorization: Bearer uses the anon JWT (passes Supabase gateway JWT check)
+  // x-sync-api-key uses the shared hex secret (validated by DTTracker function code)
   const authHeaders: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Source": "dobble-tap",
     "Authorization": `Bearer ${DTTRACKER_API_KEY}`,
-    "X-API-Key": DTTRACKER_API_KEY,
-    "x-sync-api-key": DTTRACKER_API_KEY,
+    "x-sync-api-key": SYNC_API_KEY,
   };
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {

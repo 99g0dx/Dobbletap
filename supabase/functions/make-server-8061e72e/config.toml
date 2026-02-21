@@ -1,0 +1,2 @@
+# make-server handles its own auth via verifyAuth() / requireAdmin()
+verify_jwt = false
