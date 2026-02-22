@@ -2993,6 +2993,435 @@ app.post("/make-server-8061e72e/payments/paystack/webhook", async (c) => {
   }
 });
 
+// Map numeric follower count to creator_social_accounts.follower_range tier
+function followerCountToRange(count: number): string {
+  if (count <= 5000) return "0–5k";
+  if (count <= 20000) return "6k–20k";
+  if (count <= 50000) return "21k–50k";
+  if (count <= 100000) return "51k–100k";
+  return "100k+";
+}
+
+// Fetch follower count from platform API by handle (TikTok Research API; Instagram optional)
+async function fetchFollowerCountByHandle(
+  platform: string,
+  handle: string,
+): Promise<{ follower_count: number } | { error: string }> {
+  const username = handle.replace(/^@/, "").trim();
+  if (!username) return { error: "Invalid handle" };
+
+  if (platform === "tiktok") {
+    const apiKey = Deno.env.get("TIKTOK_API_KEY");
+    if (!apiKey) return { error: "TikTok API not configured" };
+    try {
+      const res = await fetch(
+        "https://open.tiktokapis.com/v2/research/user/info/?fields=follower_count",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ username }),
+        },
+      );
+      if (!res.ok) {
+        const text = await res.text();
+        console.error("[verify-social] TikTok API", res.status, text);
+        return { error: res.status === 404 ? "TikTok user not found" : "TikTok API error" };
+      }
+      const data = (await res.json()) as { data?: { follower_count?: number }; error?: { message?: string } };
+      if (data.error?.message) return { error: data.error.message };
+      const count = data.data?.follower_count;
+      if (typeof count !== "number" || count < 0)
+        return { error: "TikTok did not return follower count" };
+      return { follower_count: count };
+    } catch (e) {
+      console.error("[verify-social] TikTok error:", e);
+      return { error: e instanceof Error ? e.message : "TikTok request failed" };
+    }
+  }
+
+  if (platform === "instagram") {
+    const token = Deno.env.get("INSTAGRAM_ACCESS_TOKEN");
+    if (!token) return { error: "Instagram API not configured" };
+    try {
+      // Get IG Business Account ID for the authenticated app (required for business_discovery)
+      const meRes = await fetch(
+        `https://graph.facebook.com/v19.0/me?fields=instagram_business_account&access_token=${token}`,
+      );
+      if (!meRes.ok) {
+        console.error("[verify-social] Instagram me", meRes.status, await meRes.text());
+        return { error: "Instagram token invalid or missing business account" };
+      }
+      const meData = (await meRes.json()) as { instagram_business_account?: { id?: string } };
+      const igAccountId = meData.instagram_business_account?.id;
+      if (!igAccountId)
+        return { error: "Instagram Business Account not linked" };
+      const discoveryRes = await fetch(
+        `https://graph.facebook.com/v19.0/${igAccountId}?fields=business_discovery.username(${encodeURIComponent(username)}){followers_count})&access_token=${token}`,
+      );
+      if (!discoveryRes.ok) {
+        const text = await discoveryRes.text();
+        console.error("[verify-social] Instagram business_discovery", discoveryRes.status, text);
+        return { error: discoveryRes.status === 404 ? "Instagram user not found" : "Instagram API error" };
+      }
+      const discoveryData = (await discoveryRes.json()) as {
+        business_discovery?: { followers_count?: number };
+      };
+      const count = discoveryData.business_discovery?.followers_count;
+      if (typeof count !== "number" || count < 0)
+        return { error: "Instagram did not return follower count" };
+      return { follower_count: count };
+    } catch (e) {
+      console.error("[verify-social] Instagram error:", e);
+      return { error: e instanceof Error ? e.message : "Instagram request failed" };
+    }
+  }
+
+  return { error: "Unsupported platform" };
+}
+
+// POST /make-server-8061e72e/creator/verify-social — verify account & fetch followers (auth required)
+app.post("/make-server-8061e72e/creator/verify-social", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const body = (await c.req.json().catch(() => ({}))) as { platform?: string };
+    const platform = typeof body.platform === "string" ? body.platform.trim().toLowerCase() : "";
+    if (!["instagram", "tiktok"].includes(platform))
+      return c.json({ error: "platform must be instagram or tiktok" }, 400);
+
+    const { data: row, error: fetchErr } = await supabase
+      .from("creator_social_accounts")
+      .select("id, handle")
+      .eq("creator_id", user.id)
+      .eq("platform", platform)
+      .maybeSingle();
+
+    if (fetchErr || !row?.handle?.trim())
+      return c.json({ error: "No social account found for this platform. Add a handle and save first." }, 400);
+
+    const handle = row.handle.trim();
+    const result = await fetchFollowerCountByHandle(platform, handle);
+
+    if ("error" in result)
+      return c.json({ success: false, error: result.error }, 400);
+
+    const now = new Date().toISOString();
+    const follower_range = followerCountToRange(result.follower_count);
+
+    const { error: updateErr } = await supabase
+      .from("creator_social_accounts")
+      .update({
+        verified_at: now,
+        follower_count: result.follower_count,
+        follower_count_updated_at: now,
+        follower_range,
+        updated_at: now,
+      })
+      .eq("creator_id", user.id)
+      .eq("platform", platform);
+
+    if (updateErr) {
+      console.error("[verify-social] Update error:", updateErr);
+      return c.json({ error: "Failed to save verification" }, 500);
+    }
+
+    return c.json({
+      success: true,
+      platform,
+      verified: true,
+      follower_count: result.follower_count,
+      follower_range,
+    });
+  } catch (err) {
+    console.error("[verify-social] Error:", err);
+    return c.json({ error: "Verification failed" }, 500);
+  }
+});
+
+// ----- Connect account (OAuth) — Instagram & TikTok -----
+const APP_URL = Deno.env.get("APP_URL") ?? "https://app.dobbletap.com";
+
+// GET /creator/connect/instagram/start — returns { redirect_url } (auth required)
+app.get("/make-server-8061e72e/creator/connect/instagram/start", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const returnTo = c.req.query("return_to") ?? undefined;
+    const appId = Deno.env.get("INSTAGRAM_APP_ID");
+    if (!appId) return c.json({ error: "Instagram connect not configured" }, 503);
+    const state = crypto.randomUUID();
+    await kv.set(`connect_state:instagram:${state}`, {
+      creator_id: user.id,
+      return_to: returnTo ?? APP_URL,
+    });
+    const baseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const callbackUrl = `${baseUrl}/functions/v1/make-server-8061e72e/creator/connect/instagram/callback`;
+    const redirectUrl =
+      `https://www.instagram.com/oauth/authorize?client_id=${encodeURIComponent(appId)}` +
+      `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
+      `&response_type=code&scope=instagram_business_basic` +
+      `&state=${encodeURIComponent(state)}`;
+    return c.json({ redirect_url: redirectUrl });
+  } catch (err) {
+    console.error("[connect/instagram/start]", err);
+    return c.json({ error: "Failed to start connect" }, 500);
+  }
+});
+
+// GET /creator/connect/instagram/callback — no auth (redirect from Instagram)
+app.get("/make-server-8061e72e/creator/connect/instagram/callback", async (c) => {
+  try {
+    const code = c.req.query("code");
+    const state = c.req.query("state");
+    const error = c.req.query("error");
+    if (error === "access_denied") {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "instagram_denied");
+      return c.redirect(url.toString(), 302);
+    }
+    if (!code || !state) {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "instagram_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const stored = (await kv.get(`connect_state:instagram:${state}`)) as
+      | { creator_id?: string; return_to?: string }
+      | undefined;
+    await kv.del(`connect_state:instagram:${state}`);
+    if (!stored?.creator_id) {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "instagram_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const appId = Deno.env.get("INSTAGRAM_APP_ID");
+    const appSecret = Deno.env.get("INSTAGRAM_APP_SECRET");
+    const baseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const callbackUrl = `${baseUrl}/functions/v1/make-server-8061e72e/creator/connect/instagram/callback`;
+    if (!appId || !appSecret) {
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "instagram_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const tokenRes = await fetch("https://api.instagram.com/oauth/access_token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: appId,
+        client_secret: appSecret,
+        grant_type: "authorization_code",
+        redirect_uri: callbackUrl,
+        code,
+      }),
+    });
+    if (!tokenRes.ok) {
+      console.error("[connect/instagram] token exchange", tokenRes.status, await tokenRes.text());
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "instagram_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      user_id?: string;
+    };
+    const shortToken = tokenData.access_token;
+    if (!shortToken) {
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "instagram_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const longLivedRes = await fetch(
+      `https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${encodeURIComponent(appSecret)}&access_token=${encodeURIComponent(shortToken)}`,
+    );
+    const longLivedData = (await longLivedRes.json()) as { access_token?: string };
+    const accessToken = longLivedData.access_token ?? shortToken;
+    const meRes = await fetch(
+      `https://graph.instagram.com/me?fields=user_id,username,followers_count&access_token=${encodeURIComponent(accessToken)}`,
+    );
+    if (!meRes.ok) {
+      console.error("[connect/instagram] me", meRes.status, await meRes.text());
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "instagram_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const meData = (await meRes.json()) as {
+      user_id?: string;
+      username?: string;
+      followers_count?: number;
+    };
+    const username = (meData.username ?? "").trim() || (meData.user_id ?? "");
+    const followerCount = typeof meData.followers_count === "number" ? meData.followers_count : null;
+    const now = new Date().toISOString();
+    const follower_range =
+      followerCount != null ? followerCountToRange(followerCount) : "0–5k";
+    await supabase.from("creator_social_accounts").upsert(
+      {
+        creator_id: stored.creator_id,
+        platform: "instagram",
+        handle: username.startsWith("@") ? username : `@${username}`,
+        follower_range,
+        verified_at: now,
+        follower_count: followerCount,
+        follower_count_updated_at: followerCount != null ? now : null,
+        platform_user_id: meData.user_id ?? null,
+        updated_at: now,
+      },
+      { onConflict: "creator_id,platform" },
+    );
+    const url = new URL(stored.return_to ?? APP_URL);
+    url.searchParams.set("connected", "instagram");
+    return c.redirect(url.toString(), 302);
+  } catch (err) {
+    console.error("[connect/instagram/callback]", err);
+    const url = new URL(APP_URL);
+    url.searchParams.set("connect", "instagram_error");
+    return c.redirect(url.toString(), 302);
+  }
+});
+
+// GET /creator/connect/tiktok/start — returns { redirect_url } (auth required)
+app.get("/make-server-8061e72e/creator/connect/tiktok/start", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const returnTo = c.req.query("return_to") ?? undefined;
+    const clientKey = Deno.env.get("TIKTOK_CLIENT_KEY");
+    if (!clientKey) return c.json({ error: "TikTok connect not configured" }, 503);
+    const state = crypto.randomUUID();
+    await kv.set(`connect_state:tiktok:${state}`, {
+      creator_id: user.id,
+      return_to: returnTo ?? APP_URL,
+    });
+    const baseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const callbackUrl = `${baseUrl}/functions/v1/make-server-8061e72e/creator/connect/tiktok/callback`;
+    const redirectUrl =
+      `https://www.tiktok.com/v2/auth/authorize/?client_key=${encodeURIComponent(clientKey)}` +
+      `&scope=${encodeURIComponent("user.info.basic,user.info.profile,user.info.stats")}` +
+      `&response_type=code` +
+      `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
+      `&state=${encodeURIComponent(state)}` +
+      `&disable_auto_auth=1`;
+    return c.json({ redirect_url: redirectUrl });
+  } catch (err) {
+    console.error("[connect/tiktok/start]", err);
+    return c.json({ error: "Failed to start connect" }, 500);
+  }
+});
+
+// GET /creator/connect/tiktok/callback — no auth (redirect from TikTok)
+app.get("/make-server-8061e72e/creator/connect/tiktok/callback", async (c) => {
+  try {
+    const code = c.req.query("code");
+    const state = c.req.query("state");
+    const error = c.req.query("error");
+    if (error) {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "tiktok_denied");
+      return c.redirect(url.toString(), 302);
+    }
+    if (!code || !state) {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "tiktok_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const stored = (await kv.get(`connect_state:tiktok:${state}`)) as
+      | { creator_id?: string; return_to?: string }
+      | undefined;
+    await kv.del(`connect_state:tiktok:${state}`);
+    if (!stored?.creator_id) {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "tiktok_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const clientKey = Deno.env.get("TIKTOK_CLIENT_KEY");
+    const clientSecret = Deno.env.get("TIKTOK_CLIENT_SECRET");
+    const baseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const callbackUrl = `${baseUrl}/functions/v1/make-server-8061e72e/creator/connect/tiktok/callback`;
+    if (!clientKey || !clientSecret) {
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "tiktok_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const tokenRes = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_key: clientKey,
+        client_secret: clientSecret,
+        code,
+        grant_type: "authorization_code",
+        redirect_uri: callbackUrl,
+      }),
+    });
+    if (!tokenRes.ok) {
+      console.error("[connect/tiktok] token exchange", tokenRes.status, await tokenRes.text());
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "tiktok_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      open_id?: string;
+    };
+    const accessToken = tokenData.access_token;
+    if (!accessToken) {
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "tiktok_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const userRes = await fetch(
+      "https://open.tiktokapis.com/v2/user/info/?fields=username,follower_count",
+      {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+      },
+    );
+    if (!userRes.ok) {
+      console.error("[connect/tiktok] user info", userRes.status, await userRes.text());
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "tiktok_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const userData = (await userRes.json()) as {
+      data?: { user?: { username?: string; follower_count?: number } };
+    };
+    const userObj = userData.data?.user;
+    const username = ((userObj?.username ?? "").trim() || tokenData.open_id) ?? "";
+    const followerCount =
+      typeof userObj?.follower_count === "number" ? userObj.follower_count : null;
+    const now = new Date().toISOString();
+    const follower_range =
+      followerCount != null ? followerCountToRange(followerCount) : "0–5k";
+    await supabase.from("creator_social_accounts").upsert(
+      {
+        creator_id: stored.creator_id,
+        platform: "tiktok",
+        handle: username.startsWith("@") ? username : `@${username}`,
+        follower_range,
+        verified_at: now,
+        follower_count: followerCount,
+        follower_count_updated_at: followerCount != null ? now : null,
+        platform_user_id: tokenData.open_id ?? null,
+        updated_at: now,
+      },
+      { onConflict: "creator_id,platform" },
+    );
+    const url = new URL(stored.return_to ?? APP_URL);
+    url.searchParams.set("connected", "tiktok");
+    return c.redirect(url.toString(), 302);
+  } catch (err) {
+    console.error("[connect/tiktok/callback]", err);
+    const url = new URL(APP_URL);
+    url.searchParams.set("connect", "tiktok_error");
+    return c.redirect(url.toString(), 302);
+  }
+});
+
 // Managed creators
 app.get("/make-server-8061e72e/managed-creators", async (c) => {
   try {

@@ -175,6 +175,31 @@ export function Profile({
     editMode,
   ]);
 
+  // Handle return from OAuth "Connect with Instagram/TikTok" — refetch and toast, then clear URL param
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get("connected");
+    const connectError = params.get("connect");
+    if (connected === "instagram" || connected === "tiktok") {
+      onRefreshCreatorProfile();
+      toast.success(`${connected === "instagram" ? "Instagram" : "TikTok"} connected. Follower count updated.`);
+      params.delete("connected");
+      const next = params.toString() ? `?${params.toString()}` : window.location.pathname;
+      window.history.replaceState(null, "", next);
+    } else if (connectError) {
+      onRefreshCreatorProfile();
+      if (connectError.endsWith("_denied")) {
+        toast.info("Connect was cancelled.");
+      } else {
+        toast.error("Could not connect account. Try again.");
+      }
+      params.delete("connect");
+      const next = params.toString() ? `?${params.toString()}` : window.location.pathname;
+      window.history.replaceState(null, "", next);
+    }
+  }, [onRefreshCreatorProfile]);
+
   const initials = useMemo(() => {
     const parts = (draftProfile.brandName || draftProfile.fullName || "")
       .trim()

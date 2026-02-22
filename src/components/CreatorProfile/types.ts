@@ -24,6 +24,14 @@ export interface CreatorSocialRow {
   handle: string;
   follower_range: string;
   updated_at?: string;
+  /** Set when account was verified (e.g. successful API fetch for this handle). */
+  verified_at?: string | null;
+  /** Fetched follower count from platform API. */
+  follower_count?: number | null;
+  /** When follower_count was last updated from platform. */
+  follower_count_updated_at?: string | null;
+  /** Platform user id from OAuth (e.g. Instagram user_id, TikTok open_id). */
+  platform_user_id?: string | null;
 }
 
 export interface CreatorPackageRow {

@@ -1,10 +1,13 @@
 import { useState, useEffect, type ReactNode } from "react";
 import { motion } from "motion/react";
-import { Instagram, Youtube, Globe, Music2, Share2 } from "lucide-react";
+import { Instagram, Youtube, Globe, Music2, Share2, BadgeCheck, RefreshCw, Unlink } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "../../utils/supabase/client";
 import { SOCIAL_PLATFORMS, FOLLOWER_RANGES } from "./constants";
 import type { CreatorSocialRow } from "./types";
+
+const CONNECT_PLATFORMS = ["instagram", "tiktok"] as const;
+type ConnectPlatform = (typeof CONNECT_PLATFORMS)[number];
 
 const platformIconMap: Record<string, ReactNode> = {
   instagram: <Instagram className="w-5 h-5" />,
@@ -35,6 +38,8 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
 
   const [state, setState] = useState(byPlatform);
   const [saving, setSaving] = useState(false);
+  const [connectingPlatform, setConnectingPlatform] = useState<PlatformId | null>(null);
+  const [disconnectingPlatform, setDisconnectingPlatform] = useState<PlatformId | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -70,6 +75,79 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
 
   const filled = Array.from(state.entries()).filter(([, v]) => v.handle.trim());
   const canSave = filled.length >= 1;
+
+  const handleConnect = async (platform: PlatformId) => {
+    if (!CONNECT_PLATFORMS.includes(platform as ConnectPlatform)) return;
+    setError("");
+    setConnectingPlatform(platform);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+      if (!token) {
+        toast.error("Please sign in again.");
+        setConnectingPlatform(null);
+        return;
+      }
+      const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+      if (!baseUrl) {
+        toast.error("App configuration error.");
+        setConnectingPlatform(null);
+        return;
+      }
+      const returnTo = typeof window !== "undefined" ? window.location.href : undefined;
+      const startPath =
+        platform === "instagram"
+          ? "creator/connect/instagram/start"
+          : "creator/connect/tiktok/start";
+      const url = new URL(`${baseUrl}/functions/v1/make-server-8061e72e/${startPath}`);
+      if (returnTo) url.searchParams.set("return_to", returnTo);
+      const res = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${token}`, "Cache-Control": "no-store" },
+        cache: "no-store",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(json.error ?? "Could not start connect");
+        setConnectingPlatform(null);
+        return;
+      }
+      if (json.redirect_url) {
+        window.location.replace(json.redirect_url);
+        return;
+      }
+      toast.error("Connect not available");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Connect failed");
+    } finally {
+      setConnectingPlatform(null);
+    }
+  };
+
+  const handleDisconnect = async (platform: PlatformId) => {
+    setDisconnectingPlatform(platform);
+    try {
+      const { error: err } = await supabase
+        .from("creator_social_accounts")
+        .update({
+          verified_at: null,
+          follower_count: null,
+          follower_count_updated_at: null,
+          platform_user_id: null,
+        })
+        .eq("creator_id", creatorId)
+        .eq("platform", platform);
+      if (err) {
+        toast.error(err.message ?? "Failed to disconnect");
+        return;
+      }
+      toast.success(`${platform.charAt(0).toUpperCase() + platform.slice(1)} disconnected`);
+      onSave();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Disconnect failed");
+    } finally {
+      setDisconnectingPlatform(null);
+    }
+  };
 
   const handleSave = async () => {
     if (!canSave) {
@@ -161,7 +239,13 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
             handle: "",
             follower_range: FOLLOWER_RANGES[0],
           };
+          const row = initial.find((r) => r.platform === p.id);
           const filled = !!v.handle.trim();
+          const verified = !!row?.verified_at;
+          const followerCount = row?.follower_count;
+          const canConnect = CONNECT_PLATFORMS.includes(p.id as ConnectPlatform);
+          const isConnecting = connectingPlatform === p.id;
+          const isDisconnecting = disconnectingPlatform === p.id;
           const icon = platformIconMap[p.id] ?? <Globe className="w-5 h-5" />;
           return (
             <div
@@ -177,6 +261,17 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
                   {icon}
                 </div>
                 <span className="font-medium text-white">{p.label}</span>
+                {verified && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                    <BadgeCheck className="w-3.5 h-3.5" />
+                    Verified
+                  </span>
+                )}
+                {followerCount != null && (
+                  <span className="text-xs text-slate-400">
+                    {Number(followerCount).toLocaleString()} followers
+                  </span>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -204,8 +299,42 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
                       </option>
                     ))}
                   </select>
+                  {followerCount != null && (
+                    <p className="text-[11px] text-slate-500 mt-1.5">
+                      Synced count: <span className="text-slate-300">{Number(followerCount).toLocaleString()}</span>
+                    </p>
+                  )}
                 </div>
               </div>
+              {canConnect && (
+                <div className="mt-4">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => handleConnect(p.id)}
+                      disabled={isConnecting || isDisconnecting}
+                      className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-white/[0.08] border border-white/[0.12] text-sm font-medium text-white hover:bg-white/[0.12] disabled:opacity-50 transition-colors"
+                    >
+                      <RefreshCw className={`w-4 h-4 shrink-0 ${isConnecting ? "animate-spin" : ""}`} />
+                      {isConnecting ? "Redirecting…" : verified ? "Reconnect" : `Connect with ${p.label}`}
+                    </button>
+                    {verified && (
+                      <button
+                        type="button"
+                        onClick={() => handleDisconnect(p.id)}
+                        disabled={isDisconnecting || isConnecting}
+                        className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-sm font-medium text-red-400 hover:bg-red-500/20 disabled:opacity-50 transition-colors"
+                      >
+                        <Unlink className={`w-4 h-4 shrink-0 ${isDisconnecting ? "animate-pulse" : ""}`} />
+                        {isDisconnecting ? "Disconnecting…" : "Disconnect"}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-slate-500 mt-1.5">
+                    Sign in with your {p.label} account to verify ownership and sync follower count.
+                  </p>
+                </div>
+              )}
             </div>
           );
         })}
