@@ -12,6 +12,7 @@ export interface CreatorProfileRow {
   gender: string | null;
   languages: string[];
   status: "draft" | "live";
+  avatar_url?: string | null;
   created_at?: string;
   updated_at?: string;
 }

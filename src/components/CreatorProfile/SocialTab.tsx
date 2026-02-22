@@ -132,23 +132,6 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
       }
       toast.success("Social accounts saved");
       onSave();
-      // Sync creator data to DTTracker (fire-and-forget)
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (sessionData?.session?.user?.id === creatorId && sessionData.session.access_token) {
-        const baseUrl = import.meta.env.VITE_SUPABASE_URL;
-        if (baseUrl) {
-          fetch(`${baseUrl}/functions/v1/make-server-8061e72e/sync/creator-sync`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${sessionData.session.access_token}`,
-            },
-            body: JSON.stringify({ creatorIds: [creatorId] }),
-          }).catch((err) => {
-            console.warn("[sync] Creator sync to DTTracker failed:", err);
-          });
-        }
-      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Save failed";
       setError(msg);

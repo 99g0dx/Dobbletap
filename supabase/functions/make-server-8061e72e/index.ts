@@ -5706,7 +5706,7 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       .in("user_id", creatorIdSet);
     const { data: creatorProfilesRows } = await supabase
       .from("creator_profiles")
-      .select("user_id, bio, location, niches, status")
+      .select("user_id, bio, location, niches, status, avatar_url")
       .in("user_id", creatorIdSet);
 
     const byCreator = (creatorsRows ?? []).reduce(
@@ -5740,11 +5740,11 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       (
         acc: Record<
           string,
-          { bio?: string; location?: string; niches?: string[]; status?: string }
+          { bio?: string; location?: string; niches?: string[]; status?: string; avatar_url?: string }
         >,
         r: any,
       ) => {
-        acc[r.user_id] = { bio: r.bio, location: r.location, niches: r.niches, status: r.status };
+        acc[r.user_id] = { bio: r.bio, location: r.location, niches: r.niches, status: r.status, avatar_url: r.avatar_url };
         return acc;
       },
       {},
@@ -5782,6 +5782,7 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
       phone?: string;
       location?: string;
       bio?: string;
+      avatar_url?: string;
       categories?: string[];
       verificationStatus?: string;
       profileStatus?: string;
@@ -5810,6 +5811,7 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
         phone: pr?.phone ?? undefined,
         location: cp?.location ?? undefined,
         bio: cp?.bio ?? undefined,
+        avatar_url: cp?.avatar_url ?? undefined,
         categories: categories.length ? categories : undefined,
         verificationStatus: cp?.status === "live" ? "verified" : "pending",
         profileStatus: cp?.status ?? "draft",
