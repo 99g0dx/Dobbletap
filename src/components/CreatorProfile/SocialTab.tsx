@@ -6,7 +6,7 @@ import { supabase } from "../../utils/supabase/client";
 import { SOCIAL_PLATFORMS, FOLLOWER_RANGES } from "./constants";
 import type { CreatorSocialRow } from "./types";
 
-const CONNECT_PLATFORMS = ["instagram", "tiktok"] as const;
+const CONNECT_PLATFORMS = ["instagram", "tiktok", "youtube"] as const;
 type ConnectPlatform = (typeof CONNECT_PLATFORMS)[number];
 
 const platformIconMap: Record<string, ReactNode> = {
@@ -98,6 +98,8 @@ export function SocialTab({ creatorId, initial, onSave }: SocialTabProps) {
       const startPath =
         platform === "instagram"
           ? "creator/connect/instagram/start"
+          : platform === "youtube"
+          ? "creator/connect/youtube/start"
           : "creator/connect/tiktok/start";
       const url = new URL(`${baseUrl}/functions/v1/make-server-8061e72e/${startPath}`);
       if (returnTo) url.searchParams.set("return_to", returnTo);

@@ -3422,6 +3422,147 @@ app.get("/make-server-8061e72e/creator/connect/tiktok/callback", async (c) => {
   }
 });
 
+// GET /creator/connect/youtube/start — returns { redirect_url } (auth required)
+app.get("/make-server-8061e72e/creator/connect/youtube/start", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    const returnTo = c.req.query("return_to") ?? undefined;
+    const clientId = Deno.env.get("YOUTUBE_CLIENT_ID");
+    if (!clientId) return c.json({ error: "YouTube connect not configured" }, 503);
+    const state = crypto.randomUUID();
+    await kv.set(`connect_state:youtube:${state}`, {
+      creator_id: user.id,
+      return_to: returnTo ?? APP_URL,
+    });
+    const baseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const callbackUrl = `${baseUrl}/functions/v1/make-server-8061e72e/creator/connect/youtube/callback`;
+    const redirectUrl =
+      `https://accounts.google.com/o/oauth2/v2/auth?client_id=${encodeURIComponent(clientId)}` +
+      `&redirect_uri=${encodeURIComponent(callbackUrl)}` +
+      `&response_type=code` +
+      `&scope=${encodeURIComponent("https://www.googleapis.com/auth/youtube.readonly")}` +
+      `&state=${encodeURIComponent(state)}` +
+      `&access_type=offline&prompt=consent`;
+    return c.json({ redirect_url: redirectUrl });
+  } catch (err) {
+    console.error("[connect/youtube/start]", err);
+    return c.json({ error: "Failed to start connect" }, 500);
+  }
+});
+
+// GET /creator/connect/youtube/callback — no auth (redirect from Google)
+app.get("/make-server-8061e72e/creator/connect/youtube/callback", async (c) => {
+  try {
+    const code = c.req.query("code");
+    const state = c.req.query("state");
+    const error = c.req.query("error");
+    if (error === "access_denied") {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "youtube_denied");
+      return c.redirect(url.toString(), 302);
+    }
+    if (!code || !state) {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "youtube_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const stored = (await kv.get(`connect_state:youtube:${state}`)) as
+      | { creator_id?: string; return_to?: string }
+      | undefined;
+    await kv.del(`connect_state:youtube:${state}`);
+    if (!stored?.creator_id) {
+      const url = new URL(APP_URL);
+      url.searchParams.set("connect", "youtube_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const clientId = Deno.env.get("YOUTUBE_CLIENT_ID");
+    const clientSecret = Deno.env.get("YOUTUBE_CLIENT_SECRET");
+    const baseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const callbackUrl = `${baseUrl}/functions/v1/make-server-8061e72e/creator/connect/youtube/callback`;
+    if (!clientId || !clientSecret) {
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "youtube_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        grant_type: "authorization_code",
+        redirect_uri: callbackUrl,
+      }),
+    });
+    if (!tokenRes.ok) {
+      console.error("[connect/youtube] token exchange", tokenRes.status, await tokenRes.text());
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "youtube_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const tokenData = (await tokenRes.json()) as { access_token?: string };
+    const accessToken = tokenData.access_token;
+    if (!accessToken) {
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "youtube_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const channelRes = await fetch(
+      "https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true",
+      { headers: { Authorization: `Bearer ${accessToken}` } },
+    );
+    if (!channelRes.ok) {
+      console.error("[connect/youtube] channels", channelRes.status, await channelRes.text());
+      const url = new URL(stored.return_to ?? APP_URL);
+      url.searchParams.set("connect", "youtube_error");
+      return c.redirect(url.toString(), 302);
+    }
+    const channelData = (await channelRes.json()) as {
+      items?: Array<{
+        id?: string;
+        snippet?: { title?: string; customUrl?: string };
+        statistics?: { subscriberCount?: string };
+      }>;
+    };
+    const channel = channelData.items?.[0];
+    const channelId = channel?.id ?? "";
+    const handle =
+      channel?.snippet?.customUrl ||
+      channel?.snippet?.title ||
+      channelId;
+    const followerCount = channel?.statistics?.subscriberCount
+      ? parseInt(channel.statistics.subscriberCount, 10)
+      : null;
+    const now = new Date().toISOString();
+    const follower_range =
+      followerCount != null ? followerCountToRange(followerCount) : "0–5k";
+    await supabase.from("creator_social_accounts").upsert(
+      {
+        creator_id: stored.creator_id,
+        platform: "youtube",
+        handle: handle.startsWith("@") ? handle : `@${handle}`,
+        follower_range,
+        verified_at: now,
+        follower_count: followerCount,
+        follower_count_updated_at: followerCount != null ? now : null,
+        platform_user_id: channelId || null,
+        updated_at: now,
+      },
+      { onConflict: "creator_id,platform" },
+    );
+    const url = new URL(stored.return_to ?? APP_URL);
+    url.searchParams.set("connected", "youtube");
+    return c.redirect(url.toString(), 302);
+  } catch (err) {
+    console.error("[connect/youtube/callback]", err);
+    const url = new URL(APP_URL);
+    url.searchParams.set("connect", "youtube_error");
+    return c.redirect(url.toString(), 302);
+  }
+});
+
 // Managed creators
 app.get("/make-server-8061e72e/managed-creators", async (c) => {
   try {
