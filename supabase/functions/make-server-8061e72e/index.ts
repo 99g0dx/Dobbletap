@@ -5811,7 +5811,7 @@ app.post("/make-server-8061e72e/sync/creator-sync", async (c) => {
         location: cp?.location ?? undefined,
         bio: cp?.bio ?? undefined,
         categories: categories.length ? categories : undefined,
-        verificationStatus: "pending",
+        verificationStatus: cp?.status === "live" ? "verified" : "pending",
         profileStatus: cp?.status ?? "draft",
         socialAccounts: socials.map((s) => ({
           platform: s.platform,

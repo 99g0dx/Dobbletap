@@ -95,8 +95,7 @@ export async function syncToDTTracker(
 
   let lastError: string | null = null;
 
-  // Authorization: Bearer uses the anon JWT (passes Supabase gateway JWT check)
-  // x-sync-api-key uses the shared hex secret (validated by DTTracker function code)
+  // DTTracker gateway requires Authorization header; x-sync-api-key is validated by function code
   const authHeaders: Record<string, string> = {
     "Content-Type": "application/json",
     "X-Source": "dobble-tap",
@@ -106,10 +105,12 @@ export async function syncToDTTracker(
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
+      const bodyJson = JSON.stringify(body);
+      console.log(`[sync][DEBUG] Sending to ${url}:`, bodyJson);
       const response = await fetch(url, {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify(body),
+        body: bodyJson,
       });
 
       if (response.ok) {
