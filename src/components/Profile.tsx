@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useBanks } from "../hooks/useBanks";
 import { Currency, CURRENCIES } from "../utils/currency";
+import { supabase } from "../utils/supabase/client";
 import { CreatorProfile } from "./CreatorProfile";
 import { ProfileAccountSections } from "./ProfileAccountSections";
 import type {
@@ -263,14 +264,6 @@ export function Profile({
     }
   };
 
-  const handlePhotoUpload = () => {
-    if (!isAuthenticated) {
-      onRequestAuth("upload profile photo");
-    } else {
-      // Handle upload
-    }
-  };
-
   const handleSave = async () => {
     if (!isAuthenticated) {
       onRequestAuth("save profile");
@@ -287,96 +280,219 @@ export function Profile({
     }
   };
 
+  const AVATAR_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
+  const syncCreatorToDTTracker = async () => {
+    if (!creatorId) return;
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session?.access_token) return;
+    const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+    if (!baseUrl) return;
+    try {
+      const syncRes = await fetch(
+        `${baseUrl}/functions/v1/make-server-8061e72e/sync/creator-sync`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${sessionData.session.access_token}`,
+          },
+          body: JSON.stringify({ creatorIds: [creatorId] }),
+        },
+      );
+      const syncJson = await syncRes.json().catch(() => ({}));
+      if (!syncRes.ok || syncJson.failed > 0) {
+        console.warn("[sync] DTTracker sync failed:", syncJson.errors?.[0] ?? syncJson.error);
+      }
+    } catch (err) {
+      console.warn("[sync] DTTracker sync error:", err);
+    }
+  };
+
+  const handleAvatarChange = async (file: File) => {
+    if (!creatorId) return;
+    if (file.size > AVATAR_MAX_BYTES) {
+      toast.error("Image must be under 5 MB");
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select an image file");
+      return;
+    }
+    try {
+      const ext = file.name.split(".").pop() ?? "jpg";
+      const path = `${creatorId}/avatar.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from("creator-avatars")
+        .upload(path, file, { upsert: true, contentType: file.type });
+      if (uploadError) throw uploadError;
+
+      const { data: urlData } = supabase.storage
+        .from("creator-avatars")
+        .getPublicUrl(path);
+      const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
+
+      const { error: updateError } = await supabase
+        .from("creator_profiles")
+        .update({ avatar_url: publicUrl, updated_at: new Date().toISOString() })
+        .eq("user_id", creatorId);
+      if (updateError) throw updateError;
+
+      await syncCreatorToDTTracker();
+      onRefreshCreatorProfile();
+      toast.success("Profile picture updated");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Upload failed");
+    }
+  };
+
+  const handleAvatarRemove = async () => {
+    if (!creatorId) return;
+    try {
+      const { error } = await supabase
+        .from("creator_profiles")
+        .update({ avatar_url: null, updated_at: new Date().toISOString() })
+        .eq("user_id", creatorId);
+      if (error) throw error;
+      await syncCreatorToDTTracker();
+      onRefreshCreatorProfile();
+      toast.success("Profile photo removed");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove photo");
+    }
+  };
+
   /** Creators: Creator Profile | Account tabs. Agencies: single page. */
   {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <h1 className="text-2xl font-bold text-white mb-6">Profile</h1>
-        <div className="flex gap-1 mb-6 border-b border-white/[0.06]">
+        <header className="mb-8">
+          <h1 className="text-2xl font-bold text-white tracking-tight">Profile</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {creatorTab === "account"
+              ? "Manage your account, bank details, and referral link."
+              : "Your creator details, social accounts, and packages for brands."}
+          </p>
+        </header>
+
+        <nav className="flex gap-1 mb-8 border-b border-white/[0.06]" aria-label="Profile sections">
           <button
             type="button"
             onClick={() => setCreatorTab("account")}
-            className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px ${creatorTab === "account"
-              ? "text-white border-[#0ea5e9]"
-              : "text-slate-400 border-transparent hover:text-slate-300"
-              }`}
+            className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px rounded-t-lg ${
+              creatorTab === "account"
+                ? "text-white border-[#0ea5e9] bg-white/[0.02]"
+                : "text-slate-400 border-transparent hover:text-slate-300"
+            }`}
           >
             Account
           </button>
           <button
             type="button"
             onClick={() => setCreatorTab("creator")}
-            className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px ${creatorTab === "creator"
-              ? "text-white border-[#0ea5e9]"
-              : "text-slate-400 border-transparent hover:text-slate-300"
-              }`}
+            className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px rounded-t-lg ${
+              creatorTab === "creator"
+                ? "text-white border-[#0ea5e9] bg-white/[0.02]"
+                : "text-slate-400 border-transparent hover:text-slate-300"
+            }`}
           >
             Creator Profile
           </button>
-        </div>
+        </nav>
         {creatorTab === "creator" && userId && creatorId && (
           <>
             {(creatorTier || tierProgress) && (
-              <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
-                <span
-                  className={`inline-flex items-center px-2.5 py-1 rounded-md font-medium ${
-                    creatorTier === "elite"
-                      ? "bg-amber-500/20 text-amber-400"
-                      : creatorTier === "pro"
-                        ? "bg-sky-500/20 text-sky-400"
-                        : creatorTier === "building"
-                          ? "bg-emerald-500/20 text-emerald-400"
-                          : "bg-slate-500/20 text-slate-400"
-                  }`}
-                >
-                  {creatorTier === "elite"
-                    ? "Elite"
-                    : creatorTier === "pro"
-                      ? "Pro"
-                      : creatorTier === "building"
-                        ? "Building"
-                        : "Rising"}{" "}
-                  Creator
-                </span>
-                {tierProgress?.next_tier && tierProgress.completions_needed_for_next > 0 && (
-                  <span className="text-slate-400">
-                    {tierProgress.completions_needed_for_next} more to{" "}
-                    {tierProgress.next_tier === "elite"
+              <div className="mb-4 bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <span
+                    className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold ${
+                      creatorTier === "elite"
+                        ? "bg-amber-500/20 text-amber-400"
+                        : creatorTier === "pro"
+                          ? "bg-sky-500/20 text-sky-400"
+                          : creatorTier === "building"
+                            ? "bg-emerald-500/20 text-emerald-400"
+                            : "bg-slate-500/20 text-slate-400"
+                    }`}
+                  >
+                    {creatorTier === "elite"
                       ? "Elite"
-                      : tierProgress.next_tier === "pro"
+                      : creatorTier === "pro"
                         ? "Pro"
-                        : tierProgress.next_tier === "building"
+                        : creatorTier === "building"
                           ? "Building"
-                          : tierProgress.next_tier}
+                          : "Rising"}{" "}
+                    Creator
                   </span>
-                )}
-                {tierProgress?.tier === "elite" && (
-                  <span className="text-slate-400">Top tier reached.</span>
+                  {tierProgress?.tier === "elite" ? (
+                    <span className="text-xs text-emerald-400 font-medium">Top tier reached</span>
+                  ) : tierProgress?.next_tier && tierProgress.completions_needed_for_next > 0 ? (
+                    <span className="text-xs text-slate-500">
+                      {tierProgress.completions_needed_for_next} more to{" "}
+                      {tierProgress.next_tier === "elite"
+                        ? "Elite"
+                        : tierProgress.next_tier === "pro"
+                          ? "Pro"
+                          : "Building"}
+                    </span>
+                  ) : null}
+                </div>
+                {tierProgress && (
+                  tierProgress.tier === "elite" ? (
+                    <div className="w-full h-1.5 bg-amber-400/20 rounded-full overflow-hidden">
+                      <div className="h-full w-full bg-amber-400 rounded-full" />
+                    </div>
+                  ) : tierProgress.next_tier &&
+                    (tierProgress.completed_count + tierProgress.completions_needed_for_next) > 0 ? (
+                    <>
+                      <div className="w-full h-1.5 bg-white/[0.06] rounded-full overflow-hidden mb-1.5">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            creatorTier === "pro"
+                              ? "bg-sky-400"
+                              : creatorTier === "building"
+                                ? "bg-emerald-400"
+                                : "bg-slate-400"
+                          }`}
+                          style={{
+                            width: `${Math.min(100, Math.round(
+                              (tierProgress.completed_count /
+                                (tierProgress.completed_count + tierProgress.completions_needed_for_next)) * 100
+                            ))}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        {tierProgress.completed_count} campaign{tierProgress.completed_count !== 1 ? "s" : ""} completed
+                      </div>
+                    </>
+                  ) : null
                 )}
               </div>
             )}
             <CreatorProfile
-            userId={userId}
-            creatorId={creatorId}
-            initialProfile={creatorProfile ?? null}
-            initialSocial={creatorSocial}
-            initialPackages={creatorPackages}
-            currency={currency ?? "NGN"}
-            onRefresh={onRefreshCreatorProfile}
-          />
+              userId={userId}
+              creatorId={creatorId}
+              initialProfile={creatorProfile ?? null}
+              initialSocial={creatorSocial}
+              initialPackages={creatorPackages}
+              currency={currency ?? "NGN"}
+              onRefresh={onRefreshCreatorProfile}
+              onSaveCreatorProfile={onSaveCreatorProfile}
+              accountDisplayName={draftProfile.brandName || draftProfile.fullName}
+            />
           </>
         )}
         {creatorTab === "account" && (
           <div className="space-y-6">
             <div className="mb-6">
-              <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-5">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white mb-1">
+              <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4 sm:p-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-white mb-0.5">
                       Preferred Currency
                     </h3>
                     <p className="text-xs text-slate-500">
-                      Set your default currency for payments and earnings
+                      Default for payments and earnings
                     </p>
                   </div>
                   <select
@@ -384,7 +500,7 @@ export function Profile({
                     onChange={(e) =>
                       onCurrencyChange?.(e.target.value as Currency)
                     }
-                    className="px-4 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white focus:border-[#0ea5e9] focus:outline-none transition-colors"
+                    className="w-full sm:w-auto min-w-0 px-4 py-2.5 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white focus:border-[#0ea5e9] focus:outline-none transition-colors"
                   >
                     {Object.entries(CURRENCIES).map(([code, info]) => (
                       <option key={code} value={code}>
@@ -405,8 +521,10 @@ export function Profile({
               editMode={editMode}
               setEditMode={setEditMode}
               onSave={handleSave}
-              onPhotoUpload={handlePhotoUpload}
               initials={initials}
+              avatarUrl={creatorProfile?.avatar_url ?? null}
+              onAvatarChange={creatorId ? handleAvatarChange : undefined}
+              onAvatarRemove={creatorId ? handleAvatarRemove : undefined}
               referralData={referralData}
               copied={copied}
               onCopyCode={handleCopyCode}
@@ -417,12 +535,6 @@ export function Profile({
               banks={banks}
               banksLoading={banksLoading}
               currency={currency}
-              creatorProfile={creatorProfile}
-              userId={userId}
-              creatorId={creatorId}
-              onSaveCreatorProfile={
-                onSaveCreatorProfile
-              }
               emailVerified={emailVerified}
               onResendVerificationEmail={onResendVerificationEmail}
             />
@@ -453,87 +565,4 @@ export function Profile({
       </div>
     );
   }
-
-  return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <h1 className="text-2xl font-bold text-white mb-8">Profile</h1>
-
-      <div className="space-y-6">
-        {/* Currency Selector */}
-        <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-sm font-semibold text-white mb-1">
-                Preferred Currency
-              </h3>
-              <p className="text-xs text-slate-500">
-                Set your default currency for payments and earnings
-              </p>
-            </div>
-            <select
-              value={currency}
-              onChange={(e) => onCurrencyChange?.(e.target.value as Currency)}
-              className="px-4 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white focus:border-[#0ea5e9] focus:outline-none transition-colors"
-            >
-              {Object.entries(CURRENCIES).map(([code, info]) => (
-                <option key={code} value={code}>
-                  {info.symbol} {info.name} ({code})
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <ProfileAccountSections
-          profile={profile}
-          bankAccount={bankAccount}
-          draftProfile={draftProfile}
-          setDraftProfile={setDraftProfile}
-          draftBank={draftBank}
-          setDraftBank={setDraftBank}
-          editMode={editMode}
-          setEditMode={setEditMode}
-          onSave={handleSave}
-          onPhotoUpload={handlePhotoUpload}
-          initials={initials}
-          referralData={referralData}
-          copied={copied}
-          onCopyCode={handleCopyCode}
-          onCopyLink={handleCopyLink}
-          onShareReferral={handleShareReferral}
-          isAuthenticated={isAuthenticated}
-          onRequestAuth={onRequestAuth}
-          banks={banks}
-          banksLoading={banksLoading}
-          currency={currency}
-          emailVerified={emailVerified}
-          onResendVerificationEmail={onResendVerificationEmail}
-        />
-
-
-        {/* Account Management Actions */}
-        <div className="pt-6 border-t border-white/[0.06] space-y-3">
-          {role === "admin" && onSwitchToAdmin && (
-            <button
-              onClick={onSwitchToAdmin}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-blue-600/10 text-blue-400 rounded-xl text-sm font-semibold hover:bg-blue-600/20 transition-all border border-blue-600/20"
-            >
-              <LayoutDashboard className="w-4 h-4" />
-              Switch to Admin Dashboard
-            </button>
-          )}
-          {onLogout && (
-            <button
-              onClick={onLogout}
-              className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-red-500/10 text-red-400 rounded-xl text-sm font-semibold hover:bg-red-500/20 transition-all border border-red-500/20"
-            >
-              <LogOut className="w-4 h-4" />
-              Log Out
-            </button>
-          )}
-        </div>
-      </div>
-
-    </div>
-  );
 }

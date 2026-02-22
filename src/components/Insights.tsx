@@ -4,9 +4,6 @@
  */
 import {
   Eye,
-  Heart,
-  MessageCircle,
-  DollarSign,
   CheckCircle2,
   Clock,
 } from "lucide-react";
@@ -228,30 +225,45 @@ export function Insights({
     );
   };
 
+  const rangeLabels: Record<RangeType, string> = {
+    "7d": "Last 7 days",
+    "30d": "Last 30 days",
+    "90d": "Last 90 days",
+  };
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
-        <h1 className="text-2xl font-bold text-white">{pageTitle}</h1>
-        <div className="flex items-center gap-1 bg-white/[0.03] border border-white/[0.06] rounded-lg p-1">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+      <header className="mb-6 sm:mb-8 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            {pageTitle}
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Views, engagement, and earnings from your posts
+          </p>
+        </div>
+        <div className="flex items-center gap-1 bg-white/[0.03] border border-white/[0.06] rounded-lg p-1 shrink-0 self-start sm:self-auto">
           {(["7d", "30d", "90d"] as RangeType[]).map((r) => (
             <button
               key={r}
               onClick={() => setDateRange(r)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              title={rangeLabels[r]}
+              className={`px-3 py-2 rounded-md text-xs font-medium transition-colors ${
                 dateRange === r
                   ? "bg-white/[0.08] text-white"
                   : "text-slate-500 hover:text-slate-300"
               }`}
             >
-              {r}
+              {r === "7d" ? "7d" : r === "30d" ? "30d" : "90d"}
             </button>
           ))}
         </div>
-      </div>
+      </header>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 mb-6 border-b border-white/[0.06] pb-px">
+      <nav className="flex items-center gap-1 border-b border-white/[0.06] mb-6" aria-label="Performance sections">
         <button
+          type="button"
           onClick={() => setActiveTab("overview")}
           className={`px-4 py-2.5 text-sm font-medium transition-colors relative ${
             activeTab === "overview"
@@ -268,6 +280,7 @@ export function Insights({
           )}
         </button>
         <button
+          type="button"
           onClick={() => setActiveTab("posts")}
           className={`px-4 py-2.5 text-sm font-medium transition-colors relative ${
             activeTab === "posts"
@@ -276,6 +289,11 @@ export function Insights({
           }`}
         >
           Posts
+          {postsAfterFilters.length > 0 && activeTab !== "posts" && (
+            <span className="ml-1.5 px-1.5 py-0.5 bg-white/[0.08] text-white rounded text-xs font-bold">
+              {postsAfterFilters.length}
+            </span>
+          )}
           {activeTab === "posts" && (
             <motion.div
               layoutId="insightsTab"
@@ -284,6 +302,7 @@ export function Insights({
           )}
         </button>
         <button
+          type="button"
           onClick={() => setActiveTab("earnings")}
           className={`px-4 py-2.5 text-sm font-medium transition-colors relative ${
             activeTab === "earnings"
@@ -299,7 +318,7 @@ export function Insights({
             />
           )}
         </button>
-      </div>
+      </nav>
 
       {/* Overview Tab */}
       {activeTab === "overview" && (
@@ -318,11 +337,11 @@ export function Insights({
 
       {/* Posts Tab */}
       {activeTab === "posts" && (
-        <div className="space-y-4">
-          {/* Filters */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-            <span className="text-xs font-medium text-slate-500 uppercase tracking-wider mr-1">Type</span>
-            <div className="flex flex-wrap gap-1.5">
+        <div className="space-y-6">
+          {/* Filters — single row, clear labels */}
+          <section className="flex flex-wrap items-center gap-3 sm:gap-4" aria-label="Filter posts">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-500 sr-only sm:not-sr-only">Type</span>
               {(["all", "contest", "sm_panel", "request"] as const).map((v) => (
                 <button
                   key={v}
@@ -337,21 +356,25 @@ export function Insights({
                 </button>
               ))}
             </div>
-            <span className="text-xs font-medium text-slate-500 uppercase tracking-wider ml-2 sm:ml-4 mr-1">Platform</span>
-            <select
-              value={platformFilter}
-              onChange={(e) => setPlatformFilter(e.target.value)}
-              className="bg-white/[0.05] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-white focus:ring-2 focus:ring-white/20"
-            >
-              <option value="all">All</option>
-              {platformsInPosts.map((pl) => (
-                <option key={pl} value={pl.toLowerCase()}>
-                  {pl}
-                </option>
-              ))}
-            </select>
-            <span className="text-xs font-medium text-slate-500 uppercase tracking-wider ml-2 sm:ml-4 mr-1">Payment</span>
-            <div className="flex flex-wrap gap-1.5">
+            {platformsInPosts.length >= 2 && (
+              <div className="flex items-center gap-2">
+                <label htmlFor="insights-platform" className="text-xs text-slate-500 sr-only sm:not-sr-only">Platform</label>
+                <select
+                  id="insights-platform"
+                  value={platformFilter}
+                  onChange={(e) => setPlatformFilter(e.target.value)}
+                  className="bg-white/[0.05] border border-white/[0.08] rounded-lg pl-2.5 pr-4 py-1.5 text-xs text-white focus:ring-2 focus:ring-[#0ea5e9]/40 focus:border-[#0ea5e9]/40 w-auto min-w-[4rem]"
+                >
+                  <option value="all">All platforms</option>
+                  {platformsInPosts.map((pl) => (
+                    <option key={pl} value={pl.toLowerCase()}>
+                      {pl}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5">
               {(["all", "paid", "unpaid"] as const).map((v) => (
                 <button
                   key={v}
@@ -362,17 +385,23 @@ export function Insights({
                       : "text-slate-500 hover:text-slate-300 bg-white/[0.03]"
                   }`}
                 >
-                  {v === "all" ? "All" : v === "paid" ? "Paid" : "Unpaid"}
+                  {v === "all" ? "Payment: All" : v === "paid" ? "Paid" : "Unpaid"}
                 </button>
               ))}
             </div>
-          </div>
+          </section>
 
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+          <section aria-label="Post performance list">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {postsAfterFilters.length === 0 ? (
-              <div className="col-span-2 md:col-span-3 bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-12 text-center">
-                <Eye className="w-12 h-12 text-slate-600 mx-auto mb-4" />
-                <p className="text-sm text-slate-400">No posts yet</p>
+              <div className="col-span-full bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-8 sm:p-12 text-center">
+                <div className="w-12 h-12 rounded-xl bg-white/[0.03] flex items-center justify-center mx-auto mb-4">
+                  <Eye className="w-6 h-6 text-slate-600" />
+                </div>
+                <h2 className="text-base font-semibold text-white mb-1">No posts in this period</h2>
+                <p className="text-sm text-slate-500 max-w-sm mx-auto">
+                  Change the date range above or adjust filters to see posts.
+                </p>
               </div>
             ) : (
               paginatedPosts.map((post, index) => (
@@ -447,69 +476,70 @@ export function Insights({
 
           {/* Pagination */}
           {postsAfterFilters.length > POSTS_PER_PAGE && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
-              <p className="text-sm text-slate-400">
-                Page {safePage} of {totalPages}
-                <span className="ml-2 text-slate-500">
-                  ({(safePage - 1) * POSTS_PER_PAGE + 1}–
-                  {Math.min(safePage * POSTS_PER_PAGE, postsAfterFilters.length)} of {postsAfterFilters.length} posts)
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 mt-4 border-t border-white/[0.06]">
+              <p className="text-sm text-slate-500">
+                Showing {(safePage - 1) * POSTS_PER_PAGE + 1}–{Math.min(safePage * POSTS_PER_PAGE, postsAfterFilters.length)} of {postsAfterFilters.length}
               </p>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setPostsPage((p) => Math.max(1, p - 1))}
                   disabled={safePage <= 1}
-                  className="px-3 py-1.5 rounded-lg text-sm font-medium bg-white/[0.05] border border-white/[0.08] text-slate-300 hover:bg-white/[0.08] disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-4 py-2 rounded-lg text-sm font-medium bg-white/[0.06] border border-white/[0.08] text-white hover:bg-white/[0.08] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
-                  Previous
+                  Previous page
                 </button>
                 <button
                   type="button"
                   onClick={() => setPostsPage((p) => Math.min(totalPages, p + 1))}
                   disabled={safePage >= totalPages}
-                  className="px-3 py-1.5 rounded-lg text-sm font-medium bg-white/[0.05] border border-white/[0.08] text-slate-300 hover:bg-white/[0.08] disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-4 py-2 rounded-lg text-sm font-medium bg-[#0ea5e9] text-white hover:bg-[#0ea5e9]/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                 >
-                  Next
+                  Next page
                 </button>
               </div>
             </div>
           )}
+          </section>
         </div>
       )}
 
       {/* Earnings Tab */}
       {activeTab === "earnings" && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                <h3 className="text-sm font-semibold text-white">
-                  Unlocked Earnings
-                </h3>
+          <section aria-label="Earnings summary">
+            {(filteredStats.earningsUnlocked + filteredStats.earningsPending) > 0 ? (
+              <div className="mb-6 p-4 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+                <p className="text-xs text-slate-500 mb-1">Total in selected period</p>
+                <p className="text-2xl sm:text-3xl font-bold text-white">
+                  {formatCurrency(filteredStats.earningsUnlocked + filteredStats.earningsPending, currency)}
+                </p>
               </div>
-              <div className="text-4xl font-bold text-emerald-400 mb-2">
-                {formatCurrency(filteredStats.earningsUnlocked, currency)}
+            ) : null}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-5 sm:p-6">
+                <div className="flex items-center gap-2 mb-3">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                  <h2 className="text-sm font-semibold text-white">Unlocked</h2>
+                </div>
+                <div className="text-3xl sm:text-4xl font-bold text-emerald-400 mb-1">
+                  {formatCurrency(filteredStats.earningsUnlocked, currency)}
+                </div>
+                <p className="text-xs text-slate-500">Ready to withdraw in Wallet</p>
               </div>
-              <p className="text-xs text-slate-500">Ready to withdraw</p>
-            </div>
 
-            <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <Clock className="w-5 h-5 text-amber-400" />
-                <h3 className="text-sm font-semibold text-white">
-                  Pending Verification
-                </h3>
+              <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-5 sm:p-6">
+                <div className="flex items-center gap-2 mb-3">
+                  <Clock className="w-5 h-5 text-amber-400 shrink-0" />
+                  <h2 className="text-sm font-semibold text-white">Pending</h2>
+                </div>
+                <div className="text-3xl sm:text-4xl font-bold text-amber-400 mb-1">
+                  {formatCurrency(filteredStats.earningsPending, currency)}
+                </div>
+                <p className="text-xs text-slate-500">After post verification</p>
               </div>
-              <div className="text-4xl font-bold text-amber-400 mb-2">
-                {formatCurrency(filteredStats.earningsPending, currency)}
-              </div>
-              <p className="text-xs text-slate-500">
-                Awaiting post verification
-              </p>
             </div>
-          </div>
+          </section>
         </div>
       )}
     </div>

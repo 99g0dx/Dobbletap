@@ -6,7 +6,6 @@ import {
   Heart,
   Target,
   DollarSign,
-  Clock,
 } from "lucide-react";
 import { motion } from "motion/react";
 import { EngagementChart } from "./EngagementChart";
@@ -52,33 +51,9 @@ export function InsightsOverview({
 }: InsightsOverviewProps) {
   const [showSecondary, setShowSecondary] = useState(false);
 
-  const statCards = [
+  const keyMetrics = [
     {
-      label: "Posts Submitted",
-      value: metrics.postsSubmitted,
-      icon: Send,
-      color: "text-[#0ea5e9]",
-      bgColor: "bg-[#0ea5e9]/10",
-      borderColor: "border-[#0ea5e9]/20",
-    },
-    {
-      label: "Posts Approved",
-      value: metrics.postsApproved,
-      icon: CheckCircle2,
-      color: "text-emerald-400",
-      bgColor: "bg-emerald-500/10",
-      borderColor: "border-emerald-500/20",
-    },
-    {
-      label: "Posts Published",
-      value: metrics.postsPublished,
-      icon: TrendingUp,
-      color: "text-purple-400",
-      bgColor: "bg-purple-500/10",
-      borderColor: "border-purple-500/20",
-    },
-    {
-      label: "Total Views",
+      label: "Total views",
       value: metrics.totalViews.toLocaleString(),
       icon: Eye,
       color: "text-blue-400",
@@ -86,48 +61,73 @@ export function InsightsOverview({
       borderColor: "border-blue-500/20",
     },
     {
-      label: "Total Engagements",
-      value: metrics.totalEngagements.toLocaleString(),
-      icon: Heart,
-      color: "text-pink-400",
-      bgColor: "bg-pink-500/10",
-      borderColor: "border-pink-500/20",
-    },
-    {
-      label: "Avg Views/Post",
-      value: Math.round(metrics.avgViewsPerPost).toLocaleString(),
-      icon: Target,
-      color: "text-indigo-400",
-      bgColor: "bg-indigo-500/10",
-      borderColor: "border-indigo-500/20",
-    },
-    {
-      label: "Engagement Rate",
+      label: "Engagement rate",
       value: `${metrics.engagementRate.toFixed(1)}%`,
       icon: TrendingUp,
       color: "text-amber-400",
       bgColor: "bg-amber-500/10",
       borderColor: "border-amber-500/20",
     },
+    {
+      label: "Unlocked earnings",
+      value: formatCurrency(metrics.earningsUnlocked, currency),
+      icon: DollarSign,
+      color: "text-emerald-400",
+      bgColor: "bg-emerald-500/10",
+      borderColor: "border-emerald-500/20",
+    },
+    {
+      label: "Posts published",
+      value: metrics.postsPublished,
+      icon: CheckCircle2,
+      color: "text-purple-400",
+      bgColor: "bg-purple-500/10",
+      borderColor: "border-purple-500/20",
+    },
+  ];
+
+  const summaryCards = [
+    { label: "Posts submitted", value: metrics.postsSubmitted, icon: Send },
+    { label: "Posts approved", value: metrics.postsApproved, icon: CheckCircle2 },
+    { label: "Total engagements", value: metrics.totalEngagements.toLocaleString(), icon: Heart },
+    { label: "Avg views/post", value: Math.round(metrics.avgViewsPerPost).toLocaleString(), icon: Target },
   ];
 
   return (
     <div className="space-y-8">
-      <p className="text-xs text-slate-500">
-        Tactical metrics only. For performance comparison and reporting, use
-        DTTracker.
-      </p>
-      {/* Engagement Chart - MOVED TO TOP */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0 }}
-      >
-        <h3 className="text-base font-semibold text-white mb-4">
-          Performance Trends
-        </h3>
+      {/* Key metrics first — critical at a glance */}
+      <section aria-label="Key metrics">
+        <h2 className="text-sm font-medium text-slate-500 mb-3">At a glance</h2>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          {keyMetrics.map((stat, index) => {
+            const Icon = stat.icon;
+            return (
+              <motion.div
+                key={stat.label}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: index * 0.05 }}
+                className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4"
+              >
+                <div className={`w-8 h-8 rounded-lg ${stat.bgColor} border ${stat.borderColor} flex items-center justify-center mb-2`}>
+                  <Icon className={`w-4 h-4 ${stat.color}`} />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-white truncate">{stat.value}</div>
+                <div className="text-xs text-slate-500 mt-0.5">{stat.label}</div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Chart — clear purpose */}
+      <section aria-label="Performance over time">
+        <h2 className="text-base font-semibold text-white mb-1">Performance over time</h2>
+        <p className="text-xs text-slate-500 mb-4">Views and engagement by date</p>
         {engagementData.length === 0 ? (
-          <p className="text-sm text-slate-500">No engagement data yet.</p>
+          <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-8 text-center">
+            <p className="text-sm text-slate-500">No engagement data for this period yet.</p>
+          </div>
         ) : (
           <EngagementChart
             data={engagementData}
@@ -135,99 +135,66 @@ export function InsightsOverview({
             defaultRange={defaultRange}
           />
         )}
-      </motion.div>
+      </section>
 
-      {/* Summary Tiles */}
-      <div>
-        <h3 className="text-base font-semibold text-white mb-4">
-          Performance Summary
-        </h3>
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {statCards.map((stat, index) => {
+      {/* Full summary — expand context */}
+      <section aria-label="Full summary">
+        <h2 className="text-sm font-medium text-slate-500 mb-3">All metrics</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {summaryCards.map((stat, index) => {
             const Icon = stat.icon;
             return (
               <motion.div
                 key={stat.label}
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.1 + index * 0.05 }}
-                className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4 hover:border-white/[0.12] transition-all"
+                transition={{ delay: 0.2 + index * 0.03 }}
+                className="bg-white/[0.03] border border-white/[0.06] rounded-lg p-3"
               >
-                <div
-                  className={`w-8 h-8 rounded-lg ${stat.bgColor} border ${stat.borderColor} flex items-center justify-center mb-3`}
-                >
-                  <Icon className={`w-4 h-4 ${stat.color}`} />
-                </div>
-                <div className="text-2xl font-bold text-white mb-1">
-                  {stat.value}
-                </div>
-                <div className="text-xs text-slate-400">{stat.label}</div>
+                <Icon className="w-4 h-4 text-slate-500 mb-1.5" />
+                <div className="text-lg font-semibold text-white">{stat.value}</div>
+                <div className="text-[11px] text-slate-500">{stat.label}</div>
               </motion.div>
             );
           })}
         </div>
-      </div>
+      </section>
 
-      {/* Secondary Insights (Collapsible) */}
+      {/* Secondary insights — optional, collapsible */}
       {secondaryInsights && (
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.5 }}
-        >
+        <section aria-label="Additional insights">
           <button
+            type="button"
             onClick={() => setShowSecondary(!showSecondary)}
-            className="w-full text-left mb-4 text-sm text-slate-400 hover:text-white transition-colors flex items-center gap-2"
+            className="w-full text-left flex items-center gap-2 py-2 text-sm text-slate-500 hover:text-slate-300 transition-colors"
           >
-            <span>{showSecondary ? "▼" : "▶"}</span>
-            <span className="font-medium">Additional Insights</span>
+            <span className="text-slate-400" aria-hidden>{showSecondary ? "▼" : "▶"}</span>
+            <span className="font-medium">More insights</span>
           </button>
-
           {showSecondary && (
             <motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              className="grid grid-cols-1 md:grid-cols-3 gap-4"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2"
             >
-              <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
-                <div className="text-xs text-slate-500 mb-2">
-                  Campaign Completion Rate
-                </div>
-                <div className="text-3xl font-bold text-white mb-1">
-                  {secondaryInsights.completionRate.toFixed(0)}%
-                </div>
-                <div className="text-xs text-slate-400">
-                  Of accepted campaigns
-                </div>
+              <div className="bg-white/[0.03] border border-white/[0.06] rounded-lg p-4">
+                <p className="text-xs text-slate-500 mb-1">Completion rate</p>
+                <p className="text-2xl font-bold text-white">{secondaryInsights.completionRate.toFixed(0)}%</p>
+                <p className="text-[11px] text-slate-500">Of accepted campaigns</p>
               </div>
-
-              <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
-                <div className="text-xs text-slate-500 mb-2">
-                  Avg Time to Post
-                </div>
-                <div className="text-3xl font-bold text-white mb-1">
-                  {secondaryInsights.avgTimeToPost}d
-                </div>
-                <div className="text-xs text-slate-400">
-                  From approval to publish
-                </div>
+              <div className="bg-white/[0.03] border border-white/[0.06] rounded-lg p-4">
+                <p className="text-xs text-slate-500 mb-1">Avg time to post</p>
+                <p className="text-2xl font-bold text-white">{secondaryInsights.avgTimeToPost}d</p>
+                <p className="text-[11px] text-slate-500">Approval to publish</p>
               </div>
-
-              <div className="bg-white/[0.03] border border-white/[0.06] rounded-xl p-4">
-                <div className="text-xs text-slate-500 mb-2">
-                  Verification Success Rate
-                </div>
-                <div className="text-3xl font-bold text-white mb-1">
-                  {secondaryInsights.verificationSuccessRate.toFixed(0)}%
-                </div>
-                <div className="text-xs text-slate-400">
-                  Posts verified on first try
-                </div>
+              <div className="bg-white/[0.03] border border-white/[0.06] rounded-lg p-4">
+                <p className="text-xs text-slate-500 mb-1">Verification success</p>
+                <p className="text-2xl font-bold text-white">{secondaryInsights.verificationSuccessRate.toFixed(0)}%</p>
+                <p className="text-[11px] text-slate-500">Verified first try</p>
               </div>
             </motion.div>
           )}
-        </motion.div>
+        </section>
       )}
     </div>
   );

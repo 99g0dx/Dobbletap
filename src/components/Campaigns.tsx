@@ -1,5 +1,4 @@
 import {
-  DollarSign,
   Clock,
   ArrowUpRight,
   ChevronRight,
@@ -9,6 +8,7 @@ import {
   Trophy,
   MessageCircle,
   Send,
+  CheckCircle2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import type { Campaign, CampaignType } from "../app-types";
@@ -351,7 +351,7 @@ export function Campaigns({
           <div className="grid grid-cols-2 sm:flex sm:items-center gap-4 sm:gap-8 w-full sm:w-auto">
             <div>
               <div className="text-xs text-slate-500 mb-1">Available</div>
-              <div className="text-xl sm:text-2xl font-bold text-white">
+              <div className="text-2xl sm:text-3xl font-bold text-white">
                 {formatCurrency(walletBalance.available, currency)}
               </div>
             </div>
@@ -374,7 +374,7 @@ export function Campaigns({
               onClick={onWithdraw}
               className="flex-1 sm:flex-none px-4 py-2 sm:py-2.5 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors"
             >
-              Withdraw
+              Withdraw Earnings
             </button>
             <button
               onClick={onNavigateToWallet}
@@ -482,7 +482,12 @@ export function Campaigns({
                 : "text-slate-400 hover:text-slate-300"
             }`}
           >
-            Active {active.length > 0 && `(${active.length})`}
+            Active{" "}
+            {active.length > 0 && (
+              <span className="ml-1 sm:ml-1.5 px-1.5 py-0.5 bg-white/[0.08] text-white rounded text-xs font-bold">
+                {active.length}
+              </span>
+            )}
             {activeTab === "active" && (
               <motion.div
                 layoutId="activeTab"
@@ -520,7 +525,12 @@ export function Campaigns({
                 : "text-slate-400 hover:text-slate-300"
             }`}
           >
-            Completed {completed.length > 0 && `(${completed.length})`}
+            Completed{" "}
+            {completed.length > 0 && (
+              <span className="ml-1 sm:ml-1.5 px-1.5 py-0.5 bg-white/[0.08] text-white rounded text-xs font-bold">
+                {completed.length}
+              </span>
+            )}
             {activeTab === "completed" && (
               <motion.div
                 layoutId="activeTab"
@@ -540,20 +550,24 @@ export function Campaigns({
               exit={{ opacity: 0 }}
               className="py-12 sm:py-20 text-center"
             >
-              <div className="w-12 h-12 rounded-xl bg-white/[0.03] flex items-center justify-center mx-auto mb-4">
-                <Briefcase className="w-6 h-6 text-slate-600" />
+              <div className={`w-12 h-12 rounded-xl flex items-center justify-center mx-auto mb-4 ${activeTab === "needsAction" ? "bg-emerald-500/10" : "bg-white/[0.03]"}`}>
+                {activeTab === "needsAction"
+                  ? <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                  : <Briefcase className="w-6 h-6 text-slate-600" />
+                }
               </div>
-              <h3 className="text-sm sm:text-base font-medium text-white mb-1">
-                No campaigns here
+              <h3 className={`text-sm sm:text-base font-medium mb-1 ${activeTab === "needsAction" ? "text-emerald-400" : "text-white"}`}>
+                {activeTab === "needsAction" ? "You're all caught up!" : "Nothing here yet"}
               </h3>
               <p className="text-xs sm:text-sm text-slate-500 mb-4">
                 {activeTab === "offers" &&
-                  "No offers yet — they'll appear here when a brand sends you one."}
+                  "No offers yet — brands will send opportunities here when you're a match."}
                 {activeTab === "active" &&
-                  "Accepted campaigns will show up here."}
-                {activeTab === "needsAction" && "All caught up!"}
+                  "Accepted campaigns appear here once you respond to an offer."}
+                {activeTab === "needsAction" &&
+                  "No pending actions — check back after submitting your next post."}
                 {activeTab === "completed" &&
-                  "Completed campaigns will be listed here."}
+                  "Finished campaigns will be logged here for your records."}
               </p>
               {activeTab === "offers" && onSeedDemo && (
                 <>

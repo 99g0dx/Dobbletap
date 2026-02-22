@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useRef } from "react";
 import {
   Camera,
   Copy,
@@ -12,13 +12,25 @@ import {
   Lock,
   Eye,
   EyeOff,
+  Trash2,
 } from "lucide-react";
 import { supabase } from "../utils/supabase/client";
 import { motion } from "motion/react";
 import { BankSelector } from "./BankSelector";
 import { formatCurrency, Currency } from "../utils/currency";
-import { NICHES, AUDIENCE_REGIONS, GENDERS } from "./CreatorProfile/constants";
-import type { CreatorProfileRow } from "./CreatorProfile/types";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "./ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 
 interface ProfileData {
   fullName: string;
@@ -57,8 +69,13 @@ interface ProfileAccountSectionsProps {
   editMode: boolean;
   setEditMode: (v: boolean) => void;
   onSave: () => void | Promise<void>;
-  onPhotoUpload: () => void;
   initials: string;
+  /** Profile avatar URL (stored in creator_profiles; edit in Account tab) */
+  avatarUrl?: string | null;
+  /** Upload new avatar; when provided, shows change-photo control */
+  onAvatarChange?: (file: File) => void | Promise<void>;
+  /** Remove avatar (revert to default); when provided, modal shows remove option */
+  onAvatarRemove?: () => void | Promise<void>;
   referralData: {
     referralCode: string;
     totalEarnings: number;
@@ -80,16 +97,6 @@ interface ProfileAccountSectionsProps {
   banks: { name: string; code: string }[];
   banksLoading: boolean;
   currency: Currency;
-  creatorProfile?: CreatorProfileRow | null;
-  userId?: string;
-  creatorId?: string;
-  onSaveCreatorProfile?: (data: {
-    display_name: string;
-    location: string;
-    niches: string[];
-    audience_region: string;
-    gender: string;
-  }) => void | Promise<void>;
   /** From Supabase auth user.email_confirmed_at */
   emailVerified?: boolean;
   onResendVerificationEmail?: () => void | Promise<void>;
@@ -107,8 +114,10 @@ export function ProfileAccountSections({
   editMode,
   setEditMode,
   onSave,
-  onPhotoUpload,
   initials,
+  avatarUrl,
+  onAvatarChange,
+  onAvatarRemove,
   referralData,
   copied,
   onCopyCode,
@@ -119,66 +128,24 @@ export function ProfileAccountSections({
   banks,
   banksLoading,
   currency,
-  creatorProfile = null,
-  userId = "",
-  creatorId = "",
-  onSaveCreatorProfile,
   emailVerified,
   onResendVerificationEmail,
 }: ProfileAccountSectionsProps) {
   const baseUrl = typeof window !== "undefined" ? window.location.origin : "";
   const referralLink = `${baseUrl}/join/${referralData.referralCode || ""}`;
   const [resendLoading, setResendLoading] = useState(false);
-
-  const [location, setLocation] = useState(creatorProfile?.location ?? "");
-  const [niches, setNiches] = useState<string[]>(creatorProfile?.niches ?? []);
-  const [customNiche, setCustomNiche] = useState("");
-  const [audienceRegion, setAudienceRegion] = useState(
-    creatorProfile?.audience_region ?? "Nigeria",
-  );
-  const [gender, setGender] = useState(creatorProfile?.gender ?? "");
-
-  useEffect(() => {
-    if (!creatorProfile) return;
-    setLocation(creatorProfile.location ?? "");
-    setNiches(creatorProfile.niches ?? []);
-    setAudienceRegion(creatorProfile.audience_region ?? "Nigeria");
-    setGender(creatorProfile.gender ?? "");
-  }, [
-    creatorProfile?.id,
-    creatorProfile?.updated_at,
-    creatorProfile?.location,
-    creatorProfile?.niches,
-    creatorProfile?.audience_region,
-    creatorProfile?.gender,
-  ]);
-
-  const creatorValid = location.trim().length > 0 && niches.length >= 1;
-  const addNiche = (n: string) => {
-    const v = n.trim();
-    if (!v || niches.includes(v)) return;
-    setNiches((prev) => [...prev, v]);
-  };
-  const removeNiche = (n: string) =>
-    setNiches((prev) => prev.filter((x) => x !== n));
-  const addCustomNiche = () => {
-    const v = customNiche.trim();
-    if (!v || niches.includes(v)) return;
-    setNiches((prev) => [...prev, v]);
-    setCustomNiche("");
-  };
+  const [saving, setSaving] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [avatarRemoving, setAvatarRemoving] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
 
   const handleSave = async () => {
-    await onSave();
-    if (onSaveCreatorProfile) {
-      const effectiveDisplayName = (draftProfile.brandName && draftProfile.brandName.trim()) || draftProfile.fullName || "";
-      await onSaveCreatorProfile({
-        display_name: effectiveDisplayName,
-        location: location.trim(),
-        niches,
-        audience_region: audienceRegion,
-        gender: gender || "",
-      });
+    setSaving(true);
+    try {
+      await onSave();
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -199,7 +166,7 @@ export function ProfileAccountSections({
               onClick={() => setEditMode(true)}
               className="px-3 py-1.5 text-sm font-medium bg-white text-black rounded-lg hover:bg-white/90 transition-colors"
             >
-              Edit
+              Edit profile
             </button>
           ) : (
             <div className="flex items-center gap-2">
@@ -211,27 +178,138 @@ export function ProfileAccountSections({
               </button>
               <button
                 onClick={() => void handleSave()}
-                disabled={!creatorValid}
+                disabled={saving}
                 className="px-3 py-1.5 bg-white text-black rounded-lg text-sm font-medium hover:bg-white/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
-                Save
+                {saving ? "Saving…" : "Save changes"}
               </button>
             </div>
           )}
         </div>
-        <div className="flex items-start gap-6">
-          <div className="relative group">
-            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#0ea5e9] to-purple-500 flex items-center justify-center text-white text-2xl font-bold">
-              {initials}
+        <div className="flex flex-col sm:flex-row sm:items-start gap-4 sm:gap-6">
+          <div className="flex flex-row items-center gap-3 sm:flex-col sm:items-start sm:gap-0 flex-shrink-0">
+            <div className="relative group">
+              {(onAvatarChange != null || onAvatarRemove != null) ? (
+                <button
+                  type="button"
+                  onClick={() => setAvatarModalOpen(true)}
+                  disabled={avatarUploading}
+                  className="block w-14 h-14 sm:w-20 sm:h-20 rounded-full overflow-hidden border border-white/[0.08] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0ea5e9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D0D0D]"
+                  title="View profile photo"
+                >
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt="Profile"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full rounded-full bg-gradient-to-br from-[#0ea5e9] to-purple-500 flex items-center justify-center text-white text-xl sm:text-2xl font-bold">
+                      {initials}
+                    </div>
+                  )}
+                  {avatarUploading && (
+                    <div className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center">
+                      <span className="text-xs text-white">…</span>
+                    </div>
+                  )}
+                </button>
+              ) : (
+                <>
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt="Profile"
+                      className="w-14 h-14 sm:w-20 sm:h-20 rounded-full object-cover border border-white/[0.08]"
+                    />
+                  ) : (
+                    <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-gradient-to-br from-[#0ea5e9] to-purple-500 flex items-center justify-center text-white text-xl sm:text-2xl font-bold">
+                      {initials}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
-            <button
-              onClick={onPhotoUpload}
-              className="absolute bottom-0 right-0 w-7 h-7 bg-white text-black rounded-full flex items-center justify-center hover:bg-white/90 transition-colors"
-            >
-              <Camera className="w-4 h-4" />
-            </button>
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file || !onAvatarChange) return;
+                setAvatarUploading(true);
+                try {
+                  await onAvatarChange(file);
+                  setAvatarModalOpen(false);
+                } finally {
+                  setAvatarUploading(false);
+                  e.target.value = "";
+                }
+              }}
+            />
+            <p className="text-[11px] text-slate-500 sm:mt-1.5 sm:text-center min-w-0">
+              {(onAvatarChange != null || onAvatarRemove != null) ? "Tap to view or change" : "Profile photo"}
+            </p>
           </div>
-          <div className="flex-1 space-y-4">
+
+          {(onAvatarChange != null || onAvatarRemove != null) && (
+            <Dialog open={avatarModalOpen} onOpenChange={setAvatarModalOpen}>
+              <DialogContent className="bg-[#0D0D0D] border-white/[0.08] text-white max-w-sm p-4 gap-4 [&_button]:text-slate-300 [&_button:hover]:text-white">
+                <DialogHeader className="pb-0">
+                  <DialogTitle className="text-white text-base font-semibold">Profile photo</DialogTitle>
+                </DialogHeader>
+                <div className="flex justify-center py-1">
+                  <div className="w-full max-w-[280px] aspect-square rounded-lg overflow-hidden border-2 border-white/[0.12] shadow-xl bg-white/[0.03]">
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt="Profile"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-gradient-to-br from-[#0ea5e9] to-purple-500 flex items-center justify-center text-white text-5xl font-bold">
+                        {initials}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <DialogFooter className="flex flex-row flex-wrap gap-2 pt-2 sm:justify-end">
+                  {onAvatarChange && (
+                    <button
+                      type="button"
+                      onClick={() => avatarInputRef.current?.click()}
+                      disabled={avatarUploading}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0ea5e9] text-white text-sm font-medium hover:bg-[#0ea5e9]/90 disabled:opacity-50 transition-colors"
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      {avatarUrl ? "Change photo" : "Upload photo"}
+                    </button>
+                  )}
+                  {onAvatarRemove && avatarUrl && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setAvatarRemoving(true);
+                        try {
+                          await onAvatarRemove();
+                          setAvatarModalOpen(false);
+                        } finally {
+                          setAvatarRemoving(false);
+                        }
+                      }}
+                      disabled={avatarRemoving}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-red-500/20 text-red-300 border border-red-500/30 text-sm font-medium hover:bg-red-500/30 hover:text-red-200 disabled:opacity-50 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {avatarRemoving ? "Removing…" : "Remove photo"}
+                    </button>
+                  )}
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          )}
+          <div className="flex-1 min-w-0 w-full space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className={baseLabel}>Full name</label>
@@ -317,127 +395,10 @@ export function ProfileAccountSections({
                   }
                   disabled={!editMode}
                   className={baseInput}
+                  placeholder="Optional"
                 />
               </div>
             </div>
-            <>
-                <div>
-                  <label className={baseLabel}>
-                    Location — City, Country (required)
-                  </label>
-                  <input
-                    type="text"
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    disabled={!editMode}
-                    placeholder="e.g. Lagos, Nigeria"
-                    className={baseInput}
-                  />
-                </div>
-                <div>
-                  <label className={baseLabel}>
-                    Primary niches (required) — select at least one
-                  </label>
-                  <div className="flex flex-wrap gap-2 mb-2">
-                    {(NICHES as readonly string[]).map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={() =>
-                          editMode
-                            ? niches.includes(n)
-                              ? removeNiche(n)
-                              : addNiche(n)
-                            : undefined
-                        }
-                        disabled={!editMode}
-                        className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
-                          niches.includes(n)
-                            ? "bg-[#0ea5e9]/20 text-[#0ea5e9] border-[#0ea5e9]/40"
-                            : "bg-white/[0.03] text-slate-400 border-white/[0.06] hover:border-white/[0.12]"
-                        } ${!editMode ? "cursor-default" : ""}`}
-                      >
-                        {n}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap gap-2 mb-2">
-                    {niches
-                      .filter((n) => !(NICHES as readonly string[]).includes(n))
-                      .map((n) => (
-                        <span
-                          key={n}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 text-sm"
-                        >
-                          {n}
-                          {editMode && (
-                            <button
-                              type="button"
-                              onClick={() => removeNiche(n)}
-                              className="hover:opacity-80"
-                              aria-label={`Remove ${n}`}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </span>
-                      ))}
-                  </div>
-                  {editMode && (
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={customNiche}
-                        onChange={(e) => setCustomNiche(e.target.value)}
-                        onKeyDown={(e) =>
-                          e.key === "Enter" &&
-                          (e.preventDefault(), addCustomNiche())
-                        }
-                        placeholder="Custom niche"
-                        className={`${baseInput} max-w-[200px]`}
-                      />
-                      <button
-                        type="button"
-                        onClick={addCustomNiche}
-                        className="px-3 py-2 rounded-lg bg-white/[0.06] text-slate-400 text-sm hover:bg-white/[0.1] hover:text-white transition-colors"
-                      >
-                        Add
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label className={baseLabel}>Audience region</label>
-                  <select
-                    value={audienceRegion}
-                    onChange={(e) => setAudienceRegion(e.target.value)}
-                    disabled={!editMode}
-                    className={baseInput}
-                  >
-                    {AUDIENCE_REGIONS.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={baseLabel}>Gender</label>
-                  <select
-                    value={gender}
-                    onChange={(e) => setGender(e.target.value)}
-                    disabled={!editMode}
-                    className={baseInput}
-                  >
-                    <option value="">—</option>
-                    {GENDERS.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </>
           </div>
         </div>
       </motion.div>
@@ -509,21 +470,9 @@ export function ProfileAccountSections({
               />
             </div>
           </div>
-          <div className="pt-4 border-t border-white/[0.06]">
-            <p className="text-xs text-slate-500 mb-3">
-              Withdrawals will be sent to this bank account
-            </p>
-            <button
-              onClick={() => {
-                if (!isAuthenticated) return onRequestAuth("save bank details");
-                if (!editMode) return setEditMode(true);
-                void onSave();
-              }}
-              className="px-4 py-2 bg-white text-black border border-white rounded-lg text-sm font-medium hover:bg-white/90 transition-colors"
-            >
-              {editMode ? "Save Bank Details" : "Edit Bank Details"}
-            </button>
-          </div>
+          <p className="text-xs text-slate-500 mt-4 pt-4 border-t border-white/[0.06]">
+            Withdrawals will be sent to this account. Edit above and use <strong className="text-slate-400">Save changes</strong> at the top to update.
+          </p>
         </div>
       </motion.div>
 
@@ -533,94 +482,85 @@ export function ProfileAccountSections({
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.2 }}
-        className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
+        className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4 sm:p-6"
       >
-        <div className="flex items-center gap-2 mb-4">
-          <Users className="w-4 h-4 text-slate-400" />
+        <div className="flex items-center gap-2 mb-2 sm:mb-4">
+          <Users className="w-4 h-4 text-slate-400 shrink-0" />
           <h2 className="text-base font-semibold text-white">
             Referral Program
           </h2>
         </div>
-        <p className="text-sm text-slate-500 mb-5">
-          Share your link or code. You earn 2% of every payment referrals
-          receive for 6 months.
+        <p className="text-xs sm:text-sm text-slate-500 mb-3 sm:mb-4">
+          Share your link or code. You earn 2% of referrals’ payments for 6 months.
         </p>
-        <div className="space-y-4 mb-6">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-            <div className="flex-1 min-w-0">
-              <div className="text-xs text-slate-500 mb-1.5">
-                Your referral code
-              </div>
-              <div className="font-mono text-lg font-bold text-white tracking-wider truncate bg-white/[0.04] rounded-lg px-4 py-3 border border-white/[0.06]">
-                {referralData.referralCode || "—"}
+        <div className="space-y-3 sm:space-y-4 mb-4 sm:mb-6">
+          <div className="flex flex-col gap-3">
+            <div className="min-w-0">
+              <label className="text-xs text-slate-500 mb-1.5 block">Your referral link</label>
+              <div className="font-mono text-xs sm:text-sm text-white truncate bg-white/[0.04] rounded-lg px-3 sm:px-4 py-2.5 sm:py-3 border border-white/[0.06]" title={referralLink}>
+                {referralLink || "—"}
               </div>
             </div>
-            <div className="flex flex-wrap gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onCopyCode}
-                className="px-4 py-2.5 bg-white text-black rounded-lg text-sm font-medium hover:bg-white/90 transition-colors flex items-center justify-center gap-2"
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors"
+                >
+                  <Share2 className="w-4 h-4 shrink-0" />
+                  Share
+                  {copied ? (
+                    <span className="text-xs font-medium opacity-80">· Copied!</span>
+                  ) : null}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="w-56 bg-[#0D0D0D] border-white/[0.08] text-white"
               >
-                {copied === "code" ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" /> Copied!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4" /> Copy code
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={onCopyLink}
-                className="px-4 py-2.5 bg-white/[0.05] border border-white/[0.06] rounded-lg text-sm font-medium text-white hover:bg-white/[0.08] transition-colors flex items-center justify-center gap-2"
-              >
-                {copied === "link" ? (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" /> Copied!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-4 h-4" /> Copy link
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={onShareReferral}
-                className="px-4 py-2.5 bg-white/[0.05] border border-white/[0.06] rounded-lg text-sm font-medium text-white hover:bg-white/[0.08] transition-colors flex items-center justify-center gap-2"
-              >
-                <Share2 className="w-4 h-4" /> Share
-              </button>
-            </div>
-          </div>
-          <div className="text-xs text-slate-500 truncate" title={referralLink}>
-            {referralLink || "—"}
+                <DropdownMenuItem
+                  onClick={() => onCopyLink()}
+                  className="focus:bg-white/[0.08] focus:text-white cursor-pointer"
+                >
+                  <Copy className="w-4 h-4 shrink-0" />
+                  Copy link
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => onCopyCode()}
+                  className="focus:bg-white/[0.08] focus:text-white cursor-pointer"
+                >
+                  <Copy className="w-4 h-4 shrink-0" />
+                  Copy code
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => onShareReferral()}
+                  className="focus:bg-white/[0.08] focus:text-white cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4 shrink-0" />
+                  Share via…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-4 mb-6">
-          <div className="bg-white/[0.03] rounded-lg p-4">
-            <div className="text-xs text-slate-500 mb-1">
-              Earnings from referrals
-            </div>
-            <div className="text-xl font-bold text-purple-400">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 mb-4 sm:mb-6">
+          <div className="bg-white/[0.03] rounded-lg p-3 sm:p-4 min-w-0">
+            <div className="text-xs text-slate-500 mb-0.5 sm:mb-1">Referral earnings</div>
+            <div className="text-lg sm:text-xl font-bold text-purple-400 truncate">
               {formatCurrency(referralData.totalEarnings, currency)}
             </div>
           </div>
-          <div className="bg-white/[0.03] rounded-lg p-4">
-            <div className="text-xs text-slate-500 mb-1">Referral count</div>
-            <div className="text-xl font-bold text-white">
+          <div className="bg-white/[0.03] rounded-lg p-3 sm:p-4 min-w-0">
+            <div className="text-xs text-slate-500 mb-0.5 sm:mb-1">People referred</div>
+            <div className="text-lg sm:text-xl font-bold text-white">
               {referralData.totalReferred}
             </div>
           </div>
         </div>
-        <div className="pt-4 border-t border-white/[0.06]">
-          <div className="text-sm font-medium text-white mb-3">
-            Referral history
-          </div>
+        <div className="pt-3 sm:pt-4 border-t border-white/[0.06]">
+          <h3 className="text-sm font-medium text-white mb-2 sm:mb-3">Referral history</h3>
           {referralData.referrals.length === 0 ? (
-            <div className="py-6 text-center rounded-lg bg-white/[0.02] border border-white/[0.04]">
+            <div className="py-4 sm:py-6 text-center rounded-lg bg-white/[0.02] border border-white/[0.04]">
               <p className="text-sm text-slate-500 mb-1">No referrals yet</p>
               <p className="text-xs text-slate-600">
                 Share your link or code to get started.
@@ -631,20 +571,20 @@ export function ProfileAccountSections({
               {referralData.referrals.map((r) => (
                 <div
                   key={r.id}
-                  className="flex items-center justify-between py-2.5 px-3 bg-white/[0.02] rounded-lg hover:bg-white/[0.04] transition-colors"
+                  className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 py-2.5 px-3 bg-white/[0.02] rounded-lg hover:bg-white/[0.04] transition-colors min-w-0"
                 >
-                  <div>
-                    <div className="text-sm font-medium text-white">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-white truncate">
                       {r.name}
                     </div>
                     <div className="text-xs text-slate-500">
                       Joined {r.joinedDate}{" "}
                       {r.status === "active" && (
-                        <span className="ml-2 text-emerald-500">Active</span>
+                        <span className="ml-1 sm:ml-2 text-emerald-500">Active</span>
                       )}
                     </div>
                   </div>
-                  <div className="text-sm font-semibold text-purple-400">
+                  <div className="text-sm font-semibold text-purple-400 shrink-0">
                     +{formatCurrency(r.earnings, currency)}
                   </div>
                 </div>
@@ -660,9 +600,12 @@ export function ProfileAccountSections({
         transition={{ delay: 0.3 }}
         className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
       >
-        <div className="flex items-center gap-2 mb-4">
-          <Bell className="w-4 h-4 text-slate-400" />
-          <h2 className="text-base font-semibold text-white">Notifications</h2>
+        <div className="flex items-center justify-between gap-2 mb-4">
+          <div className="flex items-center gap-2">
+            <Bell className="w-4 h-4 text-slate-400" />
+            <h2 className="text-base font-semibold text-white">Notifications</h2>
+          </div>
+          <span className="text-xs text-slate-500 bg-white/[0.04] px-2 py-1 rounded">Coming soon</span>
         </div>
         <div className="space-y-3">
           <div className="flex items-center justify-between py-2">

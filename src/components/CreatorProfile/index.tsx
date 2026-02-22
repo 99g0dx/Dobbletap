@@ -1,8 +1,19 @@
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { motion } from "motion/react";
-import { CheckCircle2, Circle, Send, Target, Camera } from "lucide-react";
+import { Send, User, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "../../utils/supabase/client";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
+import { DetailsTab } from "./DetailsTab";
 import { SocialTab } from "./SocialTab";
 import { PackagesTab } from "./PackagesTab";
 import type {
@@ -12,8 +23,6 @@ import type {
   CreatorPackageRow,
   FollowerRangeByPlatform,
 } from "./types";
-
-const AVATAR_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 
 function buildFollowerRangeByPlatform(
   social: { platform: string; follower_range: string }[],
@@ -34,15 +43,16 @@ export function CreatorProfile({
   initialSocial,
   initialPackages,
   currency,
+  onSaveCreatorProfile,
+  accountDisplayName,
 }: CreatorProfileProps) {
-  const [tab, setTab] = useState<CreatorProfileTab>("social");
+  const [tab, setTab] = useState<CreatorProfileTab>("details");
   const [profile, setProfile] = useState(initialProfile);
   const [social, setSocial] = useState(initialSocial);
   const [packages, setPackages] = useState(initialPackages);
   const [publishing, setPublishing] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [avatarUploading, setAvatarUploading] = useState(false);
-  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [unpublishConfirmOpen, setUnpublishConfirmOpen] = useState(false);
 
   const followerRangeByPlatform = useMemo(
     () => buildFollowerRangeByPlatform(social),
@@ -123,7 +133,8 @@ export function CreatorProfile({
   const handlePackagesSave = () => refetchPackages();
 
   const handlePublish = async () => {
-    if (!complete || !profile?.id) return;
+    if (!profile?.id) return;
+    if (!isLive && !complete) return; // require complete only when publishing
     setPublishing(true);
     try {
       const newStatus = isLive ? "draft" : "live";
@@ -140,163 +151,128 @@ export function CreatorProfile({
     }
   };
 
-  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (file.size > AVATAR_MAX_BYTES) {
-      toast.error("Image must be under 5 MB");
-      e.target.value = "";
-      return;
-    }
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please select an image file");
-      e.target.value = "";
-      return;
-    }
-    setAvatarUploading(true);
-    try {
-      const ext = file.name.split(".").pop() ?? "jpg";
-      const path = `${creatorId}/avatar.${ext}`;
-      const { error: uploadError } = await supabase.storage
-        .from("creator-avatars")
-        .upload(path, file, { upsert: true, contentType: file.type });
-      if (uploadError) throw uploadError;
-
-      const { data: urlData } = supabase.storage
-        .from("creator-avatars")
-        .getPublicUrl(path);
-      const publicUrl = `${urlData.publicUrl}?t=${Date.now()}`;
-
-      const { error: updateError } = await supabase
-        .from("creator_profiles")
-        .update({ avatar_url: publicUrl, updated_at: new Date().toISOString() })
-        .eq("user_id", creatorId);
-      if (updateError) throw updateError;
-
-      setProfile((p) => (p ? { ...p, avatar_url: publicUrl } : null));
-      toast.success("Profile picture updated");
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Upload failed";
-      toast.error(msg);
-    } finally {
-      setAvatarUploading(false);
-      e.target.value = "";
-    }
-  };
-
   const tabs: { id: CreatorProfileTab; label: string }[] = [
+    { id: "details", label: "Details" },
     { id: "social", label: "Social Media" },
     { id: "packages", label: "Packages" },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Completion indicator */}
+      {/* Completion indicator — compact: avatar, progress, one CTA */}
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6"
+        className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-4 sm:p-5"
       >
-        <div className="flex items-start gap-4 mb-4">
+        <div className="flex flex-row items-center gap-3 sm:gap-4">
           {/* Avatar */}
-          <div className="relative flex-shrink-0">
-            <button
-              type="button"
-              onClick={() => avatarInputRef.current?.click()}
-              disabled={avatarUploading}
-              className="w-16 h-16 rounded-full overflow-hidden bg-white/[0.06] border border-white/[0.08] flex items-center justify-center group relative"
-              title="Change profile picture"
-            >
-              {avatarUrl ? (
-                <img
-                  src={avatarUrl}
-                  alt="Profile"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <Camera className="w-5 h-5 text-slate-500 group-hover:text-slate-300 transition-colors" />
-              )}
-              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-full">
-                {avatarUploading
-                  ? <span className="text-[10px] text-white">…</span>
-                  : <Camera className="w-4 h-4 text-white" />
-                }
+          <div className="flex-shrink-0">
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt="Profile"
+                className="w-11 h-11 sm:w-12 sm:h-12 rounded-full object-cover border border-white/[0.08]"
+              />
+            ) : (
+              <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-white/[0.06] border border-white/[0.08] flex items-center justify-center">
+                <User className="w-5 h-5 text-slate-500" />
               </div>
-            </button>
-            <input
-              ref={avatarInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleAvatarChange}
-            />
-            <span className="absolute -bottom-4 left-1/2 -translate-x-1/2 text-[10px] text-slate-500 whitespace-nowrap">
-              Max 5 MB
-            </span>
+            )}
           </div>
 
-          <div className="flex-1 pt-1">
-            <div className="flex items-center gap-2 mb-3">
-              <Target className="w-4 h-4 text-slate-400" />
-              <h2 className="text-base font-semibold text-white">Profile completion</h2>
-            </div>
-            <div className="flex flex-wrap items-center gap-4 mb-4">
-              {[
-                { done: detailsValid, label: "Details" },
-                { done: socialValid, label: "1+ social" },
-                { done: packagesValid, label: "1+ package" },
-              ].map(({ done, label }) => (
-                <div key={label} className="flex items-center gap-1.5">
-                  {done ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  ) : (
-                    <Circle className="w-4 h-4 text-slate-500" />
-                  )}
-                  <span className={`text-xs ${done ? "text-emerald-400" : "text-slate-500"}`}>
-                    {label}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={handlePublish}
-                disabled={!complete || publishing}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0ea5e9] text-white text-sm font-semibold hover:bg-[#0ea5e9]/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                <Send className="w-4 h-4" />
-                {publishing ? "…" : isLive ? "Unpublish" : "Publish"}
-              </button>
+          {/* Progress + CTA */}
+          <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs text-slate-500 shrink-0">
+                {complete ? (
+                  <span className="text-emerald-400 font-medium">Ready to publish</span>
+                ) : (
+                  <>
+                    <span className="text-white font-medium">{[detailsValid, socialValid, packagesValid].filter(Boolean).length}/3</span>
+                    <span className="text-slate-500">complete</span>
+                  </>
+                )}
+              </span>
               {isLive && !syncing && (
-                <span className="text-xs text-emerald-400 font-medium">
-                  Live — visible to brands
+                <span className="inline-flex items-center gap-1.5 shrink-0 px-2.5 py-1 rounded-md text-xs sm:text-sm font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden />
+                  Live
                 </span>
               )}
               {isLive && syncing && (
-                <span className="text-xs text-slate-400 font-medium animate-pulse">
-                  Syncing…
-                </span>
+                <span className="inline-flex items-center gap-1.5 shrink-0 px-2.5 py-1 rounded-md text-xs sm:text-sm font-medium text-slate-400 animate-pulse border border-white/[0.06]">Syncing…</span>
               )}
-              {!complete && (
-                <span className="text-xs text-slate-500">
-                  Complete all steps to publish
-                </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {isLive ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setUnpublishConfirmOpen(true)}
+                    disabled={publishing}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 text-sm font-medium hover:bg-amber-500/20 disabled:opacity-50 transition-colors"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    Unpublish
+                  </button>
+                  <AlertDialog open={unpublishConfirmOpen} onOpenChange={setUnpublishConfirmOpen}>
+                    <AlertDialogContent className="bg-[#0D0D0D] border-white/[0.08] text-white max-w-sm">
+                      <AlertDialogHeader>
+                        <AlertDialogTitle className="text-white flex items-center gap-2">
+                          <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+                          Unpublish profile?
+                        </AlertDialogTitle>
+                        <AlertDialogDescription className="text-slate-400">
+                          Your profile will be hidden from brands. You can publish again anytime.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter className="gap-2 sm:gap-2">
+                        <AlertDialogCancel className="bg-white/[0.06] border-white/[0.08] text-slate-300 hover:bg-white/[0.1] hover:text-white">
+                          Keep published
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => {
+                            setUnpublishConfirmOpen(false);
+                            handlePublish();
+                          }}
+                          className="bg-amber-500/20 text-amber-400 border border-amber-500/40 hover:bg-amber-500/30"
+                        >
+                          Unpublish
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handlePublish}
+                  disabled={!complete || publishing}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#0ea5e9] text-white text-sm font-semibold hover:bg-[#0ea5e9]/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Send className="w-3.5 h-3.5 shrink-0" />
+                  {publishing ? "…" : "Publish"}
+                </button>
               )}
             </div>
           </div>
         </div>
+        <p className="text-[10px] text-slate-500 mt-2 pl-0 sm:pl-[3.25rem]">
+          Photo: Account tab
+        </p>
       </motion.div>
 
       {/* Sub-tabs */}
-      <div className="border-b border-white/[0.06]">
-        <div className="flex gap-1">
+      <div className="border-b border-white/[0.06] -mx-1 overflow-x-auto">
+        <div className="flex gap-1 min-w-0 px-1">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`px-4 py-3 text-sm font-medium transition-colors border-b-2 -mb-px ${
+              className={`shrink-0 px-3 sm:px-4 py-2.5 sm:py-3 text-sm font-medium transition-colors border-b-2 -mb-px ${
                 tab === t.id
                   ? "text-white border-[#0ea5e9]"
                   : "text-slate-400 border-transparent hover:text-slate-300"
@@ -308,6 +284,13 @@ export function CreatorProfile({
         </div>
       </div>
 
+      {tab === "details" && (
+        <DetailsTab
+          initialProfile={profile}
+          accountDisplayName={accountDisplayName}
+          onSave={onSaveCreatorProfile ?? undefined}
+        />
+      )}
       {tab === "social" && (
         <SocialTab
           creatorId={creatorId}

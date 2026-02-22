@@ -1,11 +1,7 @@
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Clock,
   DollarSign,
-  TrendingUp,
-  CheckCircle2,
-  AlertCircle,
   HelpCircle,
 } from "lucide-react";
 import { motion } from "motion/react";
@@ -129,7 +125,7 @@ export function Wallet({
             className="px-3 sm:px-4 py-2 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             <ArrowUpRight className="w-4 h-4" />
-            <span className="hidden sm:inline">Withdraw</span>
+            <span className="hidden sm:inline">Withdraw Earnings</span>
           </button>
           {isAuthenticated && !bankAccount && (
             <p className="text-xs text-slate-500">
@@ -186,7 +182,9 @@ export function Wallet({
             </div>
           </div>
           <div className="pt-3 sm:pt-4 border-t border-white/[0.06] text-xs text-slate-500">
-            Ready to withdraw anytime
+            {balance.available > 0
+              ? "Ready to withdraw — click 'Withdraw Earnings' above"
+              : "Funds are released here after your posts are verified"}
           </div>
         </motion.div>
 
@@ -230,7 +228,8 @@ export function Wallet({
             <div className="w-12 h-12 rounded-xl bg-white/[0.03] flex items-center justify-center mx-auto mb-4">
               <DollarSign className="w-6 h-6 text-slate-600" />
             </div>
-            <p className="text-sm text-slate-500">No transactions yet</p>
+            <h3 className="text-sm font-medium text-white mb-1">No transactions yet</h3>
+            <p className="text-xs text-slate-500">Your earnings and withdrawals will appear here.</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -260,15 +259,21 @@ export function Wallet({
                     </div>
                   </div>
                   <div className="text-right flex-shrink-0">
-                    <div
-                      className={`text-lg font-bold mb-1 ${
-                        transaction.type === "withdrawal"
-                          ? "text-red-400"
-                          : "text-emerald-400"
-                      }`}
-                    >
-                      {transaction.type === "withdrawal" ? "-" : "+"}
-                      {formatCurrency(transaction.amount, currency)}
+                    <div className="flex items-center justify-end gap-1.5 mb-1">
+                      {transaction.type === "withdrawal"
+                        ? <ArrowUpRight className="w-4 h-4 text-red-400 flex-shrink-0" />
+                        : <ArrowDownLeft className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                      }
+                      <span
+                        className={`text-lg font-bold ${
+                          transaction.type === "withdrawal"
+                            ? "text-red-400"
+                            : "text-emerald-400"
+                        }`}
+                      >
+                        {transaction.type === "withdrawal" ? "-" : "+"}
+                        {formatCurrency(transaction.amount, currency)}
+                      </span>
                     </div>
                     {getStatusBadge(transaction.status)}
                   </div>

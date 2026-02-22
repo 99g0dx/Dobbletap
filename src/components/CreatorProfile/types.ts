@@ -52,6 +52,15 @@ export interface CreatorProfileProps {
   initialPackages: CreatorPackageRow[];
   currency: Currency;
   onRefresh: () => void;
+  onSaveCreatorProfile?: (data: {
+    display_name: string;
+    location: string;
+    niches: string[];
+    audience_region: string;
+    gender: string;
+  }) => void | Promise<void>;
+  /** Fallback display name from account (profile.brandName/fullName) */
+  accountDisplayName?: string;
 }
 
-export type CreatorProfileTab = "social" | "packages";
+export type CreatorProfileTab = "details" | "social" | "packages";
