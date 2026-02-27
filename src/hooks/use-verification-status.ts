@@ -26,11 +26,13 @@ interface ContestUpdate {
 interface UseVerificationStatusOptions {
   creatorId: string;
   onStatusChange?: (update: VerificationUpdate) => void;
+  onNavigate?: (path: string) => void;
 }
 
 export function useVerificationStatus({
   creatorId,
   onStatusChange,
+  onNavigate,
 }: UseVerificationStatusOptions) {
   useEffect(() => {
     if (!creatorId) return;
@@ -59,7 +61,7 @@ export function useVerificationStatus({
           const newSMStatus = update?.sm_verification_status;
 
           if (oldSMStatus !== newSMStatus && newSMStatus) {
-            handleSMPanelUpdate(update, newSMStatus);
+            handleSMPanelUpdate(update, newSMStatus, onNavigate);
 
             // Call callback if provided
             if (onStatusChange) {
@@ -105,7 +107,7 @@ export function useVerificationStatus({
           const newEntryStatus = update?.status;
 
           if (oldStatus !== newStatus && newStatus) {
-            handleContestUpdate(update, newStatus, 'verification');
+            handleContestUpdate(update, newStatus, 'verification', onNavigate);
 
             if (onStatusChange) {
               onStatusChange({
@@ -117,7 +119,7 @@ export function useVerificationStatus({
             }
           } else if (oldEntryStatus !== newEntryStatus && newEntryStatus &&
                      (newEntryStatus === 'selected' || newEntryStatus === 'rejected')) {
-            handleContestUpdate(update, newEntryStatus, 'status');
+            handleContestUpdate(update, newEntryStatus, 'status', onNavigate);
 
             if (onStatusChange) {
               onStatusChange({
@@ -139,10 +141,10 @@ export function useVerificationStatus({
       supabase.removeChannel(campaignChannel);
       supabase.removeChannel(contestChannel);
     };
-  }, [creatorId, onStatusChange]);
+  }, [creatorId, onStatusChange, onNavigate]);
 }
 
-function handleSMPanelUpdate(update: CampaignUpdate, status: string) {
+function handleSMPanelUpdate(update: CampaignUpdate, status: string, onNavigate?: (path: string) => void) {
   if (status === 'verified') {
     const amount = update.rate?.toLocaleString() || '0';
     toast.success('Task Verified!', {
@@ -151,7 +153,8 @@ function handleSMPanelUpdate(update: CampaignUpdate, status: string) {
       action: {
         label: 'View',
         onClick: () => {
-          window.location.href = `/app/work`;
+          if (onNavigate) onNavigate('/app/work');
+          else window.location.href = '/app/work';
         },
       },
     });
@@ -173,7 +176,8 @@ function handleSMPanelUpdate(update: CampaignUpdate, status: string) {
 function handleContestUpdate(
   update: ContestUpdate,
   status: string,
-  type: 'verification' | 'status'
+  type: 'verification' | 'status',
+  onNavigate?: (path: string) => void,
 ) {
   if (status === 'approved' || status === 'selected') {
     toast.success('Contest Entry Selected!', {
@@ -183,7 +187,8 @@ function handleContestUpdate(
       action: {
         label: 'View',
         onClick: () => {
-          window.location.href = `/app/work`;
+          if (onNavigate) onNavigate('/app/work');
+          else window.location.href = '/app/work';
         },
       },
     });

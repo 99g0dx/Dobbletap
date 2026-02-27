@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../utils/supabase/client';
 import { useQuoteStatus } from '../../hooks/use-quote-status';
 import { StatsCard } from './stats-card';
@@ -26,6 +27,7 @@ interface CampaignQuote {
 }
 
 export function CreatorDashboard() {
+  const navigate = useNavigate();
   const [quotes, setQuotes] = useState<CampaignQuote[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'all' | 'pending' | 'accepted' | 'declined'>('all');
@@ -46,7 +48,8 @@ export function CreatorDashboard() {
     onStatusChange: () => {
       // Refresh quotes when status changes
       loadQuotes();
-    }
+    },
+    onNavigate: navigate,
   });
 
   const loadQuotes = async () => {
@@ -138,7 +141,7 @@ export function CreatorDashboard() {
                 ? {
                     label: 'Browse Campaigns',
                     onClick: () => {
-                      window.location.href = '/campaigns';
+                      navigate('/app/work');
                     }
                   }
                 : undefined
@@ -150,16 +153,13 @@ export function CreatorDashboard() {
               key={quote.id}
               quote={quote}
               onViewDetails={() => {
-                // Navigate to campaign details
-                window.location.href = `/campaigns/${quote.request_id}`;
+                navigate('/app/work');
               }}
               onStartWorking={() => {
-                // Navigate to work on campaign
-                window.location.href = `/campaigns/${quote.request_id}/work`;
+                navigate('/app/work');
               }}
               onReviseQuote={() => {
-                // Navigate to revise quote
-                window.location.href = `/campaigns/${quote.request_id}/revise`;
+                navigate('/app/work');
               }}
             />
           ))

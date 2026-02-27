@@ -69,6 +69,7 @@ import {
   type Campaign,
   type Creator,
   type CampaignType,
+  type VerificationUpdate,
   screenToPath,
   pathToScreen,
 } from "./app-types";
@@ -110,14 +111,18 @@ function JoinRedirect() {
 export default function App() {
   // Auth state (Supabase session-driven)
   const [session, setSession] = useState<Session | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
   const navigate = useNavigate();
   const [signupStep, setSignupStep] = useState<1 | 2 | 3 | 4>(1);
   const [accountData, setAccountData] = useState<AccountData | null>(null);
   const [socialProfiles, setSocialProfiles] = useState<SocialProfile[]>([]);
   const [payoutData, setPayoutData] = useState<PayoutData | null>(null);
 
-  // App state
-  const [currentScreen, setCurrentScreen] = useState<Screen>("home");
+  // App state — initialise from the current URL so a page reload stays on the same screen
+  const [currentScreen, setCurrentScreen] = useState<Screen>(() => {
+    if (typeof window === "undefined") return "home";
+    return pathToScreen(window.location.pathname) ?? "home";
+  });
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(
     null,
   );
@@ -159,6 +164,7 @@ export default function App() {
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [dataLoading, setDataLoading] = useState(false);
+  const initialLoadDone = useRef(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const ensureReferralAttemptedRef = useRef(false);
   const [referralData, setReferralData] = useState<{
@@ -196,7 +202,10 @@ export default function App() {
   const [minWithdrawalAmount, setMinWithdrawalAmount] = useState<number>(5000);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    supabase.auth.getSession().then(({ data }) => {
+      setSession(data.session);
+      setSessionLoading(false);
+    });
     const { data: sub } = supabase.auth.onAuthStateChange(
       (event, newSession) => {
         setSession(newSession);
@@ -702,6 +711,7 @@ export default function App() {
       } finally {
         setDataLoading(false);
         setRoleLoading(false);
+        initialLoadDone.current = true;
       }
     };
 
@@ -1207,8 +1217,8 @@ export default function App() {
 
   const signOutAndRedirect = useCallback(async () => {
     await supabase.auth.signOut();
-    window.location.href = "/login";
-  }, []);
+    navigate("/login");
+  }, [navigate]);
 
   const handleToggleAuth = async () => {
     if (isAuthenticated) {
@@ -1359,41 +1369,44 @@ export default function App() {
   }, [transactions.length]);
 
   // Real-time verification status updates for SM Panel and Contests
+  const handleVerificationChange = useCallback((update: VerificationUpdate) => {
+    console.log("[App] Verification status changed:", update);
+
+    // Update campaigns state to reflect new status
+    setCampaigns((prevCampaigns) =>
+      prevCampaigns.map((campaign) => {
+        if (update.type === "sm_panel" && campaign.id === update.campaignId) {
+          return {
+            ...campaign,
+            smVerificationStatus: update.newStatus,
+            status: update.campaignStatus || campaign.status,
+          };
+        }
+        if (
+          update.type === "contest" &&
+          campaign.campaignId === update.campaignId
+        ) {
+          return {
+            ...campaign,
+            // Contest verification status would be on the entry, not the campaign
+            // The notification is the main value here
+          };
+        }
+        return campaign;
+      }),
+    );
+
+    // Trigger wallet refresh if payment processed
+    if (update.newStatus === "verified" || update.campaignStatus === "paid") {
+      console.log("[App] Payment processed, refreshing wallet");
+      setRefreshSeq((n) => n + 1);
+    }
+  }, []);
+
   useVerificationStatus({
     creatorId: session?.user?.id ?? "",
-    onStatusChange: (update) => {
-      console.log("[App] Verification status changed:", update);
-
-      // Update campaigns state to reflect new status
-      setCampaigns((prevCampaigns) =>
-        prevCampaigns.map((campaign) => {
-          if (update.type === "sm_panel" && campaign.id === update.campaignId) {
-            return {
-              ...campaign,
-              smVerificationStatus: update.newStatus,
-              status: update.campaignStatus || campaign.status,
-            };
-          }
-          if (
-            update.type === "contest" &&
-            campaign.campaignId === update.campaignId
-          ) {
-            return {
-              ...campaign,
-              // Contest verification status would be on the entry, not the campaign
-              // The notification is the main value here
-            };
-          }
-          return campaign;
-        }),
-      );
-
-      // Trigger wallet refresh if payment processed
-      if (update.newStatus === "verified" || update.campaignStatus === "paid") {
-        console.log("[App] Payment processed, refreshing wallet");
-        setRefreshSeq((n) => n + 1);
-      }
-    },
+    onStatusChange: handleVerificationChange,
+    onNavigate: navigate,
   });
 
   const handleSaveProfile = async (next: ProfileData) => {
@@ -1418,7 +1431,6 @@ export default function App() {
           .eq("creator_id", session.user.id),
       ]);
       toast.success("Profile saved");
-      setRefreshSeq((n) => n + 1);
     } catch {
       toast.error("Failed to save profile");
     }
@@ -1438,7 +1450,6 @@ export default function App() {
         is_primary: true,
       });
       toast.success("Bank details saved");
-      setRefreshSeq((n) => n + 1);
     } catch {
       toast.error("Failed to save bank details");
     }
@@ -1480,7 +1491,6 @@ export default function App() {
         })
         .eq("creator_id", session.user.id);
       toast.success("Creator profile saved");
-      setRefreshSeq((n) => n + 1);
     } catch {
       toast.error("Failed to save creator profile");
     }
@@ -1861,7 +1871,7 @@ export default function App() {
 
   // Render auth flow
   // Always render reset-password immediately — it handles its own auth state
-  if (roleLoading && window.location.pathname !== "/reset-password") {
+  if ((sessionLoading || roleLoading) && window.location.pathname !== "/reset-password") {
     return (
       <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center">
         <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
@@ -1873,6 +1883,7 @@ export default function App() {
     const location = useLocation();
     const navigate = useNavigate();
 
+    if (sessionLoading) return null;
     if (!isAuthenticated) return <Navigate to="/login" replace />;
     if (roleLoading)
       return (
@@ -1927,6 +1938,7 @@ export default function App() {
     }, [location.pathname, accountType, isAuthenticated, navigate]);
 
     // Only allow access if user has a session. Role doesn't block admins anymore.
+    if (sessionLoading) return null;
     if (!isAuthenticated) return <Navigate to="/login" replace />;
 
     return (
@@ -2048,6 +2060,7 @@ export default function App() {
             {isAuthenticated &&
               !dataError &&
               dataLoading &&
+              !initialLoadDone.current &&
               currentScreen !== "campaign-detail" && (
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
                   <div className="flex items-center gap-3">
@@ -2068,7 +2081,7 @@ export default function App() {
               )}
 
             {(!isAuthenticated || !dataError) &&
-              (!dataLoading || currentScreen === "campaign-detail") && (
+              (!dataLoading || initialLoadDone.current || currentScreen === "campaign-detail") && (
                 <>
                   {currentScreen === "home" && (
                     <Home

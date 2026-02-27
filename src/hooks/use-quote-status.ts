@@ -16,9 +16,10 @@ interface QuoteStatusUpdate {
 interface UseQuoteStatusOptions {
   creatorId: string;
   onStatusChange?: (update: QuoteStatusUpdate) => void;
+  onNavigate?: (path: string) => void;
 }
 
-export function useQuoteStatus({ creatorId, onStatusChange }: UseQuoteStatusOptions) {
+export function useQuoteStatus({ creatorId, onStatusChange, onNavigate }: UseQuoteStatusOptions) {
   useEffect(() => {
     if (!creatorId) return;
 
@@ -43,7 +44,7 @@ export function useQuoteStatus({ creatorId, onStatusChange }: UseQuoteStatusOpti
 
           // Only show notification if status actually changed
           if (update.status !== oldStatus && (update.status === 'accepted' || update.status === 'declined')) {
-            showStatusNotification(update);
+            showStatusNotification(update, onNavigate);
           }
 
           // Call callback if provided
@@ -60,10 +61,10 @@ export function useQuoteStatus({ creatorId, onStatusChange }: UseQuoteStatusOpti
       console.log('[quote-status] Cleaning up subscription');
       supabase.removeChannel(channel);
     };
-  }, [creatorId, onStatusChange]);
+  }, [creatorId, onStatusChange, onNavigate]);
 }
 
-function showStatusNotification(update: QuoteStatusUpdate) {
+function showStatusNotification(update: QuoteStatusUpdate, onNavigate?: (path: string) => void) {
   if (update.status === 'accepted') {
     toast.success('🎉 Quote Accepted!', {
       description: `Your quote of ₦${update.quoted_amount?.toLocaleString()} was accepted!`,
@@ -71,7 +72,8 @@ function showStatusNotification(update: QuoteStatusUpdate) {
       action: {
         label: 'View',
         onClick: () => {
-          window.location.href = `/campaigns/${update.request_id}`;
+          if (onNavigate) onNavigate('/app/work');
+          else window.location.href = '/app/work';
         }
       }
     });
@@ -82,7 +84,8 @@ function showStatusNotification(update: QuoteStatusUpdate) {
       action: {
         label: 'Revise',
         onClick: () => {
-          window.location.href = `/campaigns/${update.request_id}`;
+          if (onNavigate) onNavigate('/app/work');
+          else window.location.href = '/app/work';
         }
       }
     });
