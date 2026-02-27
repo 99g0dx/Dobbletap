@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
 import {
   CheckCircle2,
@@ -47,6 +47,17 @@ interface SetupStep {
 }
 
 const STORAGE_KEY = "dobbletap_setup_guide_dismissed";
+const PROGRESS_KEY = "dobbletap_setup_progress";
+
+function readCachedProgress(): { completedCount: number; allComplete: boolean } | null {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.completedCount === "number") return parsed;
+  } catch { /* ignore */ }
+  return null;
+}
 
 export function CreatorSetupGuide({
   profile,
@@ -60,6 +71,15 @@ export function CreatorSetupGuide({
     () => localStorage.getItem(STORAGE_KEY) === "1",
   );
   const [expanded, setExpanded] = useState(true);
+
+  // While data is still loading (all props null/empty), use cached progress
+  // to avoid flashing "Complete Your Setup" for users who already finished.
+  const dataLoaded =
+    profile !== null ||
+    creatorProfile !== null ||
+    (creatorSocial?.length ?? 0) > 0 ||
+    (creatorPackages?.length ?? 0) > 0 ||
+    bankAccount !== undefined;
 
   const steps: SetupStep[] = useMemo(() => {
     const hasProfile =
@@ -109,8 +129,25 @@ export function CreatorSetupGuide({
     ];
   }, [profile, creatorProfile, creatorSocial, creatorPackages, bankAccount]);
 
-  const completedCount = steps.filter((s) => s.complete).length;
-  const allComplete = completedCount === steps.length;
+  const realCompletedCount = steps.filter((s) => s.complete).length;
+  const realAllComplete = realCompletedCount === steps.length;
+
+  // Cache progress once real data arrives
+  useEffect(() => {
+    if (dataLoaded) {
+      try {
+        localStorage.setItem(
+          PROGRESS_KEY,
+          JSON.stringify({ completedCount: realCompletedCount, allComplete: realAllComplete }),
+        );
+      } catch { /* ignore */ }
+    }
+  }, [dataLoaded, realCompletedCount, realAllComplete]);
+
+  // Use cached values while data hasn't loaded yet
+  const cached = !dataLoaded ? readCachedProgress() : null;
+  const completedCount = cached ? cached.completedCount : realCompletedCount;
+  const allComplete = cached ? cached.allComplete : realAllComplete;
 
   if (dismissed) return null;
 

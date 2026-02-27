@@ -61,11 +61,11 @@
       minify: 'esbuild',
       rollupOptions: {
         output: {
-          manualChunks: {
-            'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-            'vendor-supabase': ['@supabase/supabase-js'],
-            'vendor-charts': ['recharts'],
-            'vendor-ui': ['lucide-react', 'sonner', 'motion'],
+          manualChunks(id) {
+            if (id.includes("node_modules/react")) return "vendor-react";
+            if (id.includes("node_modules/react-dom")) return "vendor-react";
+            if (id.includes("node_modules/react-router")) return "vendor-react";
+            if (id.includes("@supabase/supabase-js")) return "vendor-supabase";
           },
         },
       },

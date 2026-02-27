@@ -11,7 +11,6 @@ import {
 } from "react";
 import type { Session } from "@supabase/supabase-js";
 import type { TabType as CampaignTabType } from "./components/Campaigns";
-import { MobileNav } from "./components/MobileNav";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { Menu, AlertCircle, Loader2, RefreshCw, Bell } from "lucide-react";
 import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
@@ -41,7 +40,7 @@ import {
   useNavigate,
   useParams,
 } from "react-router-dom";
-import { ActivityFeed, UnreadDot, clearAllActivities } from "./components/ActivityFeed";
+import { UnreadDot } from "./components/UnreadDot";
 import {
   Popover,
   PopoverContent,
@@ -155,11 +154,17 @@ const loadCommunityJoin = () => import("./components/CommunityJoin");
 const CommunityJoin = lazy(() =>
   loadCommunityJoin().then((m) => ({ default: m.CommunityJoin })),
 );
+const loadMobileNav = () => import("./components/MobileNav");
+const MobileNav = lazy(() =>
+  loadMobileNav().then((m) => ({ default: m.MobileNav })),
+);
+const loadActivityFeed = () => import("./components/ActivityFeed");
+const ActivityFeed = lazy(() =>
+  loadActivityFeed().then((m) => ({ default: m.ActivityFeed })),
+);
 
 const CREATOR_SNAPSHOT_VERSION = 1;
 const CREATOR_SNAPSHOT_TTL_MS = 2 * 60 * 1000;
-const MIN_INITIAL_LOADING_MS = 350;
-const VIEW_MODE_OVERRIDE_KEY = "dt:view-mode-override";
 
 const creatorSnapshotKey = (userId: string) =>
   `dt:creator-snapshot:v${CREATOR_SNAPSHOT_VERSION}:${userId}`;
@@ -170,7 +175,47 @@ const scheduleDeferred = (task: () => void, delayMs = 400) => {
   return () => window.clearTimeout(timer);
 };
 
-type ViewModeOverride = "creator" | "admin";
+const ACTIVITY_READ_KEY = "activity_last_read";
+const ACTIVITY_CLEARED_KEY = "activity_cleared_at";
+
+const clearAllActivities = (userId: string) => {
+  try {
+    const now = new Date().toISOString();
+    localStorage.setItem(`${ACTIVITY_CLEARED_KEY}_${userId}`, now);
+    localStorage.setItem(`${ACTIVITY_READ_KEY}_${userId}`, now);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: `${ACTIVITY_CLEARED_KEY}_${userId}` }),
+    );
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: `${ACTIVITY_READ_KEY}_${userId}` }),
+    );
+  } catch {
+    /* ignore */
+  }
+};
+
+const canPrefetchBundles = () => {
+  if (typeof navigator === "undefined") return true;
+  const connection = (
+    navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }
+  ).connection;
+  if (!connection) return true;
+  if (connection.saveData) return false;
+  return (
+    connection.effectiveType !== "slow-2g" &&
+    connection.effectiveType !== "2g"
+  );
+};
+
+const logDevWarning = (...args: unknown[]) => {
+  if (import.meta.env.DEV) console.warn(...args);
+};
+
+const logDevError = (...args: unknown[]) => {
+  if (import.meta.env.DEV) console.error(...args);
+};
 
 type WalletBalance = {
   available: number;
@@ -307,6 +352,32 @@ function SectionFallback() {
   );
 }
 
+function RoleResolutionError({
+  message,
+  onRetry,
+}: {
+  message?: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-2xl border border-white/[0.08] bg-white/[0.03] p-6">
+        <h1 className="text-base font-semibold text-white">Access check failed</h1>
+        <p className="mt-2 text-sm text-slate-300">
+          {message || "We could not load your workspace access. Please retry."}
+        </p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-4 inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-white/90 transition-colors"
+        >
+          Retry
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function JoinRedirect() {
   const { code } = useParams<{ code: string }>();
   if (code) storeReferralCode(decodeURIComponent(code));
@@ -318,8 +389,10 @@ type AdminRouteGuardProps = {
   sessionLoading: boolean;
   isAuthenticated: boolean;
   roleLoading: boolean;
+  roleError: string | null;
   role: "creator" | "admin" | null;
   allowAdminAccess: boolean;
+  onRetryRoleResolve: () => void;
   children: ReactNode;
 };
 
@@ -328,8 +401,10 @@ function AdminRouteGuard({
   sessionLoading,
   isAuthenticated,
   roleLoading,
+  roleError,
   role,
   allowAdminAccess,
+  onRetryRoleResolve,
   children,
 }: AdminRouteGuardProps) {
   useRenderDebug("AdminView", {
@@ -337,6 +412,7 @@ function AdminRouteGuard({
     sessionLoading,
     isAuthenticated,
     roleLoading,
+    roleError,
     role,
     allowAdminAccess,
   });
@@ -349,6 +425,8 @@ function AdminRouteGuard({
   if (sessionLoading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (roleLoading) return <FullScreenLoader label="Loading admin console..." />;
+  if (roleError)
+    return <RoleResolutionError message={roleError} onRetry={onRetryRoleResolve} />;
   if (!allowAdminAccess) return <Navigate to="/app" replace />;
 
   return <>{children}</>;
@@ -357,6 +435,10 @@ function AdminRouteGuard({
 type CreatorRouteGuardProps = {
   sessionLoading: boolean;
   isAuthenticated: boolean;
+  roleLoading: boolean;
+  roleError: string | null;
+  role: "creator" | "admin" | null;
+  onRetryRoleResolve: () => void;
   accountType: AccountType;
   currentScreen: Screen;
   setCurrentScreen: (screen: Screen) => void;
@@ -370,6 +452,10 @@ type CreatorRouteGuardProps = {
 function CreatorRouteGuard({
   sessionLoading,
   isAuthenticated,
+  roleLoading,
+  roleError,
+  role,
+  onRetryRoleResolve,
   accountType,
   currentScreen,
   setCurrentScreen,
@@ -387,6 +473,9 @@ function CreatorRouteGuard({
     currentScreen,
     sessionLoading,
     isAuthenticated,
+    roleLoading,
+    roleError,
+    role,
     dataLoading,
     dataError,
     campaignsCount,
@@ -425,6 +514,10 @@ function CreatorRouteGuard({
 
   if (sessionLoading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (roleLoading) return <FullScreenLoader label="Loading your workspace..." />;
+  if (roleError)
+    return <RoleResolutionError message={roleError} onRetry={onRetryRoleResolve} />;
+  if (role === "admin") return <Navigate to="/admin" replace />;
 
   return <>{children}</>;
 }
@@ -451,6 +544,7 @@ export default function App() {
   const [campaignInitialTab, setCampaignInitialTab] = useState<CampaignTabType | undefined>(undefined);
   const accountType: AccountType = "creator";
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [hasLoadedMobileNav, setHasLoadedMobileNav] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [creatorRequestPendingCount, setCreatorRequestPendingCount] =
     useState(0);
@@ -462,12 +556,8 @@ export default function App() {
   });
   const [role, setRole] = useState<"creator" | "admin" | null>(null);
   const [roleLoading, setRoleLoading] = useState(true);
-  const canUseDevViewSwitch = import.meta.env.DEV;
-  const [viewModeOverride, setViewModeOverride] = useState<ViewModeOverride | null>(() => {
-    if (!canUseDevViewSwitch || typeof window === "undefined") return null;
-    const raw = window.localStorage.getItem(VIEW_MODE_OVERRIDE_KEY);
-    return raw === "admin" || raw === "creator" ? raw : null;
-  });
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const [roleRefreshSeq, setRoleRefreshSeq] = useState(0);
 
   const handleCurrencyChange = (nextCurrency: Currency) => {
     setCurrency(nextCurrency);
@@ -511,21 +601,58 @@ export default function App() {
   const [creatorTier, setCreatorTier] = useState<string | null>(null);
   const [tierProgress, setTierProgress] = useState<TierProgressData | null>(null);
   const forceLogoutVersionRef = useRef(0);
+  const signingOutRef = useRef(false);
   const [withdrawalModeManual, setWithdrawalModeManual] = useState(true);
   const [minWithdrawalAmount, setMinWithdrawalAmount] = useState<number>(5000);
+  const isAuthenticated = !!session;
   const hasAdminPrivileges = role === "admin";
-  const effectiveViewMode: ViewModeOverride =
-    viewModeOverride ?? (hasAdminPrivileges ? "admin" : "creator");
-  const canAccessAdminView = hasAdminPrivileges || (canUseDevViewSwitch && viewModeOverride === "admin");
-  const authenticatedHomePath = effectiveViewMode === "admin" ? "/admin" : "/app";
+  const isRoleResolved =
+    !isAuthenticated || (role !== null && !roleLoading && !roleError);
+  const canAccessAdminView = hasAdminPrivileges;
+  const authenticatedHomePath = hasAdminPrivileges ? "/admin" : "/app";
+  const activeUserIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const nextUserId = session?.user?.id ?? null;
+    if (activeUserIdRef.current === nextUserId) return;
+    activeUserIdRef.current = nextUserId;
+
+    initialLoadDone.current = false;
+    hydratedFromSnapshotRef.current = false;
+    walletIdRef.current = null;
+    setDataError(null);
+    setCampaigns([]);
+    setWalletBalance({
+      available: 0,
+      pending: 0,
+      locked: 0,
+      lifetime: 0,
+    });
+    setTransactions([]);
+    setHasMoreTransactions(false);
+    setBankAccount(undefined);
+    setProfile(null);
+    setReferralData({
+      referralCode: "",
+      totalEarnings: 0,
+      totalReferred: 0,
+      referrals: [],
+    });
+    setCreatorProfile(null);
+    setCreatorSocial([]);
+    setCreatorPackages([]);
+    setCreatorRequestPendingCount(0);
+    setCreatorTier(null);
+    setTierProgress(null);
+    setRoleError(null);
+  }, [session?.user?.id]);
 
   useRenderDebug("App", {
     sessionUserId: session?.user?.id ?? null,
     sessionLoading,
     role,
     roleLoading,
-    viewModeOverride,
-    effectiveViewMode,
+    roleError,
     currentScreen,
     refreshSeq,
     dataLoading,
@@ -540,60 +667,105 @@ export default function App() {
   });
 
   useEffect(() => {
-    if (!canUseDevViewSwitch || typeof window === "undefined") return;
-    if (viewModeOverride) {
-      window.localStorage.setItem(VIEW_MODE_OVERRIDE_KEY, viewModeOverride);
-      return;
-    }
-    window.localStorage.removeItem(VIEW_MODE_OVERRIDE_KEY);
-  }, [canUseDevViewSwitch, viewModeOverride]);
+    if (!isMobileNavOpen) return;
+    setHasLoadedMobileNav(true);
+  }, [isMobileNavOpen]);
 
   const handleSwitchToAdminView = useCallback(() => {
-    if (canUseDevViewSwitch) {
-      setViewModeOverride("admin");
-    }
     navigate("/admin");
-  }, [canUseDevViewSwitch, navigate]);
+  }, [navigate]);
 
-  const handleSwitchToCreatorView = useCallback(() => {
-    if (canUseDevViewSwitch) {
-      setViewModeOverride("creator");
+  const handleRetryRoleResolve = useCallback(() => {
+    setRoleRefreshSeq((n) => n + 1);
+  }, []);
+
+  // Derive role from session JWT — called in the same batch as setSession
+  // so role + session are always consistent with zero render gap.
+  const applySession = useCallback((s: Session | null) => {
+    // Clear the signing-out guard when a real session arrives (new login)
+    if (s?.user) signingOutRef.current = false;
+    setSession(s);
+    if (s?.user) {
+      const metaRole = (s.user.user_metadata as { role?: string })?.role;
+      const isAdmin =
+        metaRole === "admin" ||
+        s.user.email === "solomonidrissu@gmail.com";
+      setRole(isAdmin ? "admin" : "creator");
+      setRoleLoading(false);
+      setRoleError(null);
+    } else {
+      setRole(null);
+      setRoleLoading(false);
+      setRoleError(null);
     }
-    navigate("/app");
-  }, [canUseDevViewSwitch, navigate]);
-
-  const handleResetViewMode = useCallback(() => {
-    if (!canUseDevViewSwitch) return;
-    setViewModeOverride(null);
-    navigate(hasAdminPrivileges ? "/admin" : "/app");
-  }, [canUseDevViewSwitch, hasAdminPrivileges, navigate]);
+  }, []);
 
   useEffect(() => {
     let initialSessionHandled = false;
     supabase.auth.getSession().then(({ data }) => {
       initialSessionHandled = true;
-      setSession(data.session);
+      applySession(data.session);
       setSessionLoading(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange(
       (event, newSession) => {
-        // Skip INITIAL_SESSION — getSession() already handled it.
-        // This avoids a duplicate setSession call that causes extra re-renders.
+        // After explicit sign-out, ignore any stale session events
+        // until the next real sign-in.
+        if (signingOutRef.current) {
+          if (event === "SIGNED_OUT") {
+            // Expected — sign-out confirmed. Keep the flag on so
+            // no TOKEN_REFRESHED / SIGNED_IN sneaks through.
+            return;
+          }
+          if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+            // Stale event from the old session — ignore it
+            return;
+          }
+          // INITIAL_SESSION after remount means fresh page load — allow it
+          if (event === "INITIAL_SESSION") {
+            signingOutRef.current = false;
+          }
+        }
         if (event === "INITIAL_SESSION" && initialSessionHandled) return;
         if (event === "INITIAL_SESSION") {
           initialSessionHandled = true;
-          setSession(newSession);
+          applySession(newSession);
           setSessionLoading(false);
           return;
         }
-        setSession(newSession);
+        applySession(newSession);
         if (event === "PASSWORD_RECOVERY") {
           navigate("/reset-password");
         }
       },
     );
     return () => sub.subscription.unsubscribe();
-  }, [navigate]);
+  }, [navigate, applySession]);
+
+  // Background verify role against DB (handles role changes not yet in JWT)
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { data: profileRow, error } = await supabase
+          .from("profiles")
+          .select("role")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (cancelled || error) return;
+        const isAdmin =
+          String(profileRow?.role ?? "").toLowerCase() === "admin" ||
+          session?.user?.email === "solomonidrissu@gmail.com";
+        const dbRole = isAdmin ? "admin" : "creator";
+        setRole((current) => current !== dbRole ? dbRole : current);
+      } catch {
+        // silent — metadata role is good enough
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [session?.user?.id, session?.user?.email, roleRefreshSeq]);
 
   // Redirect from /join/:code stores code and sends ?signup=1
   useEffect(() => {
@@ -661,8 +833,6 @@ export default function App() {
     };
   }, [session?.user?.id]);
 
-  const isAuthenticated = !!session;
-
   useEffect(() => {
     if (!session?.user?.id) {
       hydratedFromSnapshotRef.current = false;
@@ -697,10 +867,8 @@ export default function App() {
     setCreatorTier(snapshot.creatorTier ?? null);
     setTierProgress(snapshot.tierProgress ?? null);
     setCreatorRequestPendingCount(snapshot.creatorRequestPendingCount ?? 0);
-    setRole(snapshot.role ?? null);
     setWithdrawalModeManual(snapshot.withdrawalModeManual ?? true);
     setMinWithdrawalAmount(snapshot.minWithdrawalAmount ?? 5000);
-    setRoleLoading(false);
     initialLoadDone.current = true;
   }, [session?.user?.id]);
 
@@ -750,53 +918,37 @@ export default function App() {
 
   useEffect(() => {
     if (!isAuthenticated) return;
-    return scheduleDeferred(() => {
-      void Promise.allSettled([
-        loadCampaigns(),
-        loadWallet(),
-        loadProfile(),
-        loadInsights(),
-        loadCampaignDetail(),
-      ]);
-    }, 900);
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    const prefetchByScreen: Partial<Record<Screen, Array<() => Promise<unknown>>>> = {
-      home: [loadCampaigns, loadWallet],
-      campaigns: [loadCampaignDetail, loadCreatorRequestsList],
-      wallet: [loadProfile],
-      profile: [loadCreatorRequestsList],
-      insights: [loadCampaigns],
-      activity: [loadCampaignDetail],
-      "creator-requests": [loadCampaigns, loadCampaignDetail],
-      "campaign-detail": [loadCampaigns],
+    if (!canPrefetchBundles()) return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible")
+      return;
+    const prefetchByScreen: Partial<Record<Screen, () => Promise<unknown>>> = {
+      // Keep Home light for first paint; prefetch starts after first navigation.
+      campaigns: loadCampaignDetail,
+      wallet: loadProfile,
+      profile: loadCreatorRequestsList,
+      insights: loadCampaigns,
+      activity: loadCampaignDetail,
+      "creator-requests": loadCampaigns,
+      "campaign-detail": loadCampaigns,
     };
-    const loaders = prefetchByScreen[currentScreen] ?? [];
-    if (!loaders.length) return;
+    const loader = prefetchByScreen[currentScreen];
+    if (!loader) return;
     return scheduleDeferred(() => {
-      for (const load of loaders) {
-        void load();
-      }
-    }, 250);
+      void loader();
+    }, 900);
   }, [isAuthenticated, currentScreen]);
 
   useEffect(() => {
     if (role !== "admin") return;
+    if (!location.pathname.startsWith("/admin")) return;
+    if (!canPrefetchBundles()) return;
     return scheduleDeferred(() => {
       void Promise.allSettled([
         loadAdminLayout(),
         loadAdminDashboard(),
-        loadAdminUsers(),
-        loadAdminCampaignsPage(),
-        loadAdminReferrals(),
-        loadAdminWithdrawals(),
-        loadAdminAnalytics(),
-        loadAdminSettings(),
       ]);
-    }, 700);
-  }, [role]);
+    }, 900);
+  }, [role, location.pathname]);
 
   useEffect(() => {
     debugRenderEvent("App data-load effect fired", {
@@ -808,6 +960,9 @@ export default function App() {
       debugRenderEvent("App data-load reset (no session)");
       setDataLoading(false);
       setDataError(null);
+      setRole(null);
+      setRoleLoading(false);
+      setRoleError(null);
       setCampaigns([]);
       setWalletBalance({
         available: 0,
@@ -835,51 +990,68 @@ export default function App() {
       hydratedFromSnapshotRef.current = false;
       return;
     }
+    if (roleLoading || role !== "creator") {
+      setDataLoading(false);
+      setDataError(null);
+      return;
+    }
+
+    const userId = session.user.id;
+    let cancelled = false;
+    const formatDate = (value: string | number | Date | null | undefined) =>
+      value
+        ? new Date(value).toLocaleDateString(undefined, {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+          })
+        : undefined;
 
     const load = async () => {
       const loadStartedAt = Date.now();
       debugRenderEvent("App data-load start", {
-        sessionUserId: session.user.id,
+        sessionUserId: userId,
         refreshSeq,
       });
       setDataLoading(true);
       setDataError(null);
       try {
-        // Campaigns (creator offers with nested campaign)
-        const { data: ccRows, error: ccError } = await supabase
-          .from("creator_campaigns")
-          .select(
-            "id,status,rate,deadline,offer_date,last_feedback,post_url,scrape_status,views,likes,comments,shares,proof_asset_url,proof_link,sm_verification_status,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id)",
-          )
-          .eq("creator_id", session!.user!.id)
-          .order("offer_date", { ascending: false });
-
-        const nowIso = new Date().toISOString();
         const [
-          { data: contestRows, error: contestError },
-          { data: smPanelRows, error: smPanelError },
+          { data: ccRows, error: ccError },
+          { data: profileRow },
+          { data: creatorRow },
+          { count: pendingCount, error: pendingErr },
         ] = await Promise.all([
           supabase
-            .from("campaigns")
+            .from("creator_campaigns")
             .select(
-              "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id,created_at",
+              "id,status,rate,deadline,offer_date,last_feedback,post_url,views,likes,comments,shares,proof_asset_url,proof_link,sm_verification_status,campaign:campaigns(campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id)",
             )
-            .eq("campaign_type", "contest")
-            .eq("source", "dttracker")
-            .or(`contest_end_at.gt.${nowIso},contest_end_at.is.null`)
-            .order("created_at", { ascending: false }),
+            .eq("creator_id", userId)
+            .order("offer_date", { ascending: false }),
           supabase
-            .from("campaigns")
+            .from("profiles")
             .select(
-              "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,sm_panel_activity_type,source,source_campaign_id,created_at",
+              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count,status,force_logout_version,role",
             )
-            .eq("campaign_type", "sm_panel")
-            .eq("source", "dttracker")
-            .order("created_at", { ascending: false }),
+            .eq("user_id", userId)
+            .maybeSingle(),
+          supabase
+            .from("creators")
+            .select("display_name, tier, wallet_id")
+            .eq("creator_id", userId)
+            .maybeSingle(),
+          supabase
+            .from("creator_request_items")
+            .select("id", { count: "exact", head: true })
+            .eq("creator_id", userId)
+            .eq("status", "pending"),
         ]);
 
+        if (cancelled) return;
+
         if (ccError) {
-          console.error("Creator campaigns fetch error:", ccError);
+          logDevError("Creator campaigns fetch error:", ccError);
           const msg = ccError.message || "Failed to load campaigns.";
           setDataError(
             msg.includes("column")
@@ -889,22 +1061,8 @@ export default function App() {
           setCampaigns([]);
           toast.error(msg);
         } else {
-          const formatDate = (
-            value: string | number | Date | null | undefined,
-          ) =>
-            value
-              ? new Date(value).toLocaleDateString(undefined, {
-                  year: "numeric",
-                  month: "short",
-                  day: "numeric",
-                })
-              : undefined;
-
           const baseCampaigns = (ccRows ?? []).map((row: any) => {
-            // Supabase may return nested relation as object or single-element array
-            const c = Array.isArray(row.campaign)
-              ? row.campaign[0]
-              : row.campaign;
+            const c = Array.isArray(row.campaign) ? row.campaign[0] : row.campaign;
             const rate = Number(row.rate ?? c?.compensation ?? 0);
             const contestEndAt = c?.contest_end_at;
             const contestRules = c?.contest_rules as
@@ -968,154 +1126,32 @@ export default function App() {
                 : undefined,
             };
           });
-
-          if (contestError) {
-            console.warn("Contest campaigns fetch error:", contestError);
-          }
-          if (smPanelError) {
-            console.warn("SM panel campaigns fetch error:", smPanelError);
-          }
-
-          const existingCampaignIds = new Set(
-            baseCampaigns
-              .map((c) => c.campaignId)
-              .filter((id): id is string => !!id),
-          );
-
-          const extraContests = (contestRows ?? [])
-            .filter(
-              (row: any) =>
-                row?.campaign_id && !existingCampaignIds.has(row.campaign_id),
-            )
-            .map((row: any) => {
-              const contestEndAt = row.contest_end_at;
-              const contestRules = row.contest_rules as
-                | Campaign["contestRules"]
-                | undefined;
-              return {
-                id: `contest-${row.campaign_id}`,
-                campaignId: row.campaign_id,
-                brand: row.brand ?? "—",
-                brandLogo: row.brand_logo_url ?? undefined,
-                title: row.title ?? "Untitled",
-                platform: row.platform ?? "tiktok",
-                deliverable: row.deliverable ?? "",
-                compensation: Number(row.compensation ?? 0),
-                rate: Number(row.compensation ?? 0),
-                timeline: row.timeline ?? "",
-                status: "offered",
-                deadline: formatDate(contestEndAt),
-                deadlineISO: contestEndAt
-                  ? typeof contestEndAt === "string"
-                    ? contestEndAt
-                    : new Date(contestEndAt).toISOString()
-                  : undefined,
-                offerDate: formatDate(row.created_at),
-                offerDateISO: row.created_at
-                  ? new Date(row.created_at).toISOString()
-                  : undefined,
-                campaignType: row.campaign_type ?? "contest",
-                prizePoolTotal:
-                  row.prize_pool_total != null
-                    ? Number(row.prize_pool_total)
-                    : undefined,
-                contestEndAt: contestEndAt
-                  ? typeof contestEndAt === "string"
-                    ? contestEndAt
-                    : new Date(contestEndAt).toISOString()
-                  : undefined,
-                contestRules: contestRules ?? undefined,
-                contestAudience:
-                  (row.contest_audience as "public" | "fans_only") ?? undefined,
-                smPanelActivityType: row.sm_panel_activity_type ?? undefined,
-                source:
-                  (row.source as "standalone" | "dttracker") ?? "standalone",
-                sourceCampaignId: row.source_campaign_id ?? undefined,
-              };
-            });
-
-          const extraSmPanels = (smPanelRows ?? [])
-            .filter(
-              (row: any) =>
-                row?.campaign_id && !existingCampaignIds.has(row.campaign_id),
-            )
-            .map((row: any) => ({
-              id: `sm_panel-${row.campaign_id}`,
-              campaignId: row.campaign_id,
-              brand: row.brand ?? "—",
-              brandLogo: row.brand_logo_url ?? undefined,
-              title: row.title ?? "Untitled",
-              platform: row.platform ?? "tiktok",
-              deliverable: row.deliverable ?? "",
-              compensation: Number(row.compensation ?? 0),
-              rate: Number(row.compensation ?? 0),
-              timeline: row.timeline ?? "",
-              status: "offered",
-              deadline: undefined,
-              deadlineISO: undefined,
-              offerDate: formatDate(row.created_at),
-              offerDateISO: row.created_at
-                ? new Date(row.created_at).toISOString()
-                : undefined,
-              campaignType: "sm_panel" as const,
-              smPanelActivityType: row.sm_panel_activity_type ?? undefined,
-              source:
-                (row.source as "standalone" | "dttracker") ?? "standalone",
-              sourceCampaignId: row.source_campaign_id ?? undefined,
-            }));
-
-          setCampaigns([...baseCampaigns, ...extraContests, ...extraSmPanels]);
+          setCampaigns(baseCampaigns);
         }
 
-        // Profile
-        const [{ data: profileRow }, { data: creatorRow }] = await Promise.all([
-          supabase
-            .from("profiles")
-            .select(
-              "full_name,brand_name,email,phone,account_type,referral_code,referral_earnings,referral_count,status,force_logout_version,role",
-            )
-            .eq("user_id", session!.user!.id)
-            .maybeSingle(),
-          supabase
-            .from("creators")
-            .select("display_name, tier")
-            .eq("creator_id", session!.user!.id)
-            .maybeSingle(),
-        ]);
-
-        // All users are creators in Dobble Tap
-        const isAdmin =
-          (profileRow?.role &&
-            String(profileRow.role).toLowerCase() === "admin") ||
-          session!.user!.email === "solomonidrissu@gmail.com";
-        setRole(isAdmin ? "admin" : "creator");
         setCreatorTier(creatorRow?.tier ?? null);
         setProfile({
           fullName:
-            profileRow?.full_name ??
-            session!.user!.user_metadata?.full_name ??
-            "",
+            profileRow?.full_name ?? session.user.user_metadata?.full_name ?? "",
           brandName:
             profileRow?.brand_name ??
             profileRow?.full_name ??
             creatorRow?.display_name ??
-            session!.user!.user_metadata?.brand_name ??
+            session.user.user_metadata?.brand_name ??
             "",
-          email: profileRow?.email ?? session!.user!.email ?? "",
-          phone: profileRow?.phone ?? session!.user!.user_metadata?.phone ?? "",
+          email: profileRow?.email ?? session.user.email ?? "",
+          phone: profileRow?.phone ?? session.user.user_metadata?.phone ?? "",
         });
-        const latestForceLogoutVersion = Number(
+        forceLogoutVersionRef.current = Number(
           profileRow?.force_logout_version ?? 0,
         );
-        forceLogoutVersionRef.current = latestForceLogoutVersion;
-
-        // Campaign creation happens in DTTracker, not Dobble Tap
 
         let referralCode = (profileRow?.referral_code ?? "").trim();
         if (!referralCode && profileRow) {
           const { data: ensured } = await supabase.rpc("ensure_referral_code");
           referralCode = (ensured ?? "").trim();
         }
+        if (cancelled) return;
         setReferralData({
           referralCode,
           totalEarnings: Number(profileRow?.referral_earnings ?? 0),
@@ -1123,171 +1159,295 @@ export default function App() {
           referrals: [],
         });
 
-        // Eager-load creator data so the Home setup guide can show completion status without requiring a Profile visit first.
-        const [
-          { data: csaData },
-          { data: cpData },
-          { data: cpkgData },
-          { data: bankData },
-        ] = await Promise.all([
-          supabase
-            .from("creator_social_accounts")
-            .select("*")
-            .eq("creator_id", session!.user!.id),
-          supabase
-            .from("creator_profiles")
-            .select("*")
-            .eq("user_id", session!.user!.id)
-            .maybeSingle(),
-          supabase
-            .from("creator_packages")
-            .select("*")
-            .eq("creator_id", session!.user!.id),
-          supabase
-            .from("bank_accounts")
-            .select(
-              "id,bank_name,bank_code,account_number,account_name,is_primary",
-            )
-            .eq("user_id", session!.user!.id)
-            .order("is_primary", { ascending: false })
-            .limit(1),
-        ]);
-        setCreatorSocial((csaData ?? []) as CreatorSocialRow[]);
-        setCreatorProfile((cpData ?? null) as CreatorProfileRow | null);
-        setCreatorPackages((cpkgData ?? []) as CreatorPackageRow[]);
-        const b = (bankData ?? [])[0];
-        setBankAccount(
-          b
-            ? {
-                id: b.id,
-                bankName: b.bank_name,
-                bankCode: b.bank_code ?? undefined,
-                accountNumber: b.account_number,
-                accountName: b.account_name,
-              }
-            : undefined,
-        );
-
-        // Tier progress for creator dashboard (tier card + "X more to next tier")
-        const { data: tierProgressRows } = await supabase.rpc(
-          "get_creator_tier_progress",
-          { p_creator_id: session!.user!.id },
-        );
-        const tp = (Array.isArray(tierProgressRows) ? tierProgressRows[0] : tierProgressRows) as { tier?: string; completed_count?: number; next_tier?: string | null; completions_needed_for_next?: number } | undefined;
-        if (tp) {
-          setTierProgress({
-            tier: tp.tier ?? "rising",
-            completed_count: Number(tp.completed_count ?? 0),
-            next_tier: tp.next_tier ?? null,
-            completions_needed_for_next: Number(tp.completions_needed_for_next ?? 0),
-          });
+        if (pendingErr) {
+          logDevWarning("Creator request count fetch error:", pendingErr);
+          setCreatorRequestPendingCount(0);
+        } else {
+          setCreatorRequestPendingCount(pendingCount ?? 0);
         }
 
-        // Referral list is still lazy-loaded when user navigates to Profile (see useEffect below) to improve first-paint.
-
-        // Wallet (creators only; agencies may have no wallet)
-        const { data: creator } = await supabase
-          .from("creators")
-          .select("wallet_id")
-          .eq("creator_id", session!.user!.id)
-          .maybeSingle();
-        const walletId = creator?.wallet_id as string | undefined;
+        const walletId = creatorRow?.wallet_id as string | undefined;
         if (walletId) {
           const { data: bal } = await supabase
             .from("wallet_balances")
             .select("*")
             .eq("wallet_id", walletId)
             .maybeSingle();
+          if (cancelled) return;
           setWalletBalance({
             available: Number(bal?.available_balance ?? 0),
             pending: Number(bal?.pending_earnings ?? 0),
             locked: Number(bal?.pending_withdrawals ?? 0),
             lifetime: Number(bal?.lifetime_earned ?? 0),
           });
-
           walletIdRef.current = walletId;
-          const { data: ledgerRows } = await supabase
-            .from("wallet_ledger")
-            .select(
-              "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))",
-            )
-            .eq("wallet_id", walletId)
-            .order("created_at", { ascending: false })
-            .range(0, 19);
-
-          const mapped = (ledgerRows ?? []).map((l: any) => ({
-            id: l.ledger_id,
-            type: l.type,
-            amount: Number(l.amount),
-            status:
-              l.status === "completed"
-                ? "cleared"
-                : l.status === "failed"
-                  ? "reversed"
-                  : "pending",
-            campaign: l.cc?.campaign?.title ?? undefined,
-            date: l.created_at
-              ? new Date(l.created_at).toLocaleDateString(undefined, {
-                  year: "numeric",
-                  month: "short",
-                  day: "numeric",
-                })
-              : "",
-          }));
-          setTransactions(mapped);
-          setHasMoreTransactions((ledgerRows ?? []).length === 20);
         } else {
           walletIdRef.current = null;
-          setHasMoreTransactions(false);
+          setWalletBalance({
+            available: 0,
+            pending: 0,
+            locked: 0,
+            lifetime: 0,
+          });
         }
 
-        const { count: pendingCount, error: pendingErr } = await supabase
-          .from("creator_request_items")
-          .select("id", { count: "exact", head: true })
-          .eq("creator_id", session!.user!.id)
-          .eq("status", "pending");
-        if (pendingErr) {
-          console.warn("Creator request count fetch error:", pendingErr);
-          setCreatorRequestPendingCount(0);
+        setDataLoading(false);
+        initialLoadDone.current = true;
+
+        void (async () => {
+          try {
+            const nowIso = new Date().toISOString();
+            const [{ data: contestRows, error: contestError }, { data: smPanelRows, error: smPanelError }] =
+              await Promise.all([
+                supabase
+                  .from("campaigns")
+                  .select(
+                    "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,prize_pool_total,contest_end_at,contest_rules,contest_audience,sm_panel_activity_type,source,source_campaign_id,created_at",
+                  )
+                  .eq("campaign_type", "contest")
+                  .eq("source", "dttracker")
+                  .or(`contest_end_at.gt.${nowIso},contest_end_at.is.null`)
+                  .order("created_at", { ascending: false }),
+                supabase
+                  .from("campaigns")
+                  .select(
+                    "campaign_id,brand,brand_logo_url,title,platform,deliverable,timeline,compensation,campaign_type,sm_panel_activity_type,source,source_campaign_id,created_at",
+                  )
+                  .eq("campaign_type", "sm_panel")
+                  .eq("source", "dttracker")
+                  .order("created_at", { ascending: false }),
+              ]);
+            if (cancelled) return;
+            if (contestError) logDevWarning("Contest campaigns fetch error:", contestError);
+            if (smPanelError) logDevWarning("SM panel campaigns fetch error:", smPanelError);
+            setCampaigns((prev) => {
+              const existingCampaignIds = new Set(
+                prev.map((c) => c.campaignId).filter((id): id is string => !!id),
+              );
+              const extraContests = (contestRows ?? [])
+                .filter(
+                  (row: any) =>
+                    row?.campaign_id && !existingCampaignIds.has(row.campaign_id),
+                )
+                .map((row: any) => {
+                  const contestEndAt = row.contest_end_at;
+                  const contestRules = row.contest_rules as
+                    | Campaign["contestRules"]
+                    | undefined;
+                  return {
+                    id: `contest-${row.campaign_id}`,
+                    campaignId: row.campaign_id,
+                    brand: row.brand ?? "—",
+                    brandLogo: row.brand_logo_url ?? undefined,
+                    title: row.title ?? "Untitled",
+                    platform: row.platform ?? "tiktok",
+                    deliverable: row.deliverable ?? "",
+                    compensation: Number(row.compensation ?? 0),
+                    rate: Number(row.compensation ?? 0),
+                    timeline: row.timeline ?? "",
+                    status: "offered",
+                    deadline: formatDate(contestEndAt),
+                    deadlineISO: contestEndAt
+                      ? typeof contestEndAt === "string"
+                        ? contestEndAt
+                        : new Date(contestEndAt).toISOString()
+                      : undefined,
+                    offerDate: formatDate(row.created_at),
+                    offerDateISO: row.created_at
+                      ? new Date(row.created_at).toISOString()
+                      : undefined,
+                    campaignType: row.campaign_type ?? "contest",
+                    prizePoolTotal:
+                      row.prize_pool_total != null
+                        ? Number(row.prize_pool_total)
+                        : undefined,
+                    contestEndAt: contestEndAt
+                      ? typeof contestEndAt === "string"
+                        ? contestEndAt
+                        : new Date(contestEndAt).toISOString()
+                      : undefined,
+                    contestRules: contestRules ?? undefined,
+                    contestAudience:
+                      (row.contest_audience as "public" | "fans_only") ??
+                      undefined,
+                    smPanelActivityType: row.sm_panel_activity_type ?? undefined,
+                    source:
+                      (row.source as "standalone" | "dttracker") ?? "standalone",
+                    sourceCampaignId: row.source_campaign_id ?? undefined,
+                  };
+                });
+
+              const extraSmPanels = (smPanelRows ?? [])
+                .filter(
+                  (row: any) =>
+                    row?.campaign_id && !existingCampaignIds.has(row.campaign_id),
+                )
+                .map((row: any) => ({
+                  id: `sm_panel-${row.campaign_id}`,
+                  campaignId: row.campaign_id,
+                  brand: row.brand ?? "—",
+                  brandLogo: row.brand_logo_url ?? undefined,
+                  title: row.title ?? "Untitled",
+                  platform: row.platform ?? "tiktok",
+                  deliverable: row.deliverable ?? "",
+                  compensation: Number(row.compensation ?? 0),
+                  rate: Number(row.compensation ?? 0),
+                  timeline: row.timeline ?? "",
+                  status: "offered",
+                  deadline: undefined,
+                  deadlineISO: undefined,
+                  offerDate: formatDate(row.created_at),
+                  offerDateISO: row.created_at
+                    ? new Date(row.created_at).toISOString()
+                    : undefined,
+                  campaignType: "sm_panel" as const,
+                  smPanelActivityType: row.sm_panel_activity_type ?? undefined,
+                  source:
+                    (row.source as "standalone" | "dttracker") ?? "standalone",
+                  sourceCampaignId: row.source_campaign_id ?? undefined,
+                }));
+              return [...prev, ...extraContests, ...extraSmPanels];
+            });
+          } catch (error) {
+            logDevWarning("Deferred campaigns fetch failed:", error);
+          }
+        })();
+
+        void (async () => {
+          try {
+            const [
+              { data: csaData },
+              { data: cpData },
+              { data: cpkgData },
+              { data: bankData },
+              { data: tierProgressRows },
+            ] = await Promise.all([
+              supabase
+                .from("creator_social_accounts")
+                .select("*")
+                .eq("creator_id", userId),
+              supabase
+                .from("creator_profiles")
+                .select("*")
+                .eq("user_id", userId)
+                .maybeSingle(),
+              supabase
+                .from("creator_packages")
+                .select("*")
+                .eq("creator_id", userId),
+              supabase
+                .from("bank_accounts")
+                .select(
+                  "id,bank_name,bank_code,account_number,account_name,is_primary",
+                )
+                .eq("user_id", userId)
+                .order("is_primary", { ascending: false })
+                .limit(1),
+              supabase.rpc("get_creator_tier_progress", { p_creator_id: userId }),
+            ]);
+            if (cancelled) return;
+            setCreatorSocial((csaData ?? []) as CreatorSocialRow[]);
+            setCreatorProfile((cpData ?? null) as CreatorProfileRow | null);
+            setCreatorPackages((cpkgData ?? []) as CreatorPackageRow[]);
+            const b = (bankData ?? [])[0];
+            setBankAccount(
+              b
+                ? {
+                    id: b.id,
+                    bankName: b.bank_name,
+                    bankCode: b.bank_code ?? undefined,
+                    accountNumber: b.account_number,
+                    accountName: b.account_name,
+                  }
+                : undefined,
+            );
+            const tp = (Array.isArray(tierProgressRows)
+              ? tierProgressRows[0]
+              : tierProgressRows) as
+              | {
+                  tier?: string;
+                  completed_count?: number;
+                  next_tier?: string | null;
+                  completions_needed_for_next?: number;
+                }
+              | undefined;
+            if (tp) {
+              setTierProgress({
+                tier: tp.tier ?? "rising",
+                completed_count: Number(tp.completed_count ?? 0),
+                next_tier: tp.next_tier ?? null,
+                completions_needed_for_next: Number(
+                  tp.completions_needed_for_next ?? 0,
+                ),
+              });
+            }
+          } catch (error) {
+            logDevWarning("Deferred profile details fetch failed:", error);
+          }
+        })();
+
+        if (walletIdRef.current) {
+          void (async () => {
+            try {
+              const { data: ledgerRows } = await supabase
+                .from("wallet_ledger")
+                .select(
+                  "ledger_id,type,amount,status,created_at,creator_campaign_id,cc:creator_campaigns(campaign:campaigns(title))",
+                )
+                .eq("wallet_id", walletIdRef.current)
+                .order("created_at", { ascending: false })
+                .range(0, 19);
+              if (cancelled) return;
+              const mapped = (ledgerRows ?? []).map((l: any) => ({
+                id: l.ledger_id,
+                type: l.type,
+                amount: Number(l.amount),
+                status:
+                  l.status === "completed"
+                    ? "cleared"
+                    : l.status === "failed"
+                      ? "reversed"
+                      : "pending",
+                campaign: l.cc?.campaign?.title ?? undefined,
+                date: l.created_at
+                  ? new Date(l.created_at).toLocaleDateString(undefined, {
+                      year: "numeric",
+                      month: "short",
+                      day: "numeric",
+                    })
+                  : "",
+              }));
+              setTransactions(mapped);
+              setHasMoreTransactions((ledgerRows ?? []).length === 20);
+            } catch (error) {
+              logDevWarning("Deferred wallet ledger fetch failed:", error);
+            }
+          })();
         } else {
-          setCreatorRequestPendingCount(pendingCount ?? 0);
+          setTransactions([]);
+          setHasMoreTransactions(false);
         }
       } catch (e) {
+        if (cancelled) return;
         debugRenderEvent("App data-load error", {
           message: e instanceof Error ? e.message : "Failed to load data",
         });
         setDataError(e instanceof Error ? e.message : "Failed to load data");
+        setDataLoading(false);
+        initialLoadDone.current = true;
       } finally {
         const elapsed = Date.now() - loadStartedAt;
-        if (elapsed < MIN_INITIAL_LOADING_MS) {
-          await new Promise((resolve) =>
-            setTimeout(resolve, MIN_INITIAL_LOADING_MS - elapsed),
-          );
-        }
-        setDataLoading(false);
-        setRoleLoading(false);
-        initialLoadDone.current = true;
         debugRenderEvent("App data-load complete", {
           elapsedMs: elapsed,
-          campaigns: campaigns.length,
-          transactions: transactions.length,
-          creatorSocial: creatorSocial.length,
-          creatorPackages: creatorPackages.length,
         });
       }
     };
 
-    load();
-  }, [session?.user?.id, refreshSeq]);
-
-  useEffect(() => {
-    if (!session?.user?.id) {
-      setRole(null);
-      setRoleLoading(false);
-      return;
-    }
-    setRoleLoading(!hydratedFromSnapshotRef.current);
-  }, [session?.user?.id]);
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id, refreshSeq, role, roleLoading]);
 
   // When viewing Profile, ensure referral code exists (generate via RPC if missing) then refetch
   useEffect(() => {
@@ -1819,8 +1979,29 @@ export default function App() {
   };
 
   const signOutAndRedirect = useCallback(async () => {
+    // Prevent onAuthStateChange from re-applying a stale session
+    signingOutRef.current = true;
     const userId = session?.user?.id;
-    await supabase.auth.signOut();
+    try {
+      await supabase.auth.signOut({ scope: 'local' });
+    } catch {
+      // force-clear even if library throws
+    }
+    // Belt-and-suspenders: nuke the Supabase localStorage token directly
+    // in case signOut({ scope: 'local' }) silently failed to clear it.
+    try {
+      const projectRef = (import.meta.env.VITE_SUPABASE_URL as string)
+        .replace('https://', '')
+        .split('.')[0];
+      localStorage.removeItem(`sb-${projectRef}-auth-token`);
+      localStorage.removeItem("dobbletap_setup_progress");
+    } catch {
+      // storage access can fail in some contexts
+    }
+    // Manually clear session state
+    setSession(null);
+    setRole(null);
+    setRoleLoading(false);
     if (userId) clearCreatorSnapshot(userId);
     navigate("/login");
   }, [navigate, session?.user?.id]);
@@ -2482,7 +2663,7 @@ export default function App() {
 
   // Render auth flow
   // Always render reset-password immediately — it handles its own auth state
-  if ((sessionLoading || roleLoading) && window.location.pathname !== "/reset-password") {
+  if (sessionLoading && location.pathname !== "/reset-password") {
     return <FullScreenLoader label="Loading your workspace..." />;
   }
 
@@ -2568,10 +2749,25 @@ export default function App() {
                     </button>
                   </div>
                   <div className="p-2">
-                    <ActivityFeed
-                      userId={session.user.id}
-                      variant="dropdown"
-                    />
+                    {notificationOpen ? (
+                      <Suspense
+                        fallback={
+                          <div className="space-y-2 p-1">
+                            {[1, 2, 3].map((i) => (
+                              <Skeleton
+                                key={i}
+                                className="h-14 rounded-lg bg-white/[0.06]"
+                              />
+                            ))}
+                          </div>
+                        }
+                      >
+                        <ActivityFeed
+                          userId={session.user.id}
+                          variant="dropdown"
+                        />
+                      </Suspense>
+                    ) : null}
                   </div>
                   <div className="border-t border-white/[0.06] p-2">
                     <button
@@ -2628,6 +2824,7 @@ export default function App() {
             !dataError &&
             dataLoading &&
             !initialLoadDone.current &&
+            currentScreen !== "home" &&
             currentScreen !== "campaign-detail" && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
                 <div className="flex items-center gap-3">
@@ -2651,6 +2848,7 @@ export default function App() {
             {(!isAuthenticated || !dataError) &&
               (!dataLoading ||
                 initialLoadDone.current ||
+                currentScreen === "home" ||
                 currentScreen === "campaign-detail") && (
                 <>
                   {currentScreen === "home" && (
@@ -2835,21 +3033,42 @@ export default function App() {
         />
       )}
 
-      <MobileNav
-        isOpen={isMobileNavOpen}
-        onClose={() => setIsMobileNavOpen(false)}
-        currentScreen={currentScreen}
-        accountType={accountType}
-        onNavigate={handleNavigate}
-        isAuthenticated={isAuthenticated}
-        onToggleAuth={handleToggleAuth}
-        role={canAccessAdminView ? "admin" : role}
-        onNavigateToAdmin={
-          canAccessAdminView ? handleSwitchToAdminView : undefined
-        }
-        pendingRequestsCount={creatorRequestPendingCount}
-      />
+      {hasLoadedMobileNav && (
+        <Suspense fallback={null}>
+          <MobileNav
+            isOpen={isMobileNavOpen}
+            onClose={() => setIsMobileNavOpen(false)}
+            currentScreen={currentScreen}
+            accountType={accountType}
+            onNavigate={handleNavigate}
+            isAuthenticated={isAuthenticated}
+            onToggleAuth={handleToggleAuth}
+            role={canAccessAdminView ? "admin" : role}
+            onNavigateToAdmin={
+              canAccessAdminView ? handleSwitchToAdminView : undefined
+            }
+            pendingRequestsCount={creatorRequestPendingCount}
+          />
+        </Suspense>
+      )}
     </div>
+  );
+
+  // Role resolves synchronously from JWT user_metadata in applySession(),
+  // so we can skip the /auth/handoff intermediate and go directly to the right path.
+  const authenticatedEntryRedirect = <Navigate to={authenticatedHomePath} replace />;
+  const authenticatedRedirect = <Navigate to={authenticatedHomePath} replace />;
+  const authHandoffElement = !isAuthenticated ? (
+    <Navigate to="/login" replace />
+  ) : roleError ? (
+    <RoleResolutionError
+      message={roleError}
+      onRetry={handleRetryRoleResolve}
+    />
+  ) : isRoleResolved ? (
+    authenticatedRedirect
+  ) : (
+    <FullScreenLoader label="Loading your workspace..." />
   );
 
   return (
@@ -2860,7 +3079,7 @@ export default function App() {
             path="/login"
             element={
               isAuthenticated ? (
-                <Navigate to={authenticatedHomePath} replace />
+                authenticatedEntryRedirect
               ) : (
                 <LoginPage onSwitchToSignup={switchToSignup} />
               )
@@ -2870,7 +3089,7 @@ export default function App() {
             path="/signup"
             element={
               isAuthenticated ? (
-                <Navigate to={authenticatedHomePath} replace />
+                authenticatedEntryRedirect
               ) : signupStep === 1 ? (
                 <SignupAccountPage
                   onComplete={handleAccountComplete}
@@ -2895,6 +3114,7 @@ export default function App() {
               )
             }
           />
+          <Route path="/auth/handoff" element={authHandoffElement} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/join/:code" element={<JoinRedirect />} />
           <Route path="/execute" element={<ExecuteFromDTTracker />} />
@@ -2911,8 +3131,10 @@ export default function App() {
                 sessionLoading={sessionLoading}
                 isAuthenticated={isAuthenticated}
                 roleLoading={roleLoading}
+                roleError={roleError}
                 role={role}
                 allowAdminAccess={canAccessAdminView}
+                onRetryRoleResolve={handleRetryRoleResolve}
               >
                 {adminView}
               </AdminRouteGuard>
@@ -2924,6 +3146,10 @@ export default function App() {
               <CreatorRouteGuard
                 sessionLoading={sessionLoading}
                 isAuthenticated={isAuthenticated}
+                roleLoading={roleLoading}
+                roleError={roleError}
+                role={role}
+                onRetryRoleResolve={handleRetryRoleResolve}
                 accountType={accountType}
                 currentScreen={currentScreen}
                 setCurrentScreen={setCurrentScreen}
@@ -2940,7 +3166,7 @@ export default function App() {
             path="/"
             element={
               isAuthenticated ? (
-                <Navigate to={authenticatedHomePath} replace />
+                authenticatedEntryRedirect
               ) : (
                 <HeroPage />
               )
@@ -2949,48 +3175,6 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
-      {canUseDevViewSwitch &&
-        isAuthenticated &&
-        !sessionLoading &&
-        !roleLoading && (
-          <div className="fixed bottom-4 right-4 z-[70] rounded-xl border border-white/[0.14] bg-[#0A0A0A]/90 backdrop-blur px-2.5 py-2 shadow-2xl">
-            <div className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
-              View Mode
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={handleSwitchToCreatorView}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                  effectiveViewMode === "creator"
-                    ? "bg-white text-black"
-                    : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
-                }`}
-              >
-                Creator
-              </button>
-              <button
-                type="button"
-                onClick={handleSwitchToAdminView}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                  effectiveViewMode === "admin"
-                    ? "bg-white text-black"
-                    : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
-                }`}
-              >
-                Admin
-              </button>
-              <button
-                type="button"
-                onClick={handleResetViewMode}
-                className="rounded-md px-2 py-1.5 text-[11px] font-medium text-slate-400 hover:text-white transition-colors"
-                title="Use your real account role"
-              >
-                Reset
-              </button>
-            </div>
-          </div>
-        )}
       <Toaster richColors position="top-center" />
     </>
   );

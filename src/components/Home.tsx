@@ -8,10 +8,10 @@ import {
   ArrowUpRight,
   Sparkles,
 } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import type { Campaign } from "../app-types";
 import { formatCurrency, Currency } from "../utils/currency";
-import { EngagementChart } from "./EngagementChart";
 import { CreatorSetupGuide } from "./CreatorSetupGuide";
 import type { CreatorProfileRow, CreatorSocialRow, CreatorPackageRow } from "./CreatorProfile/types";
 
@@ -88,6 +88,10 @@ const PRIORITY_CTA: Record<string, string> = {
   proof:     "Upload Proof →",
 };
 
+const EngagementChart = lazy(() =>
+  import("./EngagementChart").then((m) => ({ default: m.EngagementChart })),
+);
+
 export function Home({
   walletBalance,
   workSummary,
@@ -111,6 +115,8 @@ export function Home({
   tierProgress,
 }: HomeProps) {
   const tier = TIER_CONFIG[creatorTier ?? "rising"] ?? TIER_CONFIG.rising;
+  const chartSectionRef = useRef<HTMLDivElement | null>(null);
+  const [shouldLoadChart, setShouldLoadChart] = useState(false);
 
   // Tier progress percentage (capped at 100)
   const tierMax = (tierProgress?.completed_count ?? 0) + (tierProgress?.completions_needed_for_next ?? 0);
@@ -120,6 +126,29 @@ export function Home({
 
   const totalUrgent = workSummary.pendingOffers + workSummary.needsAction;
   const greeting = userDisplayName ? `Welcome back, ${userDisplayName}` : "Welcome back";
+
+  useEffect(() => {
+    if (!engagementData.length || shouldLoadChart) return;
+    const section = chartSectionRef.current;
+    if (!section || typeof window === "undefined") {
+      setShouldLoadChart(true);
+      return;
+    }
+    if (!("IntersectionObserver" in window)) {
+      setShouldLoadChart(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setShouldLoadChart(true);
+        observer.disconnect();
+      },
+      { rootMargin: "220px 0px" },
+    );
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [engagementData.length, shouldLoadChart]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8 space-y-4 sm:space-y-6 lg:space-y-8">
@@ -132,7 +161,7 @@ export function Home({
             {totalUrgent} item{totalUrgent !== 1 ? "s" : ""} need your attention
           </p>
         ) : (
-          <p className="text-sm text-slate-500 mt-1">Here's your overview for today</p>
+          <p className="text-sm text-slate-300 mt-1">Here's your overview for today</p>
         )}
       </div>
 
@@ -145,6 +174,7 @@ export function Home({
           creatorPackages={creatorPackages}
           bankAccount={bankAccount}
           onNavigateToProfile={onNavigateToProfile}
+          hideWhenComplete
         />
       )}
 
@@ -183,14 +213,16 @@ export function Home({
           {/* Wallet CTAs */}
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={onWithdraw}
               className="px-5 py-2.5 bg-white text-black rounded-lg text-sm font-semibold hover:bg-white/90 transition-colors"
             >
               Withdraw Earnings
             </button>
             <button
+              type="button"
               onClick={onNavigateToWallet}
-              className="px-4 py-2.5 text-slate-400 text-sm font-medium hover:text-white transition-colors flex items-center gap-1.5 border border-white/[0.08] rounded-lg hover:border-white/[0.16]"
+              className="px-4 py-2.5 text-slate-300 text-sm font-medium hover:text-white transition-colors flex items-center gap-1.5 border border-white/[0.08] rounded-lg hover:border-white/[0.16]"
             >
               View Wallet
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -332,13 +364,13 @@ export function Home({
             <div className="flex-1 min-w-0">
               <p className="text-xs text-amber-400/70 font-medium uppercase tracking-wider mb-0.5">Upcoming deadline</p>
               <p className="text-sm font-semibold text-white truncate">{workSummary.nextDeadline.campaign}</p>
-              <p className="text-xs text-slate-500 mt-0.5">{workSummary.nextDeadline.date}</p>
+              <p className="text-xs text-slate-300 mt-0.5">{workSummary.nextDeadline.date}</p>
             </div>
             <div className="text-right flex-shrink-0">
               <div className="text-2xl sm:text-3xl font-bold text-amber-400 tabular-nums">
                 {workSummary.nextDeadline.daysLeft}
               </div>
-              <div className="text-xs text-slate-500">days left</div>
+              <div className="text-xs text-slate-300">days left</div>
             </div>
           </div>
         </motion.div>
@@ -368,7 +400,7 @@ export function Home({
           <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6 flex flex-col items-center gap-2 text-center">
             <CheckCircle2 className="w-8 h-8 text-emerald-400" />
             <p className="text-sm font-semibold text-white">You're all caught up</p>
-            <p className="text-xs text-slate-500">No pending actions right now. Check back when new offers arrive.</p>
+            <p className="text-xs text-slate-300">No pending actions right now. Check back when new offers arrive.</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -410,6 +442,7 @@ export function Home({
 
       {/* ── Engagement chart ── */}
       <motion.div
+        ref={chartSectionRef}
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.25 }}
@@ -421,10 +454,22 @@ export function Home({
           <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6 flex flex-col items-center gap-2 text-center">
             <TrendingUp className="w-8 h-8 text-slate-600" />
             <p className="text-sm font-semibold text-white">No engagement data yet</p>
-            <p className="text-xs text-slate-500">Complete your first campaign to start seeing engagement metrics here.</p>
+            <p className="text-xs text-slate-300">Complete your first campaign to start seeing engagement metrics here.</p>
+          </div>
+        ) : !shouldLoadChart ? (
+          <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6">
+            <p className="text-sm text-slate-300">Engagement chart loads when you reach this section.</p>
           </div>
         ) : (
-          <EngagementChart data={engagementData} defaultMetric="engagements" defaultRange="30d" />
+          <Suspense
+            fallback={
+              <div className="bg-[#0D0D0D]/50 border border-white/[0.06] rounded-xl p-6">
+                <p className="text-sm text-slate-300">Loading engagement chart...</p>
+              </div>
+            }
+          >
+            <EngagementChart data={engagementData} defaultMetric="engagements" defaultRange="30d" />
+          </Suspense>
         )}
       </motion.div>
 

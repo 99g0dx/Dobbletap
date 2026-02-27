@@ -119,12 +119,14 @@ export function EngagementChart({
               return (
                 <button
                   key={metric}
+                  type="button"
                   onClick={() => setSelectedMetric(metric)}
                   className={`px-2 py-1 rounded-md text-xs font-medium transition-colors ${
                     selectedMetric === metric
                       ? "bg-white/[0.08] text-white"
                       : "text-slate-500 hover:text-slate-300"
                   }`}
+                  aria-label={`Show ${metric}`}
                   title={metric}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -137,6 +139,7 @@ export function EngagementChart({
             {(["7d", "30d", "90d"] as RangeType[]).map((range) => (
               <button
                 key={range}
+                type="button"
                 onClick={() => setSelectedRange(range)}
                 className={`px-2 sm:px-3 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                   selectedRange === range
