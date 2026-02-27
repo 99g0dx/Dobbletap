@@ -59,6 +59,16 @@
       target: 'esnext',
       outDir: 'build',
       minify: 'esbuild',
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+            'vendor-supabase': ['@supabase/supabase-js'],
+            'vendor-charts': ['recharts'],
+            'vendor-ui': ['lucide-react', 'sonner', 'motion'],
+          },
+        },
+      },
     },
     esbuild: mode === 'production' ? { drop: ['console', 'debugger'] } : undefined,
     server: {

@@ -16,6 +16,7 @@ import { motion } from "motion/react";
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "../utils/supabase/client";
 import { Skeleton } from "./ui/skeleton";
+import { debugRenderEvent, useRenderDebug } from "../utils/render-debug";
 
 /* ------------------------------------------------------------------ */
 /*  Types                                                              */
@@ -221,6 +222,16 @@ function groupByTime(items: ActivityItem[]) {
 
 const READ_KEY = "activity_last_read";
 const CLEARED_KEY = "activity_cleared_at";
+const UNREAD_FOCUS_REVALIDATE_MS = 5 * 60_000;
+
+type UnreadCacheEntry = {
+  lastRead: string;
+  checkedAt: number;
+  hasUnread: boolean;
+  inflight?: Promise<boolean>;
+};
+
+const unreadCache = new Map<string, UnreadCacheEntry>();
 
 function getLastRead(userId: string): string {
   try {
@@ -359,6 +370,14 @@ export function ActivityFeed({ userId, variant = "page", onNavigateToCampaign, o
   const [clearedAt, setClearedAt] = useState(() => getClearedAt(userId));
   const [activeFilter, setActiveFilter] = useState<FilterCategory>("all");
   const isDropdown = variant === "dropdown";
+
+  useRenderDebug("ActivityFeed", {
+    userId,
+    variant,
+    loading,
+    itemsCount: items.length,
+    activeFilter,
+  });
 
   const handleClearAll = useCallback(() => {
     clearAllActivities(userId);
@@ -841,41 +860,98 @@ export function ActivityFeed({ userId, variant = "page", onNavigateToCampaign, o
 export function UnreadDot({ userId }: { userId: string }) {
   const [hasUnread, setHasUnread] = useState(false);
 
+  useRenderDebug("UnreadDot", {
+    userId,
+    hasUnread,
+  });
+
   useEffect(() => {
     let cancelled = false;
 
-    const check = async () => {
-      const lastRead = getLastRead(userId);
-      try {
-        // Check if any creator_campaigns were updated after lastRead
-        const { count } = await supabase
-          .from("creator_campaigns")
-          .select("id", { count: "exact", head: true })
-          .eq("creator_id", userId)
-          .gt("updated_at", lastRead);
-        if (!cancelled && (count ?? 0) > 0) {
-          setHasUnread(true);
-          return;
-        }
+    const fetchHasUnread = async (lastRead: string): Promise<boolean> => {
+      const { data: campaignRows, error: campaignError } = await supabase
+        .from("creator_campaigns")
+        .select("id")
+        .eq("creator_id", userId)
+        .gt("updated_at", lastRead)
+        .limit(1);
 
-        // Check contest entries
-        const { count: contestCount } = await supabase
-          .from("contest_entries")
-          .select("id", { count: "exact", head: true })
-          .eq("creator_id", userId)
-          .gt("updated_at", lastRead);
-        if (!cancelled) {
-          setHasUnread((contestCount ?? 0) > 0);
-        }
-      } catch {
-        // Silently fail
-      }
+      if (campaignError) throw campaignError;
+      if ((campaignRows?.length ?? 0) > 0) return true;
+
+      const { data: contestRows, error: contestError } = await supabase
+        .from("contest_entries")
+        .select("id")
+        .eq("creator_id", userId)
+        .gt("updated_at", lastRead)
+        .limit(1);
+
+      if (contestError) throw contestError;
+      return (contestRows?.length ?? 0) > 0;
     };
 
-    check();
+    const check = async (force = false) => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return;
+      }
+      const lastRead = getLastRead(userId);
+      const now = Date.now();
+      const cached = unreadCache.get(userId);
 
-    // Re-check periodically (every 30s)
-    const interval = setInterval(check, 30_000);
+      if (
+        cached &&
+        cached.lastRead === lastRead &&
+        (!force || now - cached.checkedAt < UNREAD_FOCUS_REVALIDATE_MS)
+      ) {
+        if (!cancelled) setHasUnread(cached.hasUnread);
+        return;
+      }
+
+      if (cached?.inflight) {
+        const result = await cached.inflight.catch(() => false);
+        if (!cancelled) setHasUnread(result);
+        return;
+      }
+
+      const inflight = fetchHasUnread(lastRead)
+        .then((result) => {
+          debugRenderEvent("UnreadDot fetch result", {
+            userId,
+            hasUnread: result,
+            lastRead,
+          });
+          unreadCache.set(userId, {
+            lastRead,
+            checkedAt: Date.now(),
+            hasUnread: result,
+          });
+          return result;
+        })
+        .catch(() => {
+          const previous = unreadCache.get(userId);
+          return previous?.hasUnread ?? false;
+        });
+
+      unreadCache.set(userId, {
+        lastRead,
+        checkedAt: now,
+        hasUnread: cached?.hasUnread ?? false,
+        inflight,
+      });
+
+      const result = await inflight;
+      if (!cancelled) setHasUnread(result);
+    };
+
+    void check(false);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        debugRenderEvent("UnreadDot visibility recheck", { userId });
+        void check(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     // Also listen for realtime changes
     const channel = supabase
@@ -889,6 +965,12 @@ export function UnreadDot({ userId }: { userId: string }) {
           filter: `creator_id=eq.${userId}`,
         },
         () => {
+          debugRenderEvent("UnreadDot realtime campaign change", { userId });
+          unreadCache.set(userId, {
+            lastRead: getLastRead(userId),
+            checkedAt: Date.now(),
+            hasUnread: true,
+          });
           if (!cancelled) setHasUnread(true);
         },
       )
@@ -901,6 +983,12 @@ export function UnreadDot({ userId }: { userId: string }) {
           filter: `creator_id=eq.${userId}`,
         },
         () => {
+          debugRenderEvent("UnreadDot realtime contest change", { userId });
+          unreadCache.set(userId, {
+            lastRead: getLastRead(userId),
+            checkedAt: Date.now(),
+            hasUnread: true,
+          });
           if (!cancelled) setHasUnread(true);
         },
       )
@@ -908,7 +996,7 @@ export function UnreadDot({ userId }: { userId: string }) {
 
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       channel.unsubscribe();
     };
   }, [userId]);
@@ -916,7 +1004,15 @@ export function UnreadDot({ userId }: { userId: string }) {
   // Listen for localStorage changes (when ActivityFeed marks as read)
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === `${READ_KEY}_${userId}`) {
+      if (
+        e.key === `${READ_KEY}_${userId}` ||
+        e.key === `${CLEARED_KEY}_${userId}`
+      ) {
+        unreadCache.set(userId, {
+          lastRead: getLastRead(userId),
+          checkedAt: Date.now(),
+          hasUnread: false,
+        });
         setHasUnread(false);
       }
     };

@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { supabase } from '../utils/supabase/client';
 import { toast } from 'sonner';
 import type { VerificationUpdate } from '../app-types';
+import { debugRenderEvent, useRenderDebug } from '../utils/render-debug';
 
 interface CampaignUpdate {
   id: string;
@@ -34,14 +35,28 @@ export function useVerificationStatus({
   onStatusChange,
   onNavigate,
 }: UseVerificationStatusOptions) {
+  useRenderDebug("useVerificationStatus", {
+    creatorId: creatorId || null,
+  });
+
+  const onStatusChangeRef = useRef(onStatusChange);
+  const onNavigateRef = useRef(onNavigate);
+
+  useEffect(() => {
+    onStatusChangeRef.current = onStatusChange;
+  }, [onStatusChange]);
+
+  useEffect(() => {
+    onNavigateRef.current = onNavigate;
+  }, [onNavigate]);
+
   useEffect(() => {
     if (!creatorId) return;
-
-    console.log('[verification-status] Setting up real-time listeners for creator:', creatorId);
+    debugRenderEvent("useVerificationStatus subscribe", { creatorId });
 
     // Channel 1: SM Panel & Regular Campaign verification
     const campaignChannel = supabase
-      .channel('campaign-verification-updates')
+      .channel(`campaign-verification-updates-${creatorId}`)
       .on(
         'postgres_changes',
         {
@@ -51,8 +66,6 @@ export function useVerificationStatus({
           filter: `creator_id=eq.${creatorId}`,
         },
         (payload) => {
-          console.log('[verification-status] Campaign update received:', payload);
-
           const update = payload.new as CampaignUpdate;
           const old = payload.old as CampaignUpdate;
 
@@ -61,11 +74,18 @@ export function useVerificationStatus({
           const newSMStatus = update?.sm_verification_status;
 
           if (oldSMStatus !== newSMStatus && newSMStatus) {
-            handleSMPanelUpdate(update, newSMStatus, onNavigate);
+            debugRenderEvent("useVerificationStatus campaign payload", {
+              creatorId,
+              campaignId: update.id,
+              oldSMStatus,
+              newSMStatus,
+              status: update.status,
+            });
+            handleSMPanelUpdate(update, newSMStatus, onNavigateRef.current);
 
             // Call callback if provided
-            if (onStatusChange) {
-              onStatusChange({
+            if (onStatusChangeRef.current) {
+              onStatusChangeRef.current({
                 type: 'sm_panel',
                 campaignId: update.id,
                 newStatus: newSMStatus,
@@ -77,13 +97,11 @@ export function useVerificationStatus({
           }
         }
       )
-      .subscribe((status) => {
-        console.log('[verification-status] Campaign channel subscription status:', status);
-      });
+      .subscribe();
 
     // Channel 2: Contest verification
     const contestChannel = supabase
-      .channel('contest-verification-updates')
+      .channel(`contest-verification-updates-${creatorId}`)
       .on(
         'postgres_changes',
         {
@@ -93,8 +111,6 @@ export function useVerificationStatus({
           filter: `creator_id=eq.${creatorId}`,
         },
         (payload) => {
-          console.log('[verification-status] Contest update received:', payload);
-
           const update = payload.new as ContestUpdate;
           const old = payload.old as ContestUpdate;
 
@@ -107,10 +123,21 @@ export function useVerificationStatus({
           const newEntryStatus = update?.status;
 
           if (oldStatus !== newStatus && newStatus) {
-            handleContestUpdate(update, newStatus, 'verification', onNavigate);
+            debugRenderEvent("useVerificationStatus contest verification payload", {
+              creatorId,
+              campaignId: update.campaign_id,
+              oldStatus,
+              newStatus,
+            });
+            handleContestUpdate(
+              update,
+              newStatus,
+              'verification',
+              onNavigateRef.current,
+            );
 
-            if (onStatusChange) {
-              onStatusChange({
+            if (onStatusChangeRef.current) {
+              onStatusChangeRef.current({
                 type: 'contest',
                 campaignId: update.campaign_id,
                 newStatus: newStatus,
@@ -119,10 +146,21 @@ export function useVerificationStatus({
             }
           } else if (oldEntryStatus !== newEntryStatus && newEntryStatus &&
                      (newEntryStatus === 'selected' || newEntryStatus === 'rejected')) {
-            handleContestUpdate(update, newEntryStatus, 'status', onNavigate);
+            debugRenderEvent("useVerificationStatus contest status payload", {
+              creatorId,
+              campaignId: update.campaign_id,
+              oldEntryStatus,
+              newEntryStatus,
+            });
+            handleContestUpdate(
+              update,
+              newEntryStatus,
+              'status',
+              onNavigateRef.current,
+            );
 
-            if (onStatusChange) {
-              onStatusChange({
+            if (onStatusChangeRef.current) {
+              onStatusChangeRef.current({
                 type: 'contest',
                 campaignId: update.campaign_id,
                 newStatus: newEntryStatus,
@@ -132,16 +170,14 @@ export function useVerificationStatus({
           }
         }
       )
-      .subscribe((status) => {
-        console.log('[verification-status] Contest channel subscription status:', status);
-      });
+      .subscribe();
 
     return () => {
-      console.log('[verification-status] Cleaning up subscriptions');
+      debugRenderEvent("useVerificationStatus cleanup", { creatorId });
       supabase.removeChannel(campaignChannel);
       supabase.removeChannel(contestChannel);
     };
-  }, [creatorId, onStatusChange, onNavigate]);
+  }, [creatorId]);
 }
 
 function handleSMPanelUpdate(update: CampaignUpdate, status: string, onNavigate?: (path: string) => void) {

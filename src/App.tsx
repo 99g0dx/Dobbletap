@@ -1,23 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { Session } from "@supabase/supabase-js";
-import { SignupAccountPage } from "./components/SignupAccountPage";
-import { SignupSocialPage } from "./components/SignupSocialPage";
-import { SignupPayoutPage } from "./components/SignupPayoutPage";
-import { SignupSuccessPage } from "./components/SignupSuccessPage";
-import { LoginPage } from "./components/LoginPage";
-import { ResetPasswordPage } from "./components/ResetPasswordPage";
-import { Home } from "./components/Home";
-import { Campaigns, type TabType as CampaignTabType } from "./components/Campaigns";
-import { Wallet } from "./components/Wallet";
-import { Profile } from "./components/Profile";
-import { Insights } from "./components/Insights";
-import { CampaignDetail } from "./components/CampaignDetail";
-import { CreatorRequestsList } from "./app/components/creator-requests-list";
+import type { TabType as CampaignTabType } from "./components/Campaigns";
 import { MobileNav } from "./components/MobileNav";
 import { MobileBottomNav } from "./components/MobileBottomNav";
 import { Menu, AlertCircle, Loader2, RefreshCw, Bell } from "lucide-react";
 import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
-import { Currency, CURRENCIES } from "./utils/currency";
+import { type Currency, CURRENCIES } from "./utils/currency";
 import { supabase } from "./utils/supabase/client";
 import type {
   CreatorProfileRow,
@@ -34,8 +32,8 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toaster } from "./components/ui/sonner";
 import { toast } from "sonner";
 import { useVerificationStatus } from "./hooks/use-verification-status";
+import { debugRenderEvent, useRenderDebug } from "./utils/render-debug";
 import {
-  BrowserRouter as Router,
   Routes,
   Route,
   Navigate,
@@ -43,17 +41,6 @@ import {
   useNavigate,
   useParams,
 } from "react-router-dom";
-import { AdminLayout } from "./components/Admin/AdminLayout";
-import { AdminDashboard } from "./components/Admin/AdminDashboard";
-import { AdminUsers } from "./components/Admin/AdminUsers";
-import { AdminReferrals } from "./components/Admin/AdminReferrals";
-import { AdminWithdrawals } from "./components/Admin/AdminWithdrawals";
-import { AdminAnalytics } from "./components/Admin/AdminAnalytics";
-import { AdminSettings } from "./components/Admin/AdminSettings";
-import { AdminCampaignsPage } from "./components/Admin/AdminCampaignsPage";
-import { ExecuteFromDTTracker } from "./components/ExecuteFromDTTracker";
-import { HeroPage } from "./components/HeroPage";
-import { CommunityJoin } from "./components/CommunityJoin";
 import { ActivityFeed, UnreadDot, clearAllActivities } from "./components/ActivityFeed";
 import {
   Popover,
@@ -73,6 +60,117 @@ import {
   screenToPath,
   pathToScreen,
 } from "./app-types";
+
+const loadSignupAccountPage = () => import("./components/SignupAccountPage");
+const SignupAccountPage = lazy(() =>
+  loadSignupAccountPage().then((m) => ({ default: m.SignupAccountPage })),
+);
+const loadSignupSocialPage = () => import("./components/SignupSocialPage");
+const SignupSocialPage = lazy(() =>
+  loadSignupSocialPage().then((m) => ({ default: m.SignupSocialPage })),
+);
+const loadSignupPayoutPage = () => import("./components/SignupPayoutPage");
+const SignupPayoutPage = lazy(() =>
+  loadSignupPayoutPage().then((m) => ({ default: m.SignupPayoutPage })),
+);
+const loadSignupSuccessPage = () => import("./components/SignupSuccessPage");
+const SignupSuccessPage = lazy(() =>
+  loadSignupSuccessPage().then((m) => ({ default: m.SignupSuccessPage })),
+);
+const loadLoginPage = () => import("./components/LoginPage");
+const LoginPage = lazy(() =>
+  loadLoginPage().then((m) => ({ default: m.LoginPage })),
+);
+const loadResetPasswordPage = () => import("./components/ResetPasswordPage");
+const ResetPasswordPage = lazy(() =>
+  loadResetPasswordPage().then((m) => ({ default: m.ResetPasswordPage })),
+);
+const loadHome = () => import("./components/Home");
+const Home = lazy(() => loadHome().then((m) => ({ default: m.Home })));
+const loadCampaigns = () => import("./components/Campaigns");
+const Campaigns = lazy(() =>
+  loadCampaigns().then((m) => ({ default: m.Campaigns })),
+);
+const loadWallet = () => import("./components/Wallet");
+const Wallet = lazy(() => loadWallet().then((m) => ({ default: m.Wallet })));
+const loadProfile = () => import("./components/Profile");
+const Profile = lazy(() =>
+  loadProfile().then((m) => ({ default: m.Profile })),
+);
+const loadInsights = () => import("./components/Insights");
+const Insights = lazy(() =>
+  loadInsights().then((m) => ({ default: m.Insights })),
+);
+const loadCampaignDetail = () => import("./components/CampaignDetail");
+const CampaignDetail = lazy(() =>
+  loadCampaignDetail().then((m) => ({ default: m.CampaignDetail })),
+);
+const loadCreatorRequestsList = () => import("./app/components/creator-requests-list");
+const CreatorRequestsList = lazy(() =>
+  loadCreatorRequestsList().then((m) => ({ default: m.CreatorRequestsList })),
+);
+const loadAdminLayout = () => import("./components/Admin/AdminLayout");
+const AdminLayout = lazy(() =>
+  loadAdminLayout().then((m) => ({ default: m.AdminLayout })),
+);
+const loadAdminDashboard = () => import("./components/Admin/AdminDashboard");
+const AdminDashboard = lazy(() =>
+  loadAdminDashboard().then((m) => ({ default: m.AdminDashboard })),
+);
+const loadAdminUsers = () => import("./components/Admin/AdminUsers");
+const AdminUsers = lazy(() =>
+  loadAdminUsers().then((m) => ({ default: m.AdminUsers })),
+);
+const loadAdminReferrals = () => import("./components/Admin/AdminReferrals");
+const AdminReferrals = lazy(() =>
+  loadAdminReferrals().then((m) => ({ default: m.AdminReferrals })),
+);
+const loadAdminWithdrawals = () => import("./components/Admin/AdminWithdrawals");
+const AdminWithdrawals = lazy(() =>
+  loadAdminWithdrawals().then((m) => ({ default: m.AdminWithdrawals })),
+);
+const loadAdminAnalytics = () => import("./components/Admin/AdminAnalytics");
+const AdminAnalytics = lazy(() =>
+  loadAdminAnalytics().then((m) => ({ default: m.AdminAnalytics })),
+);
+const loadAdminSettings = () => import("./components/Admin/AdminSettings");
+const AdminSettings = lazy(() =>
+  loadAdminSettings().then((m) => ({ default: m.AdminSettings })),
+);
+const loadAdminCampaignsPage = () => import("./components/Admin/AdminCampaignsPage");
+const AdminCampaignsPage = lazy(() =>
+  loadAdminCampaignsPage().then((m) => ({ default: m.AdminCampaignsPage })),
+);
+const loadExecuteFromDTTracker = () => import("./components/ExecuteFromDTTracker");
+const ExecuteFromDTTracker = lazy(() =>
+  loadExecuteFromDTTracker().then((m) => ({
+    default: m.ExecuteFromDTTracker,
+  })),
+);
+const loadHeroPage = () => import("./components/HeroPage");
+const HeroPage = lazy(() =>
+  loadHeroPage().then((m) => ({ default: m.HeroPage })),
+);
+const loadCommunityJoin = () => import("./components/CommunityJoin");
+const CommunityJoin = lazy(() =>
+  loadCommunityJoin().then((m) => ({ default: m.CommunityJoin })),
+);
+
+const CREATOR_SNAPSHOT_VERSION = 1;
+const CREATOR_SNAPSHOT_TTL_MS = 2 * 60 * 1000;
+const MIN_INITIAL_LOADING_MS = 350;
+const VIEW_MODE_OVERRIDE_KEY = "dt:view-mode-override";
+
+const creatorSnapshotKey = (userId: string) =>
+  `dt:creator-snapshot:v${CREATOR_SNAPSHOT_VERSION}:${userId}`;
+
+const scheduleDeferred = (task: () => void, delayMs = 400) => {
+  if (typeof window === "undefined") return () => {};
+  const timer = window.setTimeout(task, delayMs);
+  return () => window.clearTimeout(timer);
+};
+
+type ViewModeOverride = "creator" | "admin";
 
 type WalletBalance = {
   available: number;
@@ -102,10 +200,233 @@ type ProfileData = {
   phone: string;
 };
 
+type ReferralData = {
+  referralCode: string;
+  totalEarnings: number;
+  totalReferred: number;
+  referrals: Array<{
+    id: string;
+    name: string;
+    joinedDate: string;
+    earnings: number;
+    status: "active" | "inactive";
+  }>;
+};
+
+type TierProgressData = {
+  tier: string;
+  completed_count: number;
+  next_tier: string | null;
+  completions_needed_for_next: number;
+};
+
+type CreatorSnapshot = {
+  cachedAt: number;
+  campaigns: Campaign[];
+  walletBalance: WalletBalance;
+  transactions: WalletTx[];
+  hasMoreTransactions: boolean;
+  bankAccount?: BankAccount;
+  profile: ProfileData | null;
+  referralData: ReferralData;
+  creatorProfile: CreatorProfileRow | null;
+  creatorSocial: CreatorSocialRow[];
+  creatorPackages: CreatorPackageRow[];
+  creatorTier: string | null;
+  tierProgress: TierProgressData | null;
+  creatorRequestPendingCount: number;
+  role: "creator" | "admin" | null;
+  withdrawalModeManual: boolean;
+  minWithdrawalAmount: number;
+};
+
+const readCreatorSnapshot = (userId: string): CreatorSnapshot | null => {
+  if (typeof window === "undefined") return null;
+  const key = creatorSnapshotKey(userId);
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CreatorSnapshot;
+    if (!parsed || typeof parsed.cachedAt !== "number") {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    if (Date.now() - parsed.cachedAt > CREATOR_SNAPSHOT_TTL_MS) {
+      window.localStorage.removeItem(key);
+      return null;
+    }
+    return parsed;
+  } catch {
+    window.localStorage.removeItem(key);
+    return null;
+  }
+};
+
+const writeCreatorSnapshot = (userId: string, snapshot: CreatorSnapshot) => {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(creatorSnapshotKey(userId), JSON.stringify(snapshot));
+  } catch {
+    // Best-effort cache only.
+  }
+};
+
+const clearCreatorSnapshot = (userId: string) => {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(creatorSnapshotKey(userId));
+};
+
+function FullScreenLoader({ label = "Loading..." }: { label?: string }) {
+  return (
+    <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center">
+      <div className="inline-flex items-center gap-3 rounded-xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-sm text-slate-300">
+        <Loader2 className="h-4 w-4 animate-spin text-[#38bdf8]" />
+        <span>{label}</span>
+      </div>
+    </div>
+  );
+}
+
+function SectionFallback() {
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+      <div className="inline-flex items-center gap-2 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs text-slate-400">
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38bdf8]" />
+        Preparing your workspace...
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <Skeleton className="h-28 bg-white/[0.06] rounded-xl" />
+        <Skeleton className="h-28 bg-white/[0.06] rounded-xl" />
+        <Skeleton className="h-28 bg-white/[0.06] rounded-xl" />
+      </div>
+      <div className="space-y-3">
+        <Skeleton className="h-4 w-40 bg-white/[0.06] rounded" />
+        <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
+      </div>
+    </div>
+  );
+}
+
 function JoinRedirect() {
   const { code } = useParams<{ code: string }>();
   if (code) storeReferralCode(decodeURIComponent(code));
   return <Navigate to="/signup" replace />;
+}
+
+type AdminRouteGuardProps = {
+  pathname: string;
+  sessionLoading: boolean;
+  isAuthenticated: boolean;
+  roleLoading: boolean;
+  role: "creator" | "admin" | null;
+  allowAdminAccess: boolean;
+  children: ReactNode;
+};
+
+function AdminRouteGuard({
+  pathname,
+  sessionLoading,
+  isAuthenticated,
+  roleLoading,
+  role,
+  allowAdminAccess,
+  children,
+}: AdminRouteGuardProps) {
+  useRenderDebug("AdminView", {
+    pathname,
+    sessionLoading,
+    isAuthenticated,
+    roleLoading,
+    role,
+    allowAdminAccess,
+  });
+
+  useEffect(() => {
+    debugRenderEvent("AdminView mounted");
+    return () => debugRenderEvent("AdminView unmounted");
+  }, []);
+
+  if (sessionLoading) return null;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (roleLoading) return <FullScreenLoader label="Loading admin console..." />;
+  if (!allowAdminAccess) return <Navigate to="/app" replace />;
+
+  return <>{children}</>;
+}
+
+type CreatorRouteGuardProps = {
+  sessionLoading: boolean;
+  isAuthenticated: boolean;
+  accountType: AccountType;
+  currentScreen: Screen;
+  setCurrentScreen: (screen: Screen) => void;
+  dataLoading: boolean;
+  dataError: string | null;
+  campaignsCount: number;
+  refreshSeq: number;
+  children: ReactNode;
+};
+
+function CreatorRouteGuard({
+  sessionLoading,
+  isAuthenticated,
+  accountType,
+  currentScreen,
+  setCurrentScreen,
+  dataLoading,
+  dataError,
+  campaignsCount,
+  refreshSeq,
+  children,
+}: CreatorRouteGuardProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  useRenderDebug("CreatorView", {
+    pathname: location.pathname,
+    currentScreen,
+    sessionLoading,
+    isAuthenticated,
+    dataLoading,
+    dataError,
+    campaignsCount,
+    refreshSeq,
+  });
+
+  useEffect(() => {
+    debugRenderEvent("CreatorView mounted");
+    return () => debugRenderEvent("CreatorView unmounted");
+  }, []);
+
+  // Sync URL to state: pathname -> currentScreen; redirect /app to home path.
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const pathname = location.pathname;
+    if (pathname === "/app" || pathname === "/app/") {
+      navigate(screenToPath("home", accountType), { replace: true });
+      return;
+    }
+    const screen = pathToScreen(pathname, accountType);
+    if (
+      screen &&
+      screen !== "campaign-detail" &&
+      currentScreen !== "campaign-detail"
+    ) {
+      setCurrentScreen(screen);
+    }
+  }, [
+    accountType,
+    currentScreen,
+    isAuthenticated,
+    location.pathname,
+    navigate,
+    setCurrentScreen,
+  ]);
+
+  if (sessionLoading) return null;
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+
+  return <>{children}</>;
 }
 
 export default function App() {
@@ -113,6 +434,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
   const navigate = useNavigate();
+  const location = useLocation();
   const [signupStep, setSignupStep] = useState<1 | 2 | 3 | 4>(1);
   const [accountData, setAccountData] = useState<AccountData | null>(null);
   const [socialProfiles, setSocialProfiles] = useState<SocialProfile[]>([]);
@@ -140,6 +462,12 @@ export default function App() {
   });
   const [role, setRole] = useState<"creator" | "admin" | null>(null);
   const [roleLoading, setRoleLoading] = useState(true);
+  const canUseDevViewSwitch = import.meta.env.DEV;
+  const [viewModeOverride, setViewModeOverride] = useState<ViewModeOverride | null>(() => {
+    if (!canUseDevViewSwitch || typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem(VIEW_MODE_OVERRIDE_KEY);
+    return raw === "admin" || raw === "creator" ? raw : null;
+  });
 
   const handleCurrencyChange = (nextCurrency: Currency) => {
     setCurrency(nextCurrency);
@@ -165,20 +493,10 @@ export default function App() {
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [dataLoading, setDataLoading] = useState(false);
   const initialLoadDone = useRef(false);
+  const hydratedFromSnapshotRef = useRef(false);
   const [dataError, setDataError] = useState<string | null>(null);
   const ensureReferralAttemptedRef = useRef(false);
-  const [referralData, setReferralData] = useState<{
-    referralCode: string;
-    totalEarnings: number;
-    totalReferred: number;
-    referrals: Array<{
-      id: string;
-      name: string;
-      joinedDate: string;
-      earnings: number;
-      status: "active" | "inactive";
-    }>;
-  }>({
+  const [referralData, setReferralData] = useState<ReferralData>({
     referralCode: "",
     totalEarnings: 0,
     totalReferred: 0,
@@ -191,23 +509,83 @@ export default function App() {
     [],
   );
   const [creatorTier, setCreatorTier] = useState<string | null>(null);
-  const [tierProgress, setTierProgress] = useState<{
-    tier: string;
-    completed_count: number;
-    next_tier: string | null;
-    completions_needed_for_next: number;
-  } | null>(null);
+  const [tierProgress, setTierProgress] = useState<TierProgressData | null>(null);
   const forceLogoutVersionRef = useRef(0);
   const [withdrawalModeManual, setWithdrawalModeManual] = useState(true);
   const [minWithdrawalAmount, setMinWithdrawalAmount] = useState<number>(5000);
+  const hasAdminPrivileges = role === "admin";
+  const effectiveViewMode: ViewModeOverride =
+    viewModeOverride ?? (hasAdminPrivileges ? "admin" : "creator");
+  const canAccessAdminView = hasAdminPrivileges || (canUseDevViewSwitch && viewModeOverride === "admin");
+  const authenticatedHomePath = effectiveViewMode === "admin" ? "/admin" : "/app";
+
+  useRenderDebug("App", {
+    sessionUserId: session?.user?.id ?? null,
+    sessionLoading,
+    role,
+    roleLoading,
+    viewModeOverride,
+    effectiveViewMode,
+    currentScreen,
+    refreshSeq,
+    dataLoading,
+    campaignsCount: campaigns.length,
+    transactionsCount: transactions.length,
+    creatorSocialCount: creatorSocial.length,
+    creatorPackagesCount: creatorPackages.length,
+    hasProfile: !!profile,
+    hasBankAccount: !!bankAccount,
+    selectedCampaignId: selectedCampaign?.id ?? null,
+    pathname: typeof window !== "undefined" ? window.location.pathname : "",
+  });
 
   useEffect(() => {
+    if (!canUseDevViewSwitch || typeof window === "undefined") return;
+    if (viewModeOverride) {
+      window.localStorage.setItem(VIEW_MODE_OVERRIDE_KEY, viewModeOverride);
+      return;
+    }
+    window.localStorage.removeItem(VIEW_MODE_OVERRIDE_KEY);
+  }, [canUseDevViewSwitch, viewModeOverride]);
+
+  const handleSwitchToAdminView = useCallback(() => {
+    if (canUseDevViewSwitch) {
+      setViewModeOverride("admin");
+    }
+    navigate("/admin");
+  }, [canUseDevViewSwitch, navigate]);
+
+  const handleSwitchToCreatorView = useCallback(() => {
+    if (canUseDevViewSwitch) {
+      setViewModeOverride("creator");
+    }
+    navigate("/app");
+  }, [canUseDevViewSwitch, navigate]);
+
+  const handleResetViewMode = useCallback(() => {
+    if (!canUseDevViewSwitch) return;
+    setViewModeOverride(null);
+    navigate(hasAdminPrivileges ? "/admin" : "/app");
+  }, [canUseDevViewSwitch, hasAdminPrivileges, navigate]);
+
+  useEffect(() => {
+    let initialSessionHandled = false;
     supabase.auth.getSession().then(({ data }) => {
+      initialSessionHandled = true;
       setSession(data.session);
       setSessionLoading(false);
     });
     const { data: sub } = supabase.auth.onAuthStateChange(
       (event, newSession) => {
+        // Skip INITIAL_SESSION — getSession() already handled it.
+        // This avoids a duplicate setSession call that causes extra re-renders.
+        if (event === "INITIAL_SESSION" && initialSessionHandled) return;
+        if (event === "INITIAL_SESSION") {
+          initialSessionHandled = true;
+          setSession(newSession);
+          setSessionLoading(false);
+          return;
+        }
         setSession(newSession);
         if (event === "PASSWORD_RECOVERY") {
           navigate("/reset-password");
@@ -286,16 +664,184 @@ export default function App() {
   const isAuthenticated = !!session;
 
   useEffect(() => {
+    if (!session?.user?.id) {
+      hydratedFromSnapshotRef.current = false;
+      return;
+    }
+    const snapshot = readCreatorSnapshot(session.user.id);
+    if (!snapshot) {
+      hydratedFromSnapshotRef.current = false;
+      return;
+    }
+    hydratedFromSnapshotRef.current = true;
+    setCampaigns(snapshot.campaigns ?? []);
+    setWalletBalance(snapshot.walletBalance ?? {
+      available: 0,
+      pending: 0,
+      locked: 0,
+      lifetime: 0,
+    });
+    setTransactions(snapshot.transactions ?? []);
+    setHasMoreTransactions(snapshot.hasMoreTransactions ?? false);
+    setBankAccount(snapshot.bankAccount);
+    setProfile(snapshot.profile ?? null);
+    setReferralData(snapshot.referralData ?? {
+      referralCode: "",
+      totalEarnings: 0,
+      totalReferred: 0,
+      referrals: [],
+    });
+    setCreatorProfile(snapshot.creatorProfile ?? null);
+    setCreatorSocial(snapshot.creatorSocial ?? []);
+    setCreatorPackages(snapshot.creatorPackages ?? []);
+    setCreatorTier(snapshot.creatorTier ?? null);
+    setTierProgress(snapshot.tierProgress ?? null);
+    setCreatorRequestPendingCount(snapshot.creatorRequestPendingCount ?? 0);
+    setRole(snapshot.role ?? null);
+    setWithdrawalModeManual(snapshot.withdrawalModeManual ?? true);
+    setMinWithdrawalAmount(snapshot.minWithdrawalAmount ?? 5000);
+    setRoleLoading(false);
+    initialLoadDone.current = true;
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    if (!session?.user?.id || dataLoading || dataError || !initialLoadDone.current)
+      return;
+    writeCreatorSnapshot(session.user.id, {
+      cachedAt: Date.now(),
+      campaigns,
+      walletBalance,
+      transactions,
+      hasMoreTransactions,
+      bankAccount,
+      profile,
+      referralData,
+      creatorProfile,
+      creatorSocial,
+      creatorPackages,
+      creatorTier,
+      tierProgress,
+      creatorRequestPendingCount,
+      role,
+      withdrawalModeManual,
+      minWithdrawalAmount,
+    });
+  }, [
+    session?.user?.id,
+    dataLoading,
+    dataError,
+    campaigns,
+    walletBalance,
+    transactions,
+    hasMoreTransactions,
+    bankAccount,
+    profile,
+    referralData,
+    creatorProfile,
+    creatorSocial,
+    creatorPackages,
+    creatorTier,
+    tierProgress,
+    creatorRequestPendingCount,
+    role,
+    withdrawalModeManual,
+    minWithdrawalAmount,
+  ]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return scheduleDeferred(() => {
+      void Promise.allSettled([
+        loadCampaigns(),
+        loadWallet(),
+        loadProfile(),
+        loadInsights(),
+        loadCampaignDetail(),
+      ]);
+    }, 900);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const prefetchByScreen: Partial<Record<Screen, Array<() => Promise<unknown>>>> = {
+      home: [loadCampaigns, loadWallet],
+      campaigns: [loadCampaignDetail, loadCreatorRequestsList],
+      wallet: [loadProfile],
+      profile: [loadCreatorRequestsList],
+      insights: [loadCampaigns],
+      activity: [loadCampaignDetail],
+      "creator-requests": [loadCampaigns, loadCampaignDetail],
+      "campaign-detail": [loadCampaigns],
+    };
+    const loaders = prefetchByScreen[currentScreen] ?? [];
+    if (!loaders.length) return;
+    return scheduleDeferred(() => {
+      for (const load of loaders) {
+        void load();
+      }
+    }, 250);
+  }, [isAuthenticated, currentScreen]);
+
+  useEffect(() => {
+    if (role !== "admin") return;
+    return scheduleDeferred(() => {
+      void Promise.allSettled([
+        loadAdminLayout(),
+        loadAdminDashboard(),
+        loadAdminUsers(),
+        loadAdminCampaignsPage(),
+        loadAdminReferrals(),
+        loadAdminWithdrawals(),
+        loadAdminAnalytics(),
+        loadAdminSettings(),
+      ]);
+    }, 700);
+  }, [role]);
+
+  useEffect(() => {
+    debugRenderEvent("App data-load effect fired", {
+      sessionUserId: session?.user?.id ?? null,
+      refreshSeq,
+    });
+
     if (!session?.user) {
+      debugRenderEvent("App data-load reset (no session)");
       setDataLoading(false);
       setDataError(null);
+      setCampaigns([]);
+      setWalletBalance({
+        available: 0,
+        pending: 0,
+        locked: 0,
+        lifetime: 0,
+      });
+      setTransactions([]);
+      setHasMoreTransactions(false);
+      setBankAccount(undefined);
+      setProfile(null);
+      setReferralData({
+        referralCode: "",
+        totalEarnings: 0,
+        totalReferred: 0,
+        referrals: [],
+      });
+      setCreatorProfile(null);
+      setCreatorSocial([]);
+      setCreatorPackages([]);
       setCreatorRequestPendingCount(0);
       setCreatorTier(null);
       setTierProgress(null);
+      initialLoadDone.current = false;
+      hydratedFromSnapshotRef.current = false;
       return;
     }
 
     const load = async () => {
+      const loadStartedAt = Date.now();
+      debugRenderEvent("App data-load start", {
+        sessionUserId: session.user.id,
+        refreshSeq,
+      });
       setDataLoading(true);
       setDataError(null);
       try {
@@ -707,11 +1253,27 @@ export default function App() {
           setCreatorRequestPendingCount(pendingCount ?? 0);
         }
       } catch (e) {
+        debugRenderEvent("App data-load error", {
+          message: e instanceof Error ? e.message : "Failed to load data",
+        });
         setDataError(e instanceof Error ? e.message : "Failed to load data");
       } finally {
+        const elapsed = Date.now() - loadStartedAt;
+        if (elapsed < MIN_INITIAL_LOADING_MS) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, MIN_INITIAL_LOADING_MS - elapsed),
+          );
+        }
         setDataLoading(false);
         setRoleLoading(false);
         initialLoadDone.current = true;
+        debugRenderEvent("App data-load complete", {
+          elapsedMs: elapsed,
+          campaigns: campaigns.length,
+          transactions: transactions.length,
+          creatorSocial: creatorSocial.length,
+          creatorPackages: creatorPackages.length,
+        });
       }
     };
 
@@ -724,7 +1286,7 @@ export default function App() {
       setRoleLoading(false);
       return;
     }
-    setRoleLoading(true);
+    setRoleLoading(!hydratedFromSnapshotRef.current);
   }, [session?.user?.id]);
 
   // When viewing Profile, ensure referral code exists (generate via RPC if missing) then refetch
@@ -753,10 +1315,31 @@ export default function App() {
   // Lazy-load referral list, bank account, creator profile/social/packages when user navigates to Profile (reduces first-paint)
   useEffect(() => {
     if (currentScreen !== "profile" || !session?.user?.id) return;
+    if (dataLoading && !initialLoadDone.current) return;
+    debugRenderEvent("App profile-lazy effect fired", {
+      currentScreen,
+      sessionUserId: session.user.id,
+      dataLoading,
+      hasInitialLoad: initialLoadDone.current,
+      hasBankAccount: !!bankAccount,
+      hasCreatorProfile: !!creatorProfile,
+      creatorSocialCount: creatorSocial.length,
+      creatorPackagesCount: creatorPackages.length,
+    });
     let cancelled = false;
     (async () => {
       try {
         const referralCode = referralData.referralCode ?? "";
+        const shouldFetchProfileDetails =
+          !bankAccount ||
+          !creatorProfile ||
+          creatorSocial.length === 0 ||
+          creatorPackages.length === 0;
+        debugRenderEvent("App profile-lazy fetch decision", {
+          shouldFetchProfileDetails,
+          hasReferralCode: referralCode.trim().length > 0,
+        });
+
         const [refRes, bankRes, cpRes, csaRes, cpkgRes] = await Promise.all([
           referralCode.trim()
             ? supabase
@@ -768,27 +1351,35 @@ export default function App() {
                 .order("created_at", { ascending: false })
                 .limit(50)
             : Promise.resolve({ data: [] as any[] }),
-          supabase
-            .from("bank_accounts")
-            .select(
-              "id,bank_name,bank_code,account_number,account_name,is_primary",
-            )
-            .eq("user_id", session.user.id)
-            .order("is_primary", { ascending: false })
-            .limit(1),
-          supabase
-            .from("creator_profiles")
-            .select("*")
-            .eq("user_id", session.user.id)
-            .maybeSingle(),
-          supabase
-            .from("creator_social_accounts")
-            .select("*")
-            .eq("creator_id", session.user.id),
-          supabase
-            .from("creator_packages")
-            .select("*")
-            .eq("creator_id", session.user.id),
+          shouldFetchProfileDetails
+            ? supabase
+                .from("bank_accounts")
+                .select(
+                  "id,bank_name,bank_code,account_number,account_name,is_primary",
+                )
+                .eq("user_id", session.user.id)
+                .order("is_primary", { ascending: false })
+                .limit(1)
+            : Promise.resolve({ data: [] as any[] }),
+          shouldFetchProfileDetails
+            ? supabase
+                .from("creator_profiles")
+                .select("*")
+                .eq("user_id", session.user.id)
+                .maybeSingle()
+            : Promise.resolve({ data: creatorProfile as any }),
+          shouldFetchProfileDetails
+            ? supabase
+                .from("creator_social_accounts")
+                .select("*")
+                .eq("creator_id", session.user.id)
+            : Promise.resolve({ data: creatorSocial as any[] }),
+          shouldFetchProfileDetails
+            ? supabase
+                .from("creator_packages")
+                .select("*")
+                .eq("creator_id", session.user.id)
+            : Promise.resolve({ data: creatorPackages as any[] }),
         ]);
         if (cancelled) return;
         const refRows = refRes.data ?? [];
@@ -821,29 +1412,37 @@ export default function App() {
             status: r.status === "active" ? "active" : "inactive",
           })),
         }));
-        const b = (bankRes.data ?? [])[0];
-        setBankAccount(
-          b
-            ? {
-                id: b.id,
-                bankName: b.bank_name,
-                bankCode: b.bank_code ?? undefined,
-                accountNumber: b.account_number,
-                accountName: b.account_name,
-              }
-            : undefined,
-        );
-        setCreatorProfile((cpRes.data ?? null) as CreatorProfileRow | null);
-        setCreatorSocial((csaRes.data ?? []) as CreatorSocialRow[]);
-        setCreatorPackages((cpkgRes.data ?? []) as CreatorPackageRow[]);
+        if (shouldFetchProfileDetails) {
+          const b = (bankRes.data ?? [])[0];
+          setBankAccount(
+            b
+              ? {
+                  id: b.id,
+                  bankName: b.bank_name,
+                  bankCode: b.bank_code ?? undefined,
+                  accountNumber: b.account_number,
+                  accountName: b.account_name,
+                }
+              : undefined,
+          );
+          setCreatorProfile((cpRes.data ?? null) as CreatorProfileRow | null);
+          setCreatorSocial((csaRes.data ?? []) as CreatorSocialRow[]);
+          setCreatorPackages((cpkgRes.data ?? []) as CreatorPackageRow[]);
+        }
       } catch {
+        debugRenderEvent("App profile-lazy effect failed");
         /* non-critical */
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [currentScreen, session?.user?.id, referralData.referralCode, refreshSeq]);
+  }, [
+    currentScreen,
+    session?.user?.id,
+    referralData.referralCode,
+    dataLoading,
+  ]);
 
   const engagementData = useMemo(() => {
     const byDate: Record<
@@ -1202,23 +1801,29 @@ export default function App() {
 
   // Navigation handlers (sync state and URL)
   const handleNavigate = (screen: Screen) => {
-    setCurrentScreen(screen);
-    if (screen !== "campaign-detail") setSelectedCampaign(null);
-    // Clear campaign tab override unless it was explicitly set just before this call
-    if (screen !== "campaigns") setCampaignInitialTab(undefined);
+    startTransition(() => {
+      setCurrentScreen(screen);
+      if (screen !== "campaign-detail") setSelectedCampaign(null);
+      // Clear campaign tab override unless it was explicitly set just before this call
+      if (screen !== "campaigns") setCampaignInitialTab(undefined);
+    });
     navigate(screenToPath(screen, accountType));
   };
 
   const handleViewCampaign = (campaign: Campaign) => {
-    setSelectedCampaign(campaign);
-    setCurrentScreen("campaign-detail");
+    startTransition(() => {
+      setSelectedCampaign(campaign);
+      setCurrentScreen("campaign-detail");
+    });
     // URL stays on list (work/execution/activations); detail is state-driven
   };
 
   const signOutAndRedirect = useCallback(async () => {
+    const userId = session?.user?.id;
     await supabase.auth.signOut();
+    if (userId) clearCreatorSnapshot(userId);
     navigate("/login");
-  }, [navigate]);
+  }, [navigate, session?.user?.id]);
 
   const handleToggleAuth = async () => {
     if (isAuthenticated) {
@@ -1242,6 +1847,7 @@ export default function App() {
   }, [session?.user?.email]);
 
   const handleRetryLoad = () => {
+    if (session?.user?.id) clearCreatorSnapshot(session.user.id);
     setDataError(null);
     setRefreshSeq((n) => n + 1);
   };
@@ -1403,10 +2009,15 @@ export default function App() {
     }
   }, []);
 
+  const handleRealtimeNavigate = useCallback(
+    (path: string) => navigate(path),
+    [navigate],
+  );
+
   useVerificationStatus({
     creatorId: session?.user?.id ?? "",
     onStatusChange: handleVerificationChange,
-    onNavigate: navigate,
+    onNavigate: handleRealtimeNavigate,
   });
 
   const handleSaveProfile = async (next: ProfileData) => {
@@ -1872,28 +2483,11 @@ export default function App() {
   // Render auth flow
   // Always render reset-password immediately — it handles its own auth state
   if ((sessionLoading || roleLoading) && window.location.pathname !== "/reset-password") {
-    return (
-      <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center">
-        <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
-      </div>
-    );
+    return <FullScreenLoader label="Loading your workspace..." />;
   }
 
-  const AdminView = () => {
-    const location = useLocation();
-    const navigate = useNavigate();
-
-    if (sessionLoading) return null;
-    if (!isAuthenticated) return <Navigate to="/login" replace />;
-    if (roleLoading)
-      return (
-        <div className="min-h-screen bg-[#0A0A0A] flex items-center justify-center">
-          <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
-        </div>
-      );
-    if (role !== "admin") return <Navigate to="/app" replace />;
-
-    return (
+  const adminView = (
+    <Suspense fallback={<FullScreenLoader label="Loading admin console..." />}>
       <AdminLayout
         currentPath={location.pathname}
         onNavigate={(path) => navigate(path)}
@@ -1911,177 +2505,153 @@ export default function App() {
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
       </AdminLayout>
-    );
-  };
+    </Suspense>
+  );
 
-  const CreatorView = () => {
-    const navigate = useNavigate();
-    const location = useLocation();
-
-    // Sync URL to state: pathname -> currentScreen; redirect /app to home path
-    useEffect(() => {
-      if (!isAuthenticated) return;
-      const pathname = location.pathname;
-      if (pathname === "/app" || pathname === "/app/") {
-        navigate(screenToPath("home", accountType), { replace: true });
-        return;
-      }
-      const screen = pathToScreen(pathname, accountType);
-      // Don't override campaign-detail view if it's already active
-      if (
-        screen &&
-        screen !== "campaign-detail" &&
-        currentScreen !== "campaign-detail"
-      ) {
-        setCurrentScreen(screen);
-      }
-    }, [location.pathname, accountType, isAuthenticated, navigate]);
-
-    // Only allow access if user has a session. Role doesn't block admins anymore.
-    if (sessionLoading) return null;
-    if (!isAuthenticated) return <Navigate to="/login" replace />;
-
-    return (
-      <div className="min-h-screen bg-[#0A0A0A] pb-20">
-        {/* Header */}
-        <header className="sticky top-0 z-40 bg-[#0A0A0A]/95 backdrop-blur-sm border-b border-white/[0.06]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-            <div className="flex items-center gap-3">
+  const creatorView = (
+    <div className="min-h-screen bg-[#0A0A0A] pb-20">
+      {/* Header */}
+      <header className="sticky top-0 z-40 bg-[#0A0A0A]/95 backdrop-blur-sm border-b border-white/[0.06]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => handleNavigate("home")}
+              className="flex items-center gap-3 text-left hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0ea5e9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0A0A] rounded-lg"
+            >
+              <img src={logo} alt="Dobble Tap" className="h-8 w-8" />
+              <span className="text-lg font-bold text-white">Dobble Tap</span>
+            </button>
+            {canAccessAdminView && (
               <button
-                type="button"
-                onClick={() => handleNavigate("home")}
-                className="flex items-center gap-3 text-left hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0ea5e9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0A0A] rounded-lg"
+                onClick={handleSwitchToAdminView}
+                className="ml-4 px-3 py-1 bg-blue-600/10 text-blue-400 text-xs font-bold rounded-full border border-blue-600/20 hover:bg-blue-600/20 transition-colors"
               >
-                <img src={logo} alt="Dobble Tap" className="h-8 w-8" />
-                <span className="text-lg font-bold text-white">Dobble Tap</span>
+                ADMIN
               </button>
-              {role === "admin" && (
-                <button
-                  onClick={() => navigate("/admin")}
-                  className="ml-4 px-3 py-1 bg-blue-600/10 text-blue-400 text-xs font-bold rounded-full border border-blue-600/20 hover:bg-blue-600/20 transition-colors"
-                >
-                  ADMIN
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              {session?.user?.id && (
-                <Popover
-                  open={notificationOpen}
-                  onOpenChange={setNotificationOpen}
-                >
-                  <PopoverTrigger asChild>
-                    <button
-                      type="button"
-                      className="relative p-2 text-slate-400 hover:text-white transition-colors rounded-lg"
-                      aria-label="Notifications"
-                    >
-                      <Bell className="w-6 h-6" />
-                      <UnreadDot userId={session.user.id} />
-                    </button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    align="end"
-                    side="bottom"
-                    className="w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto p-0 bg-[#0D0D0D] border-white/[0.06] rounded-xl shadow-xl"
-                  >
-                    <div className="flex items-center justify-between p-3 border-b border-white/[0.06]">
-                      <h2 className="text-sm font-semibold text-white">
-                        Activity
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          clearAllActivities(session.user.id);
-                          setNotificationOpen(false);
-                        }}
-                        className="text-[11px] font-medium text-slate-500 hover:text-white transition-colors"
-                      >
-                        Clear all
-                      </button>
-                    </div>
-                    <div className="p-2">
-                      <ActivityFeed
-                        userId={session.user.id}
-                        variant="dropdown"
-                      />
-                    </div>
-                    <div className="border-t border-white/[0.06] p-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotificationOpen(false);
-                          handleNavigate("activity");
-                        }}
-                        className="w-full text-center text-xs font-medium text-slate-400 hover:text-white py-2 rounded-lg hover:bg-white/[0.04] transition-colors"
-                      >
-                        View all activity
-                      </button>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              )}
-              <button
-                onClick={() => setIsMobileNavOpen(true)}
-                className="p-2 text-slate-400 hover:text-white transition-colors"
-                aria-label="Open menu"
-              >
-                <Menu className="w-6 h-6" />
-              </button>
-            </div>
+            )}
           </div>
-        </header>
-
-        <main>
-          <ErrorBoundary>
-            {isAuthenticated &&
-              dataError &&
-              currentScreen !== "campaign-detail" && (
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center justify-center min-h-[40vh]">
-                  <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-4">
-                    <AlertCircle className="w-7 h-7 text-red-400" />
-                  </div>
-                  <h2 className="text-lg font-semibold text-white mb-2">
-                    Couldn’t load data
-                  </h2>
-                  <p className="text-sm text-slate-400 text-center max-w-md mb-6">
-                    {dataError}
-                  </p>
+          <div className="flex items-center gap-2">
+            {session?.user?.id && (
+              <Popover
+                open={notificationOpen}
+                onOpenChange={setNotificationOpen}
+              >
+                <PopoverTrigger asChild>
                   <button
                     type="button"
-                    onClick={handleRetryLoad}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors"
+                    className="relative p-2 text-slate-400 hover:text-white transition-colors rounded-lg"
+                    aria-label="Notifications"
                   >
-                    <RefreshCw className="w-4 h-4" /> Try again
+                    <Bell className="w-6 h-6" />
+                    <UnreadDot userId={session.user.id} />
                   </button>
-                </div>
-              )}
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  side="bottom"
+                  className="w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto p-0 bg-[#0D0D0D] border-white/[0.06] rounded-xl shadow-xl"
+                >
+                  <div className="flex items-center justify-between p-3 border-b border-white/[0.06]">
+                    <h2 className="text-sm font-semibold text-white">
+                      Activity
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearAllActivities(session.user.id);
+                        setNotificationOpen(false);
+                      }}
+                      className="text-[11px] font-medium text-slate-500 hover:text-white transition-colors"
+                    >
+                      Clear all
+                    </button>
+                  </div>
+                  <div className="p-2">
+                    <ActivityFeed
+                      userId={session.user.id}
+                      variant="dropdown"
+                    />
+                  </div>
+                  <div className="border-t border-white/[0.06] p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotificationOpen(false);
+                        handleNavigate("activity");
+                      }}
+                      className="w-full text-center text-xs font-medium text-slate-400 hover:text-white py-2 rounded-lg hover:bg-white/[0.04] transition-colors"
+                    >
+                      View all activity
+                    </button>
+                  </div>
+                </PopoverContent>
+              </Popover>
+            )}
+            <button
+              onClick={() => setIsMobileNavOpen(true)}
+              className="p-2 text-slate-400 hover:text-white transition-colors"
+              aria-label="Open menu"
+            >
+              <Menu className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+      </header>
 
-            {isAuthenticated &&
-              !dataError &&
-              dataLoading &&
-              !initialLoadDone.current &&
-              currentScreen !== "campaign-detail" && (
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-                  <div className="flex items-center gap-3">
-                    <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
-                    <span className="text-sm text-slate-400">Loading…</span>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
-                    <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
-                    <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
-                  </div>
-                  <div className="space-y-3">
-                    <Skeleton className="h-4 w-48 bg-white/[0.06] rounded" />
-                    <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
-                    <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
-                  </div>
+      <main>
+        <ErrorBoundary>
+          {isAuthenticated &&
+            dataError &&
+            currentScreen !== "campaign-detail" && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center justify-center min-h-[40vh]">
+                <div className="w-14 h-14 rounded-2xl bg-red-500/10 border border-red-500/20 flex items-center justify-center mb-4">
+                  <AlertCircle className="w-7 h-7 text-red-400" />
                 </div>
-              )}
+                <h2 className="text-lg font-semibold text-white mb-2">
+                  Couldn’t load data
+                </h2>
+                <p className="text-sm text-slate-400 text-center max-w-md mb-6">
+                  {dataError}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleRetryLoad}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-white text-black text-sm font-semibold hover:bg-white/90 transition-colors"
+                >
+                  <RefreshCw className="w-4 h-4" /> Try again
+                </button>
+              </div>
+            )}
 
+          {isAuthenticated &&
+            !dataError &&
+            dataLoading &&
+            !initialLoadDone.current &&
+            currentScreen !== "campaign-detail" && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+                <div className="flex items-center gap-3">
+                  <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
+                  <span className="text-sm text-slate-400">Loading…</span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
+                  <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
+                  <Skeleton className="h-32 bg-white/[0.06] rounded-xl" />
+                </div>
+                <div className="space-y-3">
+                  <Skeleton className="h-4 w-48 bg-white/[0.06] rounded" />
+                  <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
+                  <Skeleton className="h-24 bg-white/[0.06] rounded-xl" />
+                </div>
+              </div>
+            )}
+
+          <Suspense fallback={<SectionFallback />}>
             {(!isAuthenticated || !dataError) &&
-              (!dataLoading || initialLoadDone.current || currentScreen === "campaign-detail") && (
+              (!dataLoading ||
+                initialLoadDone.current ||
+                currentScreen === "campaign-detail") && (
                 <>
                   {currentScreen === "home" && (
                     <Home
@@ -2093,9 +2663,18 @@ export default function App() {
                       userDisplayName={
                         profile?.fullName || profile?.brandName || undefined
                       }
-                      onViewOffers={() => { setCampaignInitialTab("offers"); handleNavigate("campaigns"); }}
-                      onViewNeedsAction={() => { setCampaignInitialTab("needsAction"); handleNavigate("campaigns"); }}
-                      onViewCampaigns={() => { setCampaignInitialTab("active"); handleNavigate("campaigns"); }}
+                      onViewOffers={() => {
+                        setCampaignInitialTab("offers");
+                        handleNavigate("campaigns");
+                      }}
+                      onViewNeedsAction={() => {
+                        setCampaignInitialTab("needsAction");
+                        handleNavigate("campaigns");
+                      }}
+                      onViewCampaigns={() => {
+                        setCampaignInitialTab("active");
+                        handleNavigate("campaigns");
+                      }}
                       onHandlePriority={(item) => {
                         const c = (item as { campaignRef?: Campaign })
                           .campaignRef;
@@ -2172,7 +2751,7 @@ export default function App() {
                       role={role}
                       onLogout={handleToggleAuth}
                       onSwitchToAdmin={
-                        role === "admin" ? () => navigate("/admin") : undefined
+                        canAccessAdminView ? handleSwitchToAdminView : undefined
                       }
                       emailVerified={
                         !!(
@@ -2203,7 +2782,8 @@ export default function App() {
                       variant="page"
                       onNavigateToCampaign={(campaignId) => {
                         const c = campaigns.find(
-                          (c) => c.campaignId === campaignId || c.id === campaignId,
+                          (c) =>
+                            c.campaignId === campaignId || c.id === campaignId,
                         );
                         if (c) {
                           setSelectedCampaign(c);
@@ -2243,109 +2823,174 @@ export default function App() {
                   )}
                 </>
               )}
-          </ErrorBoundary>
-        </main>
+          </Suspense>
+        </ErrorBoundary>
+      </main>
 
-        {currentScreen !== "campaign-detail" && (
-          <MobileBottomNav
-            currentScreen={currentScreen}
-            accountType={accountType}
-            onNavigate={handleNavigate}
-          />
-        )}
-
-        <MobileNav
-          isOpen={isMobileNavOpen}
-          onClose={() => setIsMobileNavOpen(false)}
+      {currentScreen !== "campaign-detail" && (
+        <MobileBottomNav
           currentScreen={currentScreen}
           accountType={accountType}
           onNavigate={handleNavigate}
-          isAuthenticated={isAuthenticated}
-          onToggleAuth={handleToggleAuth}
-          role={role}
-          onNavigateToAdmin={() => navigate("/admin")}
-          pendingRequestsCount={creatorRequestPendingCount}
         />
-      </div>
-    );
-  };
+      )}
+
+      <MobileNav
+        isOpen={isMobileNavOpen}
+        onClose={() => setIsMobileNavOpen(false)}
+        currentScreen={currentScreen}
+        accountType={accountType}
+        onNavigate={handleNavigate}
+        isAuthenticated={isAuthenticated}
+        onToggleAuth={handleToggleAuth}
+        role={canAccessAdminView ? "admin" : role}
+        onNavigateToAdmin={
+          canAccessAdminView ? handleSwitchToAdminView : undefined
+        }
+        pendingRequestsCount={creatorRequestPendingCount}
+      />
+    </div>
+  );
 
   return (
     <>
-      <Routes>
-        <Route
-          path="/login"
-          element={
-            isAuthenticated ? (
-              role === "admin" ? (
-                <Navigate to="/admin" replace />
+      <Suspense fallback={<FullScreenLoader />}>
+        <Routes>
+          <Route
+            path="/login"
+            element={
+              isAuthenticated ? (
+                <Navigate to={authenticatedHomePath} replace />
               ) : (
-                <Navigate to="/app" replace />
+                <LoginPage onSwitchToSignup={switchToSignup} />
               )
-            ) : (
-              <LoginPage onSwitchToSignup={switchToSignup} />
-            )
-          }
-        />
-        <Route
-          path="/signup"
-          element={
-            isAuthenticated ? (
-              role === "admin" ? (
-                <Navigate to="/admin" replace />
+            }
+          />
+          <Route
+            path="/signup"
+            element={
+              isAuthenticated ? (
+                <Navigate to={authenticatedHomePath} replace />
+              ) : signupStep === 1 ? (
+                <SignupAccountPage
+                  onComplete={handleAccountComplete}
+                  onSwitchToLogin={switchToLogin}
+                />
+              ) : signupStep === 2 ? (
+                <SignupSocialPage
+                  initialProfiles={socialProfiles}
+                  onComplete={handleSocialComplete}
+                  onBack={handleBackSignup}
+                />
+              ) : signupStep === 3 ? (
+                <SignupPayoutPage
+                  onComplete={handlePayoutComplete}
+                  onBack={handleBackSignup}
+                />
               ) : (
-                <Navigate to="/app" replace />
+                <SignupSuccessPage
+                  email={accountData?.email ?? ""}
+                  onContinueToLogin={switchToLogin}
+                />
               )
-            ) : signupStep === 1 ? (
-              <SignupAccountPage
-                onComplete={handleAccountComplete}
-                onSwitchToLogin={switchToLogin}
-              />
-            ) : signupStep === 2 ? (
-              <SignupSocialPage
-                initialProfiles={socialProfiles}
-                onComplete={handleSocialComplete}
-                onBack={handleBackSignup}
-              />
-            ) : signupStep === 3 ? (
-              <SignupPayoutPage
-                onComplete={handlePayoutComplete}
-                onBack={handleBackSignup}
-              />
-            ) : (
-              <SignupSuccessPage
-                email={accountData?.email ?? ""}
-                onContinueToLogin={switchToLogin}
-              />
-            )
-          }
-        />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/join/:code" element={<JoinRedirect />} />
-        <Route path="/execute" element={<ExecuteFromDTTracker />} />
-        <Route path="/community/join/:token" element={<CommunityJoin />} />
-        <Route
-          path="/creator-requests"
-          element={<Navigate to="/app/requests" replace />}
-        />
-        <Route path="/admin/*" element={<AdminView />} />
-        <Route path="/app/*" element={<CreatorView />} />
-        <Route
-          path="/"
-          element={
-            isAuthenticated ? (
-              role === "admin" ? (
-                <Navigate to="/admin" replace />
+            }
+          />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/join/:code" element={<JoinRedirect />} />
+          <Route path="/execute" element={<ExecuteFromDTTracker />} />
+          <Route path="/community/join/:token" element={<CommunityJoin />} />
+          <Route
+            path="/creator-requests"
+            element={<Navigate to="/app/requests" replace />}
+          />
+          <Route
+            path="/admin/*"
+            element={
+              <AdminRouteGuard
+                pathname={location.pathname}
+                sessionLoading={sessionLoading}
+                isAuthenticated={isAuthenticated}
+                roleLoading={roleLoading}
+                role={role}
+                allowAdminAccess={canAccessAdminView}
+              >
+                {adminView}
+              </AdminRouteGuard>
+            }
+          />
+          <Route
+            path="/app/*"
+            element={
+              <CreatorRouteGuard
+                sessionLoading={sessionLoading}
+                isAuthenticated={isAuthenticated}
+                accountType={accountType}
+                currentScreen={currentScreen}
+                setCurrentScreen={setCurrentScreen}
+                dataLoading={dataLoading}
+                dataError={dataError}
+                campaignsCount={campaigns.length}
+                refreshSeq={refreshSeq}
+              >
+                {creatorView}
+              </CreatorRouteGuard>
+            }
+          />
+          <Route
+            path="/"
+            element={
+              isAuthenticated ? (
+                <Navigate to={authenticatedHomePath} replace />
               ) : (
-                <Navigate to="/app" replace />
+                <HeroPage />
               )
-            ) : (
-              <HeroPage />
-            )
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+      {canUseDevViewSwitch &&
+        isAuthenticated &&
+        !sessionLoading &&
+        !roleLoading && (
+          <div className="fixed bottom-4 right-4 z-[70] rounded-xl border border-white/[0.14] bg-[#0A0A0A]/90 backdrop-blur px-2.5 py-2 shadow-2xl">
+            <div className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-400">
+              View Mode
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleSwitchToCreatorView}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  effectiveViewMode === "creator"
+                    ? "bg-white text-black"
+                    : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
+                }`}
+              >
+                Creator
+              </button>
+              <button
+                type="button"
+                onClick={handleSwitchToAdminView}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  effectiveViewMode === "admin"
+                    ? "bg-white text-black"
+                    : "bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]"
+                }`}
+              >
+                Admin
+              </button>
+              <button
+                type="button"
+                onClick={handleResetViewMode}
+                className="rounded-md px-2 py-1.5 text-[11px] font-medium text-slate-400 hover:text-white transition-colors"
+                title="Use your real account role"
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+        )}
       <Toaster richColors position="top-center" />
     </>
   );
