@@ -493,6 +493,34 @@ app.get("/make-server-8061e72e/banks", async (c) => {
   }
 });
 
+// GET /make-server-8061e72e/banks/resolve — Paystack account name lookup
+app.get("/make-server-8061e72e/banks/resolve", async (c) => {
+  try {
+    const user = await verifyAuth(c.req.header("Authorization"));
+    if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+    const accountNumber = c.req.query("account_number")?.trim();
+    const bankCode = c.req.query("bank_code")?.trim();
+    if (!accountNumber || !bankCode) {
+      return c.json({ error: "account_number and bank_code are required" }, 400);
+    }
+
+    const json = await paystackRequest(
+      `/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`,
+      { method: "GET" },
+    );
+
+    if (!json?.status || !json?.data?.account_name) {
+      return c.json({ error: "Could not resolve account" }, 422);
+    }
+
+    return c.json({ account_name: json.data.account_name });
+  } catch (error) {
+    console.error("Bank resolve error:", error);
+    return c.json({ error: "Failed to resolve account" }, 500);
+  }
+});
+
 // POST /make-server-8061e72e/referrals/apply
 app.post("/make-server-8061e72e/referrals/apply", async (c) => {
   try {

@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import {
   Camera,
   Copy,
@@ -135,10 +135,61 @@ export function ProfileAccountSections({
   const referralLink = `${baseUrl}/join/${referralData.referralCode || ""}`;
   const [resendLoading, setResendLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [avatarRemoving, setAvatarRemoving] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  // Auto-resolve account name when bank code + 10-digit account number are present
+  useEffect(() => {
+    if (!editMode) return;
+    const code = draftBank.bankCode?.trim();
+    const num = draftBank.accountNumber?.trim();
+    if (!code || !num || num.length !== 10) {
+      setResolveError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setResolving(true);
+    setResolveError(null);
+
+    (async () => {
+      try {
+        // Force a token refresh so we always send a valid JWT
+        let token: string | undefined;
+        const { data: { session: refreshed } } = await supabase.auth.refreshSession();
+        token = refreshed?.access_token;
+        if (!token) {
+          // Fallback to cached session if refresh fails (e.g. offline)
+          const { data: { session: cached } } = await supabase.auth.getSession();
+          token = cached?.access_token;
+        }
+        if (!token || cancelled) { setResolving(false); return; }
+        const url = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/make-server-8061e72e/banks/resolve?account_number=${encodeURIComponent(num)}&bank_code=${encodeURIComponent(code)}`;
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (cancelled) return;
+        const json = await res.json().catch(() => null);
+        if (cancelled) return;
+        if (res.ok && json?.account_name) {
+          setDraftBank((b) => ({ ...b, accountName: json.account_name }));
+          setResolveError(null);
+        } else {
+          setResolveError(json?.error ?? "Could not verify account");
+        }
+      } catch {
+        if (!cancelled) setResolveError("Failed to verify account");
+      } finally {
+        if (!cancelled) setResolving(false);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [editMode, draftBank.bankCode, draftBank.accountNumber, setDraftBank]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -447,27 +498,42 @@ export function ProfileAccountSections({
               </label>
               <input
                 type="text"
+                inputMode="numeric"
+                maxLength={10}
                 value={draftBank.accountNumber}
-                onChange={(e) =>
-                  setDraftBank((b) => ({ ...b, accountNumber: e.target.value }))
-                }
+                onChange={(e) => {
+                  const val = e.target.value.replace(/\D/g, "").slice(0, 10);
+                  setDraftBank((b) => ({ ...b, accountNumber: val }));
+                }}
                 disabled={!editMode}
                 className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white placeholder:text-slate-600 focus:border-white/[0.12] focus:outline-none transition-colors"
+                placeholder="10-digit account number"
               />
             </div>
             <div>
               <label className="block text-xs text-slate-500 mb-2">
                 Account Name
+                {resolving && (
+                  <span className="ml-2 text-[#0ea5e9] animate-pulse">Verifying…</span>
+                )}
               </label>
               <input
                 type="text"
                 value={draftBank.accountName}
-                onChange={(e) =>
-                  setDraftBank((b) => ({ ...b, accountName: e.target.value }))
-                }
-                disabled={!editMode}
-                className="w-full px-3 py-2 bg-white/[0.03] border border-white/[0.06] rounded-lg text-sm text-white placeholder:text-slate-600 focus:border-white/[0.12] focus:outline-none transition-colors"
+                readOnly
+                disabled
+                className={`w-full px-3 py-2 bg-white/[0.03] border rounded-lg text-sm placeholder:text-slate-600 focus:outline-none transition-colors ${
+                  resolveError
+                    ? "border-red-500/40 text-red-300"
+                    : draftBank.accountName && editMode
+                      ? "border-emerald-500/30 text-emerald-300"
+                      : "border-white/[0.06] text-white"
+                } disabled:cursor-not-allowed`}
+                placeholder={editMode ? "Auto-filled from bank" : ""}
               />
+              {resolveError && (
+                <p className="text-red-400 text-xs mt-1">{resolveError}</p>
+              )}
             </div>
           </div>
           <p className="text-xs text-slate-500 mt-4 pt-4 border-t border-white/[0.06]">
