@@ -2016,7 +2016,12 @@ app.post(
       if (!adminUser) return c.json({ error: "Unauthorized" }, 401);
 
       const entryId = c.req.param("entryId");
-      const { status, notes } = await c.req.json();
+      const body = await c.req.json();
+      const { status, notes, sync: doSync = true } = body as {
+        status?: string;
+        notes?: string;
+        sync?: boolean;
+      };
 
       if (!status || !["approved", "rejected"].includes(status)) {
         return c.json({ error: "Invalid status" }, 400);
@@ -2059,10 +2064,12 @@ app.post(
 
       if (insertError) throw insertError;
 
-      // Sync to DTTracker: review_decision and status_changed (so contest/activation gets link + status)
+      // Optionally sync to DTTracker (when sync=true). Use Resync on contest page to sync after approve.
       const warnings: string[] = [];
       let syncedToDTTracker: boolean | undefined;
       let syncError: string | undefined;
+
+      if (doSync) {
       const dttrackerUrl = Deno.env.get("DTTRACKER_API_URL") ?? "";
       const dttrackerKey = Deno.env.get("DTTRACKER_API_KEY") ?? "";
       const dttrackerConfigured = !!dttrackerUrl;
@@ -2215,6 +2222,7 @@ app.post(
         syncError =
           syncErr instanceof Error ? syncErr.message : String(syncErr);
       }
+      } // end if (doSync)
 
       return c.json({
         ok: true,

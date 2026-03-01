@@ -89,11 +89,13 @@ export const AdminAnalytics: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Platform Analytics</h1>
-          <p className="text-sm text-white/40 mt-1">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight hidden lg:block">Platform Analytics</h1>
+          <p className="text-sm text-white/40 mt-0 lg:mt-1 hidden lg:block">
             Platform-wide metrics: accounts, campaigns, engagement, and money.
           </p>
         </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-end min-h-[44px]">
         <button
           type="button"
           onClick={() => void refetch()}

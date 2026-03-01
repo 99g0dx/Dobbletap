@@ -21,7 +21,7 @@ import { UnderReview } from "./UnderReview";
 import { PostSubmission } from "./PostSubmission";
 import { PaymentStatus } from "./PaymentStatus";
 import { Button } from "./Button";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { motion } from "motion/react";
 import { supabase } from "../utils/supabase/client";
 import { toast } from "sonner";
@@ -215,7 +215,7 @@ export function CampaignDetail({
     }
   });
 
-  // Contest: load current user's entries (up to 5 per creator)
+  // Contest: load current user's entries (up to 5 per creator) — always visible, refetch on focus
   const [contestEntries, setContestEntries] = useState<
     { id: string; post_url: string; status: string; rank: number | null }[]
   >([]);
@@ -224,6 +224,80 @@ export function CampaignDetail({
   const [contestPostUrl, setContestPostUrl] = useState("");
   const [contestNote, setContestNote] = useState("");
 
+  // Cache entries for 45s to avoid redundant refetches (mount + INITIAL_SESSION + retries)
+  const contestEntriesCacheExpiresAtRef = useRef(0);
+  const CONTEST_ENTRIES_CACHE_MS = 45_000;
+
+  const loadContestEntries = useCallback(async (bypassCache = false) => {
+    const LOG = "[contest-entries]";
+    if (campaign.campaignType !== "contest" || !campaign.campaignId) {
+      console.log(LOG, "loadContestEntries skipped (not contest or no campaignId)", {
+        campaignType: campaign.campaignType,
+        campaignId: campaign.campaignId,
+      });
+      return;
+    }
+    if (
+      campaign.smPanelActivityType === "repost" ||
+      campaign.smPanelActivityType === "share"
+    ) {
+      console.log(LOG, "loadContestEntries skipped (repost/share contest)");
+      return;
+    }
+    if (!bypassCache && Date.now() < contestEntriesCacheExpiresAtRef.current) {
+      console.log(LOG, "loadContestEntries skipped (cache valid for", Math.round((contestEntriesCacheExpiresAtRef.current - Date.now()) / 1000), "s)");
+      return;
+    }
+    console.log(LOG, "loadContestEntries start", { campaignId: campaign.campaignId });
+    setContestEntryLoading(true);
+    try {
+      const { data: session } = await supabase.auth.getSession();
+      let userId = session?.data?.session?.user?.id;
+      if (!userId) {
+        const { data: userData } = await supabase.auth.getUser();
+        userId = userData?.user?.id ?? null;
+      }
+      if (!userId) {
+        console.log(LOG, "loadContestEntries no userId (session not ready), setting entries to []");
+        setContestEntries([]);
+        return;
+      }
+      console.log(LOG, "loadContestEntries fetch", {
+        campaignId: campaign.campaignId,
+        userIdTail: userId.slice(-6),
+      });
+      const { data: rows, error } = await supabase
+        .from("contest_entries")
+        .select("id, post_url, status, rank")
+        .eq("campaign_id", campaign.campaignId)
+        .eq("creator_id", userId)
+        .order("created_at", { ascending: true });
+      if (error) {
+        console.warn(LOG, "loadContestEntries supabase error", error);
+        setContestEntries([]);
+        return;
+      }
+      const entries = (rows ?? []).map((r) => ({
+        id: r.id,
+        post_url: r.post_url ?? "",
+        status: r.status ?? "pending_review",
+        rank: r.rank ?? null,
+      }));
+      contestEntriesCacheExpiresAtRef.current = Date.now() + CONTEST_ENTRIES_CACHE_MS;
+      console.log(LOG, "loadContestEntries ok", {
+        count: entries.length,
+        entries: entries.map((e) => ({ id: e.id.slice(0, 8), status: e.status })),
+      });
+      setContestEntries(entries);
+    } catch (err) {
+      console.warn(LOG, "loadContestEntries catch", err);
+      setContestEntries([]);
+    } finally {
+      setContestEntryLoading(false);
+    }
+  }, [campaign.campaignType, campaign.campaignId, campaign.smPanelActivityType]);
+
+  // Load entries on mount and when campaign changes; refetch when auth session becomes available
   useEffect(() => {
     if (campaign.campaignType !== "contest" || !campaign.campaignId) {
       setContestEntries([]);
@@ -236,45 +310,64 @@ export function CampaignDetail({
       setContestEntries([]);
       return;
     }
+    contestEntriesCacheExpiresAtRef.current = 0;
     let cancelled = false;
+    const retryDelays = [400, 1000, 2000];
+    let retryIndex = 0;
+    let retryTimeout: ReturnType<typeof setTimeout> | null = null;
+
+    const scheduleRetry = () => {
+      if (cancelled || retryIndex >= retryDelays.length) return;
+      const delay = retryDelays[retryIndex++];
+      console.log("[contest-entries] mount: no userId, scheduling retry in", delay, "ms");
+      retryTimeout = setTimeout(() => {
+        if (!cancelled) loadContestEntries();
+      }, delay);
+    };
+
     (async () => {
-      setContestEntryLoading(true);
-      try {
-        const { data: session } = await supabase.auth.getSession();
-        const userId = session?.data?.session?.user?.id;
-        if (!userId) {
-          setContestEntries([]);
-          return;
-        }
-        const { data: rows } = await supabase
-          .from("contest_entries")
-          .select("id, post_url, status, rank")
-          .eq("campaign_id", campaign.campaignId)
-          .eq("creator_id", userId)
-          .order("created_at", { ascending: true });
-        if (!cancelled && rows) {
-          setContestEntries(
-            rows.map((r) => ({
-              id: r.id,
-              post_url: r.post_url ?? "",
-              status: r.status ?? "pending_review",
-              rank: r.rank ?? null,
-            }))
-          );
-        } else if (!cancelled) {
-          setContestEntries([]);
-        }
-      } catch {
-        if (!cancelled) setContestEntries([]);
-      } finally {
-        if (!cancelled) setContestEntryLoading(false);
-      }
+      await loadContestEntries();
+      if (cancelled) return;
+      if (contestEntriesCacheExpiresAtRef.current > Date.now()) return;
+      const { data: session } = await supabase.auth.getSession();
+      const userId = session?.data?.session?.user?.id;
+      if (!userId) scheduleRetry();
     })();
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (cancelled) return;
+      if ((event === "INITIAL_SESSION" || event === "SIGNED_IN" || event === "TOKEN_REFRESHED") && session?.user?.id) {
+        console.log("[contest-entries] auth state", event, ", refetching entries");
+        loadContestEntries(false);
+      }
+    });
+
     return () => {
       cancelled = true;
+      if (retryTimeout != null) clearTimeout(retryTimeout);
+      sub?.subscription?.unsubscribe();
     };
-  }, [campaign.campaignType, campaign.campaignId]);
+  }, [loadContestEntries, campaign.campaignType, campaign.campaignId, campaign.smPanelActivityType]);
 
+  // Refetch entries when user returns to the tab so they always see up-to-date list (e.g. after admin review)
+  useEffect(() => {
+    if (campaign.campaignType !== "contest" || !campaign.campaignId) return;
+    if (
+      campaign.smPanelActivityType === "repost" ||
+      campaign.smPanelActivityType === "share"
+    )
+      return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        console.log("[contest-entries] visibility: tab visible, refetching entries");
+        loadContestEntries(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [loadContestEntries, campaign.campaignType, campaign.campaignId, campaign.smPanelActivityType]);
+
+  const CONTEST_MAX_ENTRIES = 5;
   const contestEntryCount = contestEntries.length;
   const contestEnded = campaign.contestEndAt
     ? new Date(campaign.contestEndAt) <= new Date()
@@ -298,14 +391,14 @@ export function CampaignDetail({
     campaign.campaignType === "contest" &&
     campaign.campaignId &&
     !contestEnded &&
-    contestEntryCount < 5 &&
+    contestEntryCount < CONTEST_MAX_ENTRIES &&
     hasPlatformHandle;
 
   const showConnectPlatformMessage =
     campaign.campaignType === "contest" &&
     campaign.campaignId &&
     !contestEnded &&
-    contestEntryCount < 5 &&
+    contestEntryCount < CONTEST_MAX_ENTRIES &&
     !hasPlatformHandle;
   const platformDisplayName =
     normalizedPlatform === "instagram"
@@ -398,26 +491,8 @@ export function CampaignDetail({
       const res = (data as { ok?: boolean; error?: string }) ?? {};
       if (error) throw new Error(error.message);
       if (res.ok) {
-        // Refetch all entries (including the new one). Do not sync to DTTracker here —
-        // only approved entries are sent to DTTracker (when admin approves in Contest Review).
-        const userId = (await supabase.auth.getSession()).data?.session?.user?.id;
-        const { data: rows } = await supabase
-          .from("contest_entries")
-          .select("id, post_url, status, rank, created_at")
-          .eq("campaign_id", campaign.campaignId)
-          .eq("creator_id", userId ?? "")
-          .order("created_at", { ascending: true });
-        if (rows?.length) {
-          setContestEntries(
-            rows.map((r) => ({
-              id: r.id,
-              post_url: r.post_url ?? "",
-              status: r.status ?? "pending_review",
-              rank: r.rank ?? null,
-            }))
-          );
-        }
-
+        console.log("[contest-entries] submit ok, refetching entries");
+        await loadContestEntries(true);
         toast.success("Entry submitted");
         setContestPostUrl("");
         setContestNote("");
@@ -513,55 +588,64 @@ export function CampaignDetail({
               <div className="text-slate-400 py-8 text-center">
                 Loading your entries…
               </div>
-            ) : contestEntryCount > 0 ? (
+            ) : (
               <div className="space-y-6">
                 <motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-6"
                 >
-                  <h3 className="text-base font-semibold text-white mb-2">
-                    Your entries ({contestEntryCount}/5)
+                  <h3 className="text-base font-semibold text-white mb-3">
+                    Your entries ({contestEntryCount}/{CONTEST_MAX_ENTRIES})
                   </h3>
-                  <ul className="space-y-3">
-                    {contestEntries.map((entry, i) => (
-                      <li
-                        key={entry.id}
-                        className="flex flex-wrap items-center gap-2 text-sm"
-                      >
-                        <span className="text-slate-500">#{i + 1}</span>
-                        <span
-                          className={
-                            entry.status === "selected"
-                              ? "text-emerald-400"
-                              : entry.status === "rejected"
-                                ? "text-red-400"
-                                : "text-amber-400"
-                          }
+                  <p className="text-slate-400 text-xs mb-3">
+                    You can submit up to {CONTEST_MAX_ENTRIES} entries. Track status below so you don&apos;t send more than allowed.
+                  </p>
+                  {contestEntryCount === 0 ? (
+                    <p className="text-slate-500 text-sm">No entries yet.</p>
+                  ) : (
+                    <ul className="space-y-3">
+                      {contestEntries.map((entry, i) => (
+                        <li
+                          key={entry.id}
+                          className="flex flex-wrap items-start gap-2 text-sm border-b border-white/[0.04] pb-3 last:border-0 last:pb-0 last:mb-0"
                         >
-                          {entry.status.replace(/_/g, " ")}
-                        </span>
-                        {entry.post_url && (
-                          <a
-                            href={entry.post_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center gap-1 text-[#0ea5e9] hover:underline"
+                          <span className="font-medium text-slate-400 shrink-0">#{i + 1}</span>
+                          <span
+                            className={`shrink-0 px-2 py-0.5 rounded text-xs font-medium ${
+                              entry.status === "selected"
+                                ? "text-emerald-400 bg-emerald-500/10"
+                                : entry.status === "rejected"
+                                  ? "text-red-400 bg-red-500/10"
+                                  : "text-amber-400 bg-amber-500/10"
+                            }`}
                           >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                            {entry.post_url}
-                          </a>
-                        )}
-                        {contestEnded &&
-                          entry.status === "selected" &&
-                          entry.rank != null && (
-                            <span className="text-slate-300">
-                              Rank #{entry.rank}
-                            </span>
+                            {entry.status === "pending_review"
+                              ? "pending review"
+                              : entry.status.replace(/_/g, " ")}
+                          </span>
+                          {entry.post_url && (
+                            <a
+                              href={entry.post_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1.5 text-[#0ea5e9] hover:underline break-all"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                              <span className="break-all">{entry.post_url}</span>
+                            </a>
                           )}
-                      </li>
-                    ))}
-                  </ul>
+                          {contestEnded &&
+                            entry.status === "selected" &&
+                            entry.rank != null && (
+                              <span className="text-slate-300 text-xs">
+                                Rank #{entry.rank}
+                              </span>
+                            )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {contestEnded &&
                     contestEntries.some((e) => e.status === "selected") && (
                       <p className="text-slate-400 text-sm mt-3">
@@ -572,7 +656,9 @@ export function CampaignDetail({
                 {canSubmit ? (
                   <div>
                     <p className="text-slate-400 text-sm mb-2">
-                      You can submit up to 5 entries. Add another below.
+                      {contestEntryCount === 0
+                        ? "Submit your first entry below."
+                        : `Add another entry below (${contestEntryCount}/${CONTEST_MAX_ENTRIES} used).`}
                     </p>
                     <ContestOfferPage
                       campaign={campaign}
@@ -584,7 +670,7 @@ export function CampaignDetail({
                       submitting={contestSubmitLoading}
                       currency={currency}
                       entryCount={contestEntryCount}
-                      maxEntries={5}
+                      maxEntries={CONTEST_MAX_ENTRIES}
                     />
                   </div>
                 ) : showConnectPlatformMessage ? (
@@ -598,41 +684,17 @@ export function CampaignDetail({
                       account, then return here to submit an entry.
                     </p>
                   </div>
-                ) : contestEntryCount >= 5 ? (
+                ) : contestEntryCount >= CONTEST_MAX_ENTRIES ? (
                   <p className="text-slate-400 text-sm">
-                    You&apos;ve used all 5 entries for this contest.
+                    You&apos;ve used all {CONTEST_MAX_ENTRIES} entries for this contest.
+                  </p>
+                ) : contestEnded ? (
+                  <p className="text-slate-400 text-sm">
+                    This contest has ended.
                   </p>
                 ) : null}
               </div>
-            ) : canSubmit ? (
-              <ContestOfferPage
-                campaign={campaign}
-                postUrl={contestPostUrl}
-                note={contestNote}
-                onPostUrlChange={setContestPostUrl}
-                onNoteChange={setContestNote}
-                onSubmit={handleSubmitContestEntry}
-                submitting={contestSubmitLoading}
-                currency={currency}
-                entryCount={0}
-                maxEntries={5}
-              />
-            ) : showConnectPlatformMessage ? (
-              <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-6">
-                <p className="text-amber-400 text-sm font-medium mb-1">
-                  Connect your {platformDisplayName} account to participate
-                </p>
-                <p className="text-slate-400 text-sm">
-                  This contest requires a {platformDisplayName} post. Go to
-                  Profile → Social to connect your {platformDisplayName} account,
-                  then return here to submit an entry.
-                </p>
-              </div>
-            ) : contestEnded ? (
-              <p className="text-slate-400 py-8 text-center">
-                This contest has ended.
-              </p>
-            ) : null}
+            )}
           </>
         ) : isProofBasedCampaign ? (
           <motion.div

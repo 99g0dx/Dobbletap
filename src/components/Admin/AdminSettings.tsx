@@ -127,25 +127,17 @@ export const AdminSettings: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Platform Settings</h1>
-          <p className="text-sm text-white/40 mt-1">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight hidden lg:block">Platform Settings</h1>
+          <p className="text-sm text-white/40 mt-0 lg:mt-1 hidden lg:block">
             Configure platform fees, API credentials, and security settings.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void refetch()}
-          disabled={refreshing}
-          className="inline-flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/40 border border-white/[0.08] px-4 py-2.5 rounded-lg hover:border-white/20 hover:text-white/60 disabled:opacity-40 flex-shrink-0 min-h-[44px] transition-all"
-        >
-          {refreshing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-          {refreshing ? "Refreshing…" : "Refresh"}
-        </button>
       </div>
 
-      {/* Tabs — responsive, no overlap */}
-      <div className="flex items-end gap-4 sm:gap-6 border-b border-white/[0.06] overflow-x-auto no-scrollbar pb-px min-h-[44px]">
-        {TABS.map((tab) => {
+      {/* Tabs + Refresh */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.06] min-h-[44px]">
+        <div className="flex items-end gap-4 sm:gap-6 overflow-x-auto no-scrollbar pb-px flex-1 min-w-0">
+          {TABS.map((tab) => {
           const Icon = tab.icon;
           return (
             <button
@@ -163,6 +155,16 @@ export const AdminSettings: React.FC = () => {
             </button>
           );
         })}
+        </div>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          disabled={refreshing}
+          className="inline-flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/40 border border-white/[0.08] px-4 py-2.5 rounded-lg hover:border-white/20 hover:text-white/60 disabled:opacity-40 flex-shrink-0 min-h-[44px] transition-all"
+        >
+          {refreshing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          {refreshing ? "Refreshing…" : "Refresh"}
+        </button>
       </div>
 
       {/* Platform Settings Tab */}

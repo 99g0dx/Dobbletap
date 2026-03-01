@@ -7,19 +7,12 @@ import {
   UserPlus,
   Search,
   X,
-  Eye,
-  Percent,
   Wallet,
   Banknote,
   LayoutDashboard,
   Trophy,
   CheckSquare,
   Inbox,
-  ChevronLeft,
-  ChevronRight,
-  ShieldBan,
-  LogOut,
-  Trash2,
   AlertCircle,
   RefreshCw,
   Loader2,
@@ -33,16 +26,12 @@ import { AdminRequestsPanel } from "./AdminRequestsPanel";
 import {
   StatCardSkeleton,
   MetricCardSkeleton,
-  UserCardSkeleton,
   RecentSignupsSkeleton,
 } from "./AdminSkeletons";
 import {
   useAdminStats,
   useAdminMetrics,
-  useAdminUsers,
   useAdminCampaigns,
-  adminFetch,
-  type AdminUserRow,
   type AdminCampaignSummary,
 } from "../../hooks/useAdminData";
 
@@ -69,13 +58,6 @@ const TYPE_BADGE_STYLES: Record<string, string> = {
 };
 const typeBadge = (type: string | null) =>
   TYPE_BADGE_STYLES[type || "creator"] || TYPE_BADGE_STYLES.creator;
-
-const STATUS_BADGE_STYLES: Record<string, string> = {
-  active: "bg-emerald-500/10 text-emerald-300 border-emerald-500/30",
-  banned: "bg-red-500/10 text-red-300 border-red-500/30",
-};
-const statusBadge = (status: string | null) =>
-  STATUS_BADGE_STYLES[status ?? "active"] || "bg-white/5 text-slate-400 border-white/10";
 
 const TIER_STYLES: Record<string, string> = {
   elite: "bg-amber-500/20 text-amber-400",
@@ -434,14 +416,10 @@ export const AdminDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<
     "overview" | "contest-review" | "sm-panel-review" | "requests"
   >("overview");
-  const [userListPage, setUserListPage] = useState(0);
-  const [userActionLoading, setUserActionLoading] = useState<string | null>(null);
 
   // ── React Query hooks ──────────────────────────────────────────────────
   const { data: stats, isLoading: statsLoading, refetch: refetchStats } = useAdminStats();
   const { data: metrics, refetch: refetchMetrics } = useAdminMetrics();
-  const { data: rawAdminUsers, isLoading: usersLoading, refetch: refetchUsers } = useAdminUsers();
-  const adminUsers = rawAdminUsers ?? [];
   const { data: rawAdminCampaigns, isLoading: campaignsLoading, refetch: refetchCampaigns } = useAdminCampaigns();
   const adminCampaigns = rawAdminCampaigns ?? [];
 
@@ -453,7 +431,6 @@ export const AdminDashboard: React.FC = () => {
       await Promise.all([
         refetchStats(),
         refetchMetrics(),
-        refetchUsers(),
         refetchCampaigns(),
       ]);
       toast.success("Data refreshed");
@@ -463,19 +440,7 @@ export const AdminDashboard: React.FC = () => {
     } finally {
       setIsRefreshing(false);
     }
-  }, [refetchStats, refetchMetrics, refetchUsers, refetchCampaigns]);
-
-  const USERS_PER_PAGE = 10;
-  const userListTotalPages = Math.max(1, Math.ceil(adminUsers.length / USERS_PER_PAGE));
-  const userListCurrentPage = Math.min(userListPage, userListTotalPages - 1);
-  const paginatedAdminUsers = useMemo(
-    () =>
-      adminUsers.slice(
-        userListCurrentPage * USERS_PER_PAGE,
-        (userListCurrentPage + 1) * USERS_PER_PAGE
-      ),
-    [adminUsers, userListCurrentPage]
-  );
+  }, [refetchStats, refetchMetrics, refetchCampaigns]);
 
   // ── Memoized card data ─────────────────────────────────────────────────
   const coreCards = useMemo(
@@ -493,8 +458,6 @@ export const AdminDashboard: React.FC = () => {
       metrics
         ? [
             { label: "Creators", value: metrics.totalCreators, icon: UserPlus, color: "text-emerald-400" },
-            { label: "Total Views", value: metrics.totalViews.toLocaleString(), icon: Eye, color: "text-cyan-400" },
-            { label: "Avg Engagement", value: `${metrics.avgEngagement}%`, icon: Percent, color: "text-violet-400" },
             { label: "Spent", value: formatCurrency(metrics.totalSpentOnCampaigns), icon: Wallet, color: "text-amber-400" },
             { label: "Withdrawals", value: formatCurrency(metrics.totalWithdrawals), icon: Banknote, color: "text-rose-400" },
           ]
@@ -502,106 +465,29 @@ export const AdminDashboard: React.FC = () => {
     [metrics]
   );
 
-  // ── User actions ───────────────────────────────────────────────────────
-  const runAdminUserAction = useCallback(
-    async (path: string, method: RequestInit["method"]) => {
-      await adminFetch(`/admin/users/${path}`, { method });
-    },
-    []
-  );
-
-  const handleToggleBan = useCallback(
-    async (user: AdminUserRow) => {
-      if (!user.user_id) return;
-      setUserActionLoading(user.user_id);
-      try {
-        const action = user.status === "banned" ? "unban" : "ban";
-        await runAdminUserAction(`${user.user_id}/${action}`, "POST");
-        toast.success(
-          `${user.email ?? user.full_name ?? "User"} ${action === "ban" ? "banned" : "reinstated"}`
-        );
-        refetchUsers();
-      } catch (err) {
-        console.error("Ban toggle failed:", err);
-        toast.error("Could not change ban state");
-      } finally {
-        setUserActionLoading(null);
-      }
-    },
-    [runAdminUserAction, refetchUsers]
-  );
-
-  const handleForceLogout = useCallback(
-    async (userId: string) => {
-      if (!userId) return;
-      setUserActionLoading(userId);
-      try {
-        await runAdminUserAction(`${userId}/force-logout`, "POST");
-        toast.success("Forced logout issued");
-      } catch (err) {
-        console.error("Force logout failed:", err);
-        toast.error("Could not force logout");
-      } finally {
-        setUserActionLoading(null);
-      }
-    },
-    [runAdminUserAction]
-  );
-
-  const handleDeleteUser = useCallback(
-    async (user: AdminUserRow) => {
-      if (!user.user_id) return;
-      if (!window.confirm("Delete this account? This cannot be undone.")) return;
-      setUserActionLoading(user.user_id);
-      try {
-        await runAdminUserAction(user.user_id, "DELETE");
-        toast.success("User deleted");
-        refetchUsers();
-      } catch (err) {
-        console.error("Delete user failed:", err);
-        toast.error("Failed to delete user");
-      } finally {
-        setUserActionLoading(null);
-      }
-    },
-    [runAdminUserAction, refetchUsers]
-  );
-
   // ── Page heading ───────────────────────────────────────────────────────
   const { title, subtitle } = TAB_SUBTITLES[activeTab];
 
   return (
     <div className="space-y-8">
-      {/* Header */}
+      {/* Header: title hidden on mobile (lg:hidden) where layout header already shows it */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate">{title}</h1>
-          <p className="text-sm text-white/40 mt-1 break-words">{subtitle}</p>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate hidden lg:block">
+            {title}
+          </h1>
+          <p className="text-sm text-white/40 mt-1 break-words lg:mt-1 mt-0 hidden lg:block">{subtitle}</p>
         </div>
-        {activeTab === "overview" && (
-          <button
-            type="button"
-            onClick={handleRefresh}
-            disabled={isRefreshing}
-            className="inline-flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/40 border border-white/[0.08] px-4 py-2.5 rounded-lg hover:border-white/20 hover:text-white/60 disabled:opacity-40 flex-shrink-0 min-h-[44px] transition-all"
-          >
-            {isRefreshing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5" />
-            )}
-            {isRefreshing ? "Refreshing…" : "Refresh"}
-          </button>
-        )}
       </div>
 
-      {/* Tabs — same style as AdminCampaignsPage, responsive */}
-      <div
-        role="tablist"
-        aria-label="Dashboard sections"
-        className="flex items-end gap-4 sm:gap-6 border-b border-white/[0.06] overflow-x-auto no-scrollbar pb-px min-h-[44px]"
-      >
-        {TABS.map((tab) => {
+      {/* Tabs + Refresh (Overview only); same style as AdminCampaignsPage, responsive */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.06] min-h-[44px]">
+        <div
+          role="tablist"
+          aria-label="Dashboard sections"
+          className="flex items-end gap-4 sm:gap-6 overflow-x-auto no-scrollbar pb-px flex-1 min-w-0"
+        >
+          {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
           const Icon = tab.icon;
           return (
@@ -624,6 +510,22 @@ export const AdminDashboard: React.FC = () => {
             </button>
           );
         })}
+        </div>
+        {activeTab === "overview" && (
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={isRefreshing}
+            className="inline-flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/40 border border-white/[0.08] px-4 py-2.5 rounded-lg hover:border-white/20 hover:text-white/60 disabled:opacity-40 flex-shrink-0 min-h-[44px] transition-all"
+          >
+            {isRefreshing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
+            {isRefreshing ? "Refreshing…" : "Refresh"}
+          </button>
+        )}
       </div>
 
       {/* Overview Tab */}
@@ -654,7 +556,7 @@ export const AdminDashboard: React.FC = () => {
 
             {metricsCards.length > 0 && (
               <motion.div {...fadeUp} transition={{ ...fadeUp.transition, delay: 0.05 }}>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {metricsCards.map((card, i) => (
                     <div
                       key={i}
@@ -724,152 +626,6 @@ export const AdminDashboard: React.FC = () => {
             </motion.div>
           </div>
 
-          {/* User Controls */}
-          <motion.section
-            {...fadeUp}
-            transition={{ ...fadeUp.transition, delay: 0.15 }}
-            className="bg-white/[0.03] border border-white/[0.06] rounded-2xl p-6"
-          >
-            <div className="mb-6">
-              <h3 className="text-lg font-semibold text-white">User Controls</h3>
-              <p className="text-sm text-white/40 mt-0.5">
-                Ban, delete, or force logout for registered accounts.{" "}
-                <button
-                  type="button"
-                  onClick={() => navigate("/admin/users")}
-                  className="text-blue-400 hover:text-blue-300 font-medium underline underline-offset-2 transition-colors"
-                >
-                  View all users
-                </button>
-              </p>
-            </div>
-
-            {usersLoading ? (
-              <UserCardSkeleton count={6} />
-            ) : adminUsers.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center">
-                <Users className="w-10 h-10 text-white/10 mb-3" />
-                <p className="text-sm text-white/30">No users found.</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {paginatedAdminUsers.map((user) => (
-                  <div
-                    key={user.user_id}
-                    className="group bg-white/[0.04] border border-white/[0.08] rounded-2xl overflow-hidden hover:border-white/[0.12] hover:bg-white/[0.06] transition-all duration-200"
-                  >
-                    <div className="p-4">
-                      <div className="flex items-start gap-3">
-                        <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500/30 via-indigo-500/20 to-purple-500/30 border border-white/[0.1] flex items-center justify-center flex-shrink-0 shadow-inner">
-                          <span className="text-sm font-bold text-white/90">
-                            {(user.full_name || user.brand_name || "C")[0].toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-semibold text-white truncate">
-                            {user.full_name || user.brand_name || "Creator"}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium uppercase tracking-wide border ${typeBadge(user.account_type ?? null)}`}
-                            >
-                              {user.account_type ?? "creator"}
-                            </span>
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium uppercase tracking-wide border ${statusBadge(user.status ?? null)}`}
-                            >
-                              {user.status ?? "active"}
-                            </span>
-                          </div>
-                          <p className="text-xs text-white/30 truncate mt-1.5" title={user.email ?? undefined}>
-                            {user.email ?? "—"}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 mt-3 pt-3 border-t border-white/[0.06] text-[11px] text-white/30">
-                        <span title="Session version">Sess. {user.force_logout_version ?? 0}</span>
-                        <span className="text-white/10">·</span>
-                        <span>
-                          Joined{" "}
-                          {user.created_at
-                            ? new Date(user.created_at).toLocaleDateString(undefined, {
-                                day: "2-digit",
-                                month: "short",
-                                year: "2-digit",
-                              })
-                            : "—"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex border-t border-white/[0.06] bg-black/[0.2] min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleBan(user)}
-                        disabled={userActionLoading === user.user_id}
-                        className="flex-1 min-w-0 flex items-center justify-center gap-1 py-2.5 px-1 text-[11px] font-medium text-white/40 hover:text-amber-400 hover:bg-white/[0.04] transition-colors disabled:opacity-40 truncate"
-                        title={user.status === "banned" ? "Unban user" : "Ban user"}
-                      >
-                        <ShieldBan className="w-3.5 h-3.5 flex-shrink-0" />
-                        <span className="truncate">{user.status === "banned" ? "Unban" : "Ban"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleForceLogout(user.user_id)}
-                        disabled={userActionLoading === user.user_id}
-                        className="flex-1 min-w-0 flex items-center justify-center gap-1 py-2.5 px-1 text-[11px] font-medium text-white/40 hover:text-blue-400 hover:bg-white/[0.04] transition-colors disabled:opacity-40 truncate"
-                        title="Force logout"
-                      >
-                        <LogOut className="w-3.5 h-3.5 flex-shrink-0" />
-                        <span className="truncate max-sm:sr-only">Force Logout</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteUser(user)}
-                        disabled={userActionLoading === user.user_id}
-                        className="flex-1 min-w-0 flex items-center justify-center gap-1 py-2.5 px-1 text-[11px] font-medium text-white/40 hover:text-red-400 hover:bg-red-500/[0.08] transition-colors disabled:opacity-40 truncate"
-                        title="Delete user"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 flex-shrink-0" />
-                        <span className="truncate">Delete</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {!usersLoading && adminUsers.length > 0 && userListTotalPages > 1 && (
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-5 mt-4 border-t border-white/[0.06]">
-                <p className="text-sm text-white/40 min-w-0 truncate">
-                  Page {userListCurrentPage + 1} of {userListTotalPages}
-                  <span className="ml-2 text-white/25">
-                    ({adminUsers.length} user{adminUsers.length !== 1 ? "s" : ""})
-                  </span>
-                </p>
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setUserListPage((p) => Math.max(0, p - 1))}
-                    disabled={userListCurrentPage === 0}
-                    className="flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                  >
-                    <ChevronLeft className="w-4 h-4 flex-shrink-0" />
-                    Previous
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setUserListPage((p) => Math.min(userListTotalPages - 1, p + 1))}
-                    disabled={userListCurrentPage >= userListTotalPages - 1}
-                    className="flex items-center justify-center gap-1.5 px-3 py-2 min-h-[44px] rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-slate-300 hover:bg-white/10 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                  >
-                    Next
-                    <ChevronRight className="w-4 h-4 flex-shrink-0" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </motion.section>
         </div>
       )}
 

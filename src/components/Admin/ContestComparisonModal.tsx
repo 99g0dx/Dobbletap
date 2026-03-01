@@ -7,8 +7,6 @@ import {
   Hash,
   FileText,
   ExternalLink,
-  Eye,
-  Heart,
   AlertCircle,
 } from "lucide-react";
 import { supabase } from "../../utils/supabase/client";
@@ -73,7 +71,6 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
     const fetchData = async () => {
       setLoading(true);
       try {
-        console.log('[ContestModal] Fetching entry:', entryId);
 
         // Fetch contest entry with campaign details
         const { data: entryData, error: entryError } = await supabase
@@ -94,7 +91,6 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
           .eq("id", entryId)
           .single();
 
-        console.log('[ContestModal] Entry data:', entryData, 'Error:', entryError);
 
         if (entryError) {
           console.error('[ContestModal] Supabase error:', entryError);
@@ -110,7 +106,6 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
           ? entryData.campaigns[0]
           : entryData.campaigns;
 
-        console.log('[ContestModal] Campaign data:', campaign);
 
         setEntry({
           ...entryData,
@@ -165,7 +160,6 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
       }/functions/v1/make-server-8061e72e`;
       const ADMIN_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 
-      console.log(`[ContestModal] POSTing to ${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`);
       const response = await fetch(
         `${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`,
         {
@@ -178,24 +172,19 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
           body: JSON.stringify({
             status,
             notes: reviewNotes.trim() || undefined,
+            sync: false,
           }),
         }
       );
 
       const result = await response.json();
-      console.log(`[ContestModal] Review response status=${response.status}, result=`, result);
       if (!response.ok) {
         throw new Error(result.error || "Failed to update");
       }
 
       toast.success(`Entry ${status === "approved" ? "approved" : "rejected"}`);
-
-      // Show DTTracker sync feedback
-      if (result.syncedToDTTracker === true) {
-        toast.success("Synced to DTTracker");
-      } else if (result.syncedToDTTracker === false && result.syncError) {
-        console.warn("[ContestModal] DTTracker sync failed:", result.syncError);
-        toast.warning(`DTTracker sync failed: ${result.syncError}`, { duration: 6000 });
+      if (status === "approved") {
+        toast.info("Use “Sync to DTTracker” on the contest page to send post URLs.", { duration: 4000 });
       }
       if (result.warnings?.length) {
         result.warnings.forEach((w: string) => toast.warning(w, { duration: 6000 }));
@@ -217,8 +206,6 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
 
   const soundResult = getVerificationResult("sound");
   const briefResult = getVerificationResult("brief");
-  const engagementResult = getVerificationResult("engagement");
-
   const contestRules = entry?.campaigns?.contest_rules || {};
   const requiredSound = contestRules.must_use_sound;
   const requiredHashtags = contestRules.hashtags_optional || [];
@@ -249,8 +236,10 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
             )}
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-white rounded-lg transition-colors"
+            aria-label="Close"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-white rounded-xl transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -445,41 +434,6 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
                   </div>
                 )}
 
-                {/* Engagement Metrics */}
-                <div className="bg-white/5 rounded-lg p-4 border border-white/10">
-                  <strong className="text-sm text-white block mb-3">
-                    Engagement Metrics
-                  </strong>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="flex items-center gap-2">
-                      <Eye className="w-4 h-4 text-blue-400" />
-                      <div>
-                        <p className="text-xs text-slate-400">Views</p>
-                        <p className="text-sm font-semibold text-white">
-                          {entry.engagement_views?.toLocaleString() || "N/A"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Heart className="w-4 h-4 text-red-400" />
-                      <div>
-                        <p className="text-xs text-slate-400">Likes</p>
-                        <p className="text-sm font-semibold text-white">
-                          {entry.engagement_likes?.toLocaleString() || "N/A"}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  {engagementResult && engagementResult.confidence_score != null && (
-                    <div className="mt-3 pt-3 border-t border-white/10">
-                      <p className="text-xs text-slate-400">
-                        Verification Confidence:{" "}
-                        {Math.round(engagementResult.confidence_score)}%
-                      </p>
-                    </div>
-                  )}
-                </div>
-
                 {/* Overall Status */}
                 <div
                   className={`rounded-lg p-4 border ${
@@ -529,18 +483,20 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
             </div>
             <div className="flex gap-3">
               <button
+                type="button"
                 onClick={() => handleReview("approved")}
                 disabled={updating}
-                className="flex-1 px-4 py-2.5 rounded-lg bg-emerald-500/20 text-emerald-400 font-medium hover:bg-emerald-500/30 disabled:opacity-50 transition-colors"
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500/20 text-emerald-400 font-medium hover:bg-emerald-500/30 disabled:opacity-50 transition-colors"
               >
-                {updating ? "Updating..." : "Approve Entry"}
+                {updating ? "Updating…" : "Approve Entry"}
               </button>
               <button
+                type="button"
                 onClick={() => handleReview("rejected")}
                 disabled={updating}
-                className="flex-1 px-4 py-2.5 rounded-lg bg-red-500/20 text-red-400 font-medium hover:bg-red-500/30 disabled:opacity-50 transition-colors"
+                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-red-500/20 text-red-400 font-medium hover:bg-red-500/30 disabled:opacity-50 transition-colors"
               >
-                {updating ? "Updating..." : "Reject Entry"}
+                {updating ? "Updating…" : "Reject Entry"}
               </button>
             </div>
           </div>

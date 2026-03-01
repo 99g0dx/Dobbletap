@@ -11,5 +11,10 @@ interface PageHeaderProps {
 }
 
 export const PageHeader: React.FC<PageHeaderProps> = (props) => (
-  <SharedPageHeader {...props} backTo={props.showBack ? "/admin" : undefined} />
+  <SharedPageHeader
+    {...props}
+    backTo={props.showBack ? "/admin" : undefined}
+    titleClassName="hidden lg:block"
+    subtitleClassName="hidden lg:block mt-0 lg:mt-1"
+  />
 );

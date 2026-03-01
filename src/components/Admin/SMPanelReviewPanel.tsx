@@ -534,8 +534,8 @@ export const SMPanelReviewPanel: React.FC<SMPanelReviewPanelProps> = ({
     return (
       <div className="space-y-6">
         <div>
-          <h2 className="text-2xl font-bold">SM Panel Review</h2>
-          <p className="text-slate-400 text-sm mt-1">
+          <h2 className="text-2xl font-bold hidden lg:block">SM Panel Review</h2>
+          <p className="text-slate-400 text-sm mt-0 lg:mt-1">
             Select an activation to review its submissions
           </p>
         </div>
@@ -564,8 +564,8 @@ export const SMPanelReviewPanel: React.FC<SMPanelReviewPanelProps> = ({
             <ArrowLeft className="w-4 h-4" />
             Back to Campaigns
           </button>
-          <h2 className="text-2xl font-bold">{selectedCampaign.title}</h2>
-          <p className="text-slate-400 text-sm mt-1">
+          <h2 className="text-2xl font-bold hidden lg:block">{selectedCampaign.title}</h2>
+          <p className="text-slate-400 text-sm mt-0 lg:mt-1">
             {selectedCampaign.brand}
           </p>
         </div>

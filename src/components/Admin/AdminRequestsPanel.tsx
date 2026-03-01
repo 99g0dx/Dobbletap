@@ -235,8 +235,8 @@ export const AdminRequestsPanel: React.FC = () => {
       {/* Header with filters */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Creator Requests</h2>
-          <p className="text-sm text-slate-400">
+          <h2 className="text-lg font-semibold hidden lg:block">Creator Requests</h2>
+          <p className="text-sm text-slate-400 mt-0 lg:mt-1">
             Review brand requests sent to creators
           </p>
         </div>

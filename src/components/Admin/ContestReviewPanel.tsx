@@ -10,7 +10,6 @@ import {
   ChevronDown,
   Calendar,
   Search,
-  ArrowLeft,
   Trash2,
 } from "lucide-react";
 import { supabase } from "../../utils/supabase/client";
@@ -18,6 +17,7 @@ import { toast } from "sonner";
 import { motion, AnimatePresence } from "motion/react";
 import { ContestComparisonModal } from "./ContestComparisonModal";
 import { CampaignListView } from "./CampaignListView";
+import { PageHeader } from "../PageHeader";
 
 interface ContestEntry {
   id: string;
@@ -316,17 +316,13 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
     status: "approved" | "rejected",
     notes?: string,
   ) => {
-    console.log(`[handleReview] called: entryId=${entryId}, status=${status}`);
     setUpdating(true);
     try {
       const token = await getValidToken();
-      console.log(`[handleReview] token: ${token ? "valid" : "NULL"}`);
       if (!token) {
         toast.error("Not authenticated");
         return;
       }
-
-      console.log(`[handleReview] POSTing to ${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`);
       const response = await fetch(
         `${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`,
         {
@@ -336,35 +332,16 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
             apikey: ADMIN_ANON_KEY,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ status, notes }),
+          body: JSON.stringify({ status, notes, sync: false }),
         },
       );
 
       const result = await response.json();
-      console.log(`[handleReview] response status=${response.status}, result=`, result);
       if (!response.ok) {
         throw new Error(result.error || "Failed to update");
       }
 
       toast.success(`Entry ${status === "approved" ? "approved" : "rejected"}`);
-      if (result.syncedToDTTracker === true && status === "approved") {
-        toast.success(
-          "Synced to DTTracker. Link should appear on the contest.",
-        );
-      }
-      if (
-        result.syncedToDTTracker === false &&
-        result.syncError &&
-        status === "approved"
-      ) {
-        const err = result.syncError as string;
-        console.warn("[DTTracker sync] Approval sync failed:", err);
-        const friendly =
-          err.includes("404") || /not found/i.test(err)
-            ? "DTTracker couldn't find this contest/activation. Check that the activation ID is correct in DTTracker."
-            : "Sync to DTTracker failed. Check activation ID and DTTracker.";
-        toast.warning(`Approved. ${friendly}`, { duration: 5000 });
-      }
       if (result.warnings?.length) {
         result.warnings.forEach((w: string) => toast.warning(w));
       }
@@ -626,11 +603,13 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
   if (!selectedCampaign) {
     if (onBack) return null;
     return (
-      <div className="space-y-6">
+      <div className="space-y-8">
         <div>
-          <h2 className="text-2xl font-bold">Contest Review</h2>
-          <p className="text-slate-400 text-sm mt-1">
-            Select a contest to review its entries
+          <h1 className="text-2xl font-bold tracking-tight text-white hidden lg:block">
+            Contest Review
+          </h1>
+          <p className="text-slate-400 text-sm mt-0 lg:mt-1">
+            Select a contest to review and approve entries. Use Sync to DTTracker to send post URLs.
           </p>
         </div>
         <CampaignListView
@@ -641,151 +620,148 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
     );
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <button
-            onClick={() => {
-              if (onBack) {
-                onBack();
-              }
-              setSelectedCampaign(null);
-              setEntries([]);
-              setSelectedEntries(new Set());
-              setCampaignSourceId(null);
-            }}
-            className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors mb-2"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Campaigns
-          </button>
-          <h2 className="text-2xl font-bold">{selectedCampaign.title}</h2>
-          <p className="text-slate-400 text-sm mt-1">
-            {selectedCampaign.brand}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {selectedEntries.size > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-slate-400">
-                {selectedEntries.size} selected
-              </span>
-              <button
-                onClick={() => handleBulkAction("approved")}
-                disabled={updating}
-                className="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 text-sm font-medium hover:bg-emerald-500/30 disabled:opacity-50"
-              >
-                Bulk Approve
-              </button>
-              <button
-                onClick={() => handleBulkAction("rejected")}
-                disabled={updating}
-                className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/30 disabled:opacity-50"
-              >
-                Bulk Reject
-              </button>
-              <button
-                onClick={handleBulkDelete}
-                disabled={updating}
-                className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/30 disabled:opacity-50 flex items-center gap-1"
-                title="Delete selected entries"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Bulk Delete
-              </button>
-              <button
-                onClick={() => setSelectedEntries(new Set())}
-                className="px-3 py-1.5 rounded-lg bg-white/5 text-slate-400 text-sm font-medium hover:bg-white/10"
-              >
-                Clear
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={handleDeleteContest}
-            disabled={updating}
-            className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/30 disabled:opacity-50 flex items-center gap-1"
-            title="Delete this contest and all its entries"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Delete contest
-          </button>
-          <button
-            onClick={() => setShowFilters(!showFilters)}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/5 border border-white/10 text-sm font-medium text-white hover:bg-white/10"
-          >
-            <Filter className="w-4 h-4" />
-            Filters
-            {activeFilterCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-400 text-xs font-semibold">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
+  const handleBackToCampaigns = () => {
+    if (onBack) onBack();
+    setSelectedCampaign(null);
+    setEntries([]);
+    setSelectedEntries(new Set());
+    setCampaignSourceId(null);
+  };
 
-      {/* DTTracker link: required for approved entries to appear in DTTracker */}
-      <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+  return (
+    <div className="space-y-8">
+      <PageHeader
+        showBack
+        onBack={handleBackToCampaigns}
+        title={selectedCampaign.title}
+        subtitle={selectedCampaign.brand}
+        titleClassName="hidden lg:block"
+        subtitleClassName="mt-0 lg:mt-1"
+        action={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowFilters(!showFilters)}
+              aria-pressed={showFilters}
+              className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-sm font-medium text-white hover:bg-white/10 transition-colors"
+            >
+              <Filter className="w-4 h-4" />
+              Filters
+              {activeFilterCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-400 text-xs font-semibold">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleDeleteContest}
+              disabled={updating}
+              className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/20 disabled:opacity-50 transition-colors"
+              title="Delete this contest and all its entries"
+              aria-label="Delete contest"
+            >
+              <Trash2 className="w-4 h-4" />
+              Delete contest
+            </button>
+          </div>
+        }
+      />
+
+      {/* DTTracker: Approve = status only. Sync = send post URLs to DTTracker. */}
+      <section className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 shadow-sm">
+        <h3 className="text-sm font-semibold text-white/80 uppercase tracking-wider mb-3">
+          DTTracker sync
+        </h3>
         {dttrackerLinkLoading ? (
           <p className="text-sm text-slate-400">Loading link status…</p>
         ) : campaignSourceId ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-sm text-slate-300">
-              <span className="font-medium text-emerald-400">
-                Linked to DTTracker
-              </span>{" "}
-              (activation ID:{" "}
-              <code className="text-slate-400">{campaignSourceId}</code>).
-              Approved entries will sync to this contest.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-sm text-slate-300">
+                <span className="font-medium text-emerald-400">Linked</span> —
+                activation ID <code className="px-1.5 py-0.5 rounded bg-white/10 text-slate-300 font-mono text-xs">{campaignSourceId}</code>.
+                Approve sets status only; use <strong className="text-white/90">Sync to DTTracker</strong> below to send post URLs.
+              </p>
+            </div>
             <button
               type="button"
               onClick={handleResyncToDttracker}
               disabled={resyncLoading}
-              className="px-3 py-1.5 rounded-lg bg-white/10 border border-white/20 text-xs font-medium text-white hover:bg-white/15 disabled:opacity-50 disabled:pointer-events-none"
+              className="flex-shrink-0 min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 text-sm font-medium hover:bg-emerald-500/30 disabled:opacity-50 disabled:pointer-events-none transition-colors"
             >
-              {resyncLoading
-                ? "Resyncing…"
-                : "Resync entries (send post URLs to DTTracker)"}
+              {resyncLoading ? "Syncing…" : "Sync to DTTracker"}
             </button>
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
             {dttrackerConfigured === false && (
-              <div className="p-2 rounded-lg bg-red-500/10 border border-red-500/20">
-                <p className="text-xs text-red-400">
-                  DTTracker API is not configured on the server. Set
-                  DTTRACKER_API_URL and DTTRACKER_API_KEY before linking.
+              <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20">
+                <p className="text-sm text-red-400">
+                  DTTracker API is not configured. Set DTTRACKER_API_URL and DTTRACKER_API_KEY on the server.
                 </p>
               </div>
             )}
             <p className="text-sm text-amber-400/90">
-              Not linked to DTTracker. Link this contest so approved entries
-              appear in DTTracker.
+              Not linked. Link this contest so you can sync approved entries to DTTracker.
             </p>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               <input
                 type="text"
                 value={dttrackerInputValue}
                 onChange={(e) => setDttrackerInputValue(e.target.value)}
                 placeholder="DTTracker activation / campaign ID"
-                className="min-w-[200px] flex-1 max-w-xs px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm text-white placeholder:text-slate-500 focus:border-[#0ea5e9] focus:outline-none"
+                className="min-w-[200px] flex-1 max-w-xs min-h-[44px] px-4 py-2.5 rounded-xl bg-white/5 border border-white/10 text-sm text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
               />
               <button
                 type="button"
                 onClick={handleLinkDttracker}
                 disabled={dttrackerLinkSaving || !dttrackerInputValue.trim()}
-                className="px-4 py-2 rounded-lg bg-[#0ea5e9]/20 text-[#0ea5e9] text-sm font-medium hover:bg-[#0ea5e9]/30 disabled:opacity-50 disabled:pointer-events-none"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-sky-500/20 border border-sky-500/30 text-sky-400 text-sm font-medium hover:bg-sky-500/30 disabled:opacity-50 disabled:pointer-events-none transition-colors"
               >
                 {dttrackerLinkSaving ? "Linking…" : "Link to DTTracker"}
               </button>
             </div>
           </div>
         )}
-      </div>
+      </section>
+
+      {selectedEntries.size > 1 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-3">
+          <span className="text-sm text-slate-400 mr-1">
+            {selectedEntries.size} selected
+          </span>
+          <button
+            onClick={() => handleBulkAction("approved")}
+            disabled={updating}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500/20 text-emerald-400 text-sm font-medium hover:bg-emerald-500/30 disabled:opacity-50 transition-colors"
+          >
+            Bulk Approve
+          </button>
+          <button
+            onClick={() => handleBulkAction("rejected")}
+            disabled={updating}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/30 disabled:opacity-50 transition-colors"
+          >
+            Bulk Reject
+          </button>
+          <button
+            onClick={handleBulkDelete}
+            disabled={updating}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-red-500/10 text-red-400 text-sm font-medium hover:bg-red-500/20 disabled:opacity-50 inline-flex items-center gap-2 transition-colors"
+            title="Delete selected entries"
+          >
+            <Trash2 className="w-4 h-4" />
+            Bulk Delete
+          </button>
+          <button
+            onClick={() => setSelectedEntries(new Set())}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-white/5 text-slate-400 text-sm font-medium hover:bg-white/10 transition-colors"
+          >
+            Clear
+          </button>
+        </div>
+      )}
 
       <AnimatePresence>
         {showFilters && (
@@ -793,7 +769,7 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-4"
+            className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 space-y-4"
           >
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
@@ -927,21 +903,22 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
         )}
       </AnimatePresence>
 
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <span className="text-sm text-slate-400">
+          {entries.length} {entries.length === 1 ? "entry" : "entries"}
+        </span>
         <div className="flex items-center gap-2">
-          <span className="text-sm text-slate-400">
-            {entries.length} {entries.length === 1 ? "entry" : "entries"}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <label className="text-xs text-slate-400">Sort by:</label>
+          <label htmlFor="contest-sort" className="text-sm text-slate-400">
+            Sort by
+          </label>
           <select
+            id="contest-sort"
             value={`${sortBy.field}-${sortBy.dir}`}
             onChange={(e) => {
               const [field, dir] = e.target.value.split("-");
               setSortBy({ field, dir: dir as "asc" | "desc" });
             }}
-            className="bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-sm text-white"
+            className="min-h-[44px] bg-white/5 border border-white/10 rounded-xl px-4 py-2 text-sm text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500/50"
           >
             <option value="created_at-desc">Newest First</option>
             <option value="created_at-asc">Oldest First</option>
@@ -953,28 +930,47 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
       </div>
 
       {loading ? (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {[1, 2, 3, 4].map((i) => (
             <div
               key={i}
-              className="h-32 rounded-xl bg-white/[0.06] animate-pulse"
+              className="h-28 rounded-2xl bg-white/[0.06] animate-pulse"
             />
           ))}
         </div>
       ) : entries.length === 0 ? (
-        <div className="text-center py-12 text-slate-400">
+        <div className="rounded-2xl border border-white/10 bg-white/[0.04] py-16 text-center text-slate-400">
           <Trophy className="w-12 h-12 mx-auto mb-4 opacity-50" />
-          <p>No contest entries found</p>
+          <p className="text-sm">No contest entries found</p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {entries.map((entry) => (
             <div
               key={entry.id}
-              className="bg-white/5 border border-white/10 rounded-xl p-4 hover:bg-white/[0.07] transition-colors"
+              className="rounded-2xl border border-white/10 bg-white/[0.04] p-5 hover:bg-white/[0.06] transition-colors"
             >
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex-1 space-y-2">
+              <div className="flex items-start gap-3 mb-4 pb-3 border-b border-white/5">
+                <label className="flex items-center gap-2 cursor-pointer flex-shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={selectedEntries.has(entry.id)}
+                    onChange={(e) => {
+                      const newSet = new Set(selectedEntries);
+                      if (e.target.checked) {
+                        newSet.add(entry.id);
+                      } else {
+                        newSet.delete(entry.id);
+                      }
+                      setSelectedEntries(newSet);
+                    }}
+                    className="w-4 h-4 rounded border-white/20 bg-white/5 text-emerald-500 focus:ring-emerald-500/50"
+                  />
+                  <span className="text-xs text-slate-400">Select</span>
+                </label>
+              </div>
+              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                <div className="flex-1 min-w-0 space-y-2">
                   <div className="flex items-center gap-3 flex-wrap">
                     <div>
                       <span className="font-medium text-white">
@@ -1087,53 +1083,44 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
                     </div>
                   )}
                 </div>
-                <div className="flex items-start gap-2">
-                  <input
-                    type="checkbox"
-                    checked={selectedEntries.has(entry.id)}
-                    onChange={(e) => {
-                      const newSet = new Set(selectedEntries);
-                      if (e.target.checked) {
-                        newSet.add(entry.id);
-                      } else {
-                        newSet.delete(entry.id);
-                      }
-                      setSelectedEntries(newSet);
-                    }}
-                    className="mt-1 w-4 h-4 rounded border-white/20 bg-white/5"
-                  />
-                  <div className="flex flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-2 lg:flex-col lg:items-end lg:flex-shrink-0">
+                  <div className="flex flex-wrap gap-2">
                     <button
+                      type="button"
                       onClick={() => setReviewingEntry(entry.id)}
-                      className="px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs font-medium text-white hover:bg-white/10"
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-white/5 border border-white/10 text-sm font-medium text-white hover:bg-white/10 transition-colors"
                     >
                       Details
                     </button>
                     {entry.verification_status !== "approved" && (
                       <button
+                        type="button"
                         onClick={() => handleReview(entry.id, "approved")}
                         disabled={updating}
-                        className="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 text-xs font-medium hover:bg-emerald-500/30 disabled:opacity-50"
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500/20 text-emerald-400 text-sm font-medium hover:bg-emerald-500/30 disabled:opacity-50 transition-colors"
                       >
                         Approve
                       </button>
                     )}
                     {entry.verification_status !== "rejected" && (
                       <button
+                        type="button"
                         onClick={() => handleReview(entry.id, "rejected")}
                         disabled={updating}
-                        className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-400 text-xs font-medium hover:bg-red-500/30 disabled:opacity-50"
+                        className="min-h-[44px] px-4 py-2 rounded-xl bg-red-500/20 text-red-400 text-sm font-medium hover:bg-red-500/30 disabled:opacity-50 transition-colors"
                       >
                         Reject
                       </button>
                     )}
                     <button
+                      type="button"
                       onClick={() => handleDeleteEntry(entry.id)}
                       disabled={updating}
-                      className="px-3 py-1.5 rounded-lg bg-white/5 text-slate-400 text-xs font-medium hover:bg-red-500/20 hover:text-red-400 disabled:opacity-50 flex items-center gap-1"
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-white/5 text-slate-400 text-sm font-medium hover:bg-red-500/20 hover:text-red-400 disabled:opacity-50 inline-flex items-center gap-2 transition-colors"
                       title="Delete this entry"
+                      aria-label="Delete entry"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-4 h-4" />
                       Delete
                     </button>
                   </div>

@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Wallet,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { motion } from "motion/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { adminKeys } from "../../hooks/useAdminData";
@@ -199,6 +200,17 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     return "Admin";
   };
 
+  const getPageSubtitle = (path: string): string => {
+    if (path === "/admin" || path === "/admin/") return "Welcome back, Admin. Here's what's happening today.";
+    if (path.startsWith("/admin/users")) return "Ban, delete, or force logout for registered accounts. Search and paginate below.";
+    if (path.startsWith("/admin/campaigns")) return "Manage contests, SM panel activations, and request campaigns.";
+    if (path.startsWith("/admin/referrals")) return "Platform-wide referral stats and list.";
+    if (path.startsWith("/admin/withdrawals")) return "Manage payout mode and pending withdrawal requests.";
+    if (path.startsWith("/admin/analytics")) return "Platform-wide metrics: accounts, campaigns, engagement, and money.";
+    if (path.startsWith("/admin/settings")) return "Configure platform fees, API credentials, and security settings.";
+    return "";
+  };
+
   const NavItem = ({
     item,
     isCollapsed = false,
@@ -212,6 +224,30 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   }) => {
     const isActive = isItemActive(item.path);
     const Icon = item.icon;
+    const isExternalPath = item.path.startsWith("/app");
+
+    const sharedClassName = `w-full flex items-center gap-3 px-3.5 py-2 rounded-lg transition-colors duration-200 relative ${
+      isActive ? "text-white" : "text-zinc-500 hover:text-zinc-300"
+    } ${isCollapsed ? "justify-center px-0" : ""}`;
+
+    if (isExternalPath) {
+      return (
+        <Link
+          to={item.path}
+          onClick={() => isMobile && setIsMobileOpen(false)}
+          onMouseEnter={() => prefetchForPath(item.path)}
+          title={isCollapsed ? item.label : undefined}
+          className={sharedClassName}
+        >
+          <Icon size={18} className="flex-shrink-0" />
+          {!isCollapsed && (
+            <span className="text-sm whitespace-nowrap font-normal">
+              {item.label}
+            </span>
+          )}
+        </Link>
+      );
+    }
 
     return (
       <motion.button
@@ -225,9 +261,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         onMouseEnter={() => prefetchForPath(item.path)}
         whileTap={{ scale: 0.98 }}
         title={isCollapsed ? item.label : undefined}
-        className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg transition-colors duration-200 relative ${
-          isActive ? "text-white" : "text-zinc-500 hover:text-zinc-300"
-        } ${isCollapsed ? "justify-center px-0" : ""}`}
+        className={sharedClassName}
       >
         <Icon size={18} className="flex-shrink-0" />
         {!isCollapsed && (
@@ -252,8 +286,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
       <motion.aside
         initial={false}
         animate={{
-          width: isMobile ? 300 : isSidebarOpen ? 260 : 80,
-          x: isMobile ? (isMobileOpen ? 0 : -300) : 0,
+          width: isMobile ? 280 : isSidebarOpen ? 260 : 80,
+          x: isMobile ? (isMobileOpen ? 0 : -280) : 0,
         }}
         transition={{ duration: 0.15, ease: "easeOut" }}
         style={{ backgroundColor: "#000000" }}
@@ -426,33 +460,58 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </div>
       </motion.aside>
 
-      {/* Spacer: sidebar pushes content (no overlay) */}
+      {/* Mobile: backdrop when drawer is open (blur overlay, tap to close) */}
+      {isMobile && isMobileOpen && (
+        <button
+          type="button"
+          aria-label="Close menu"
+          onClick={() => setIsMobileOpen(false)}
+          className="fixed inset-0 z-[105] bg-black/60 backdrop-blur-sm lg:hidden"
+        />
+      )}
+
+      {/* Spacer: 0 on mobile (sidebar overlays); on desktop matches sidebar width */}
       <motion.div
         initial={false}
         animate={{
-          width: isMobile ? (isMobileOpen ? 300 : 0) : isSidebarOpen ? 260 : 80,
+          width: isMobile ? 0 : isSidebarOpen ? 260 : 80,
         }}
         transition={{ duration: 0.15, ease: "easeOut" }}
-        className="flex-shrink-0"
+        className="flex-shrink-0 min-w-0"
         aria-hidden
       />
 
-      {/* Content Area */}
+      {/* Content Area - full width on mobile (no aside space), with spacer on desktop */}
       <main className="flex-1 flex flex-col min-w-0 bg-black min-h-screen">
-        {/* App header: hamburger + page title; hidden on lg+ (sidebar always visible, use logo to toggle) */}
-        <header className="h-14 flex-shrink-0 flex items-center justify-center px-4 border-b border-white bg-black text-[rgb(245,245,245)] shadow-[0_4px_12px_rgba(0,0,0,0.15)] [border-image:none] lg:hidden">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* App header: hamburger + page title; mobile only, content flex-start */}
+        <header
+          className="min-h-14 py-3 flex-shrink-0 flex items-center justify-start px-4 border-b bg-black lg:hidden"
+          style={{
+            color: "rgba(245, 245, 245, 1)",
+            borderColor: "rgba(255, 255, 255, 1)",
+            borderImage: "none",
+            boxShadow: "0px 4px 12px 0px rgba(0, 0, 0, 0.15)",
+          }}
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => (isMobile ? setIsMobileOpen((p) => !p) : setIsSidebarOpen((p) => !p))}
               aria-label={isMobile ? (isMobileOpen ? "Close menu" : "Open menu") : isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-              className="flex items-center justify-center w-10 h-10 rounded-lg text-[rgb(245,245,245)] hover:text-white hover:bg-white/[0.06] transition-colors flex-shrink-0"
+              className="flex items-center justify-center w-10 h-10 rounded-lg text-inherit hover:text-white hover:bg-white/[0.06] transition-colors flex-shrink-0"
             >
               <Menu size={22} />
             </button>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate text-[rgb(245,245,245)]">
-              {getPageTitle(currentPath)}
-            </h1>
+            <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate text-inherit">
+                {getPageTitle(currentPath)}
+              </h1>
+              {getPageSubtitle(currentPath) && (
+                <p className="text-sm text-white/40 break-words line-clamp-2">
+                  {getPageSubtitle(currentPath)}
+                </p>
+              )}
+            </div>
           </div>
         </header>
         <div className="flex-1 overflow-y-auto no-scrollbar">
