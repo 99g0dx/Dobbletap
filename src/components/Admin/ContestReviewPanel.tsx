@@ -316,14 +316,17 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
     status: "approved" | "rejected",
     notes?: string,
   ) => {
+    console.log(`[handleReview] called: entryId=${entryId}, status=${status}`);
     setUpdating(true);
     try {
       const token = await getValidToken();
+      console.log(`[handleReview] token: ${token ? "valid" : "NULL"}`);
       if (!token) {
         toast.error("Not authenticated");
         return;
       }
 
+      console.log(`[handleReview] POSTing to ${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`);
       const response = await fetch(
         `${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`,
         {
@@ -338,6 +341,7 @@ export const ContestReviewPanel: React.FC<ContestReviewPanelProps> = ({
       );
 
       const result = await response.json();
+      console.log(`[handleReview] response status=${response.status}, result=`, result);
       if (!response.ok) {
         throw new Error(result.error || "Failed to update");
       }

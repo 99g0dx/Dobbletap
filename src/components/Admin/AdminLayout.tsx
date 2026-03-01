@@ -1,11 +1,9 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef, useLayoutEffect } from "react";
 import {
   Users,
   LayoutDashboard,
   Menu,
-  X,
   LogOut,
-  ChevronLeft,
   Shield,
   Megaphone,
   UserPlus,
@@ -14,7 +12,9 @@ import {
   ExternalLink,
   Wallet,
 } from "lucide-react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion } from "motion/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { adminKeys } from "../../hooks/useAdminData";
 import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
 
 interface NavItemData {
@@ -98,12 +98,47 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   adminEmail,
   onLogout,
 }) => {
+  const queryClient = useQueryClient();
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState(false);
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 1024,
+  );
+
+  // Prefetch data when hovering over nav items for instant page loads.
+  // We only refetch queries that are already in cache (have been visited before).
+  // This avoids seeding cache with null values for unvisited pages.
+  const prefetchForPath = useCallback(
+    (path: string) => {
+      const refetchIfCached = (queryKey: readonly unknown[]) => {
+        const state = queryClient.getQueryState(queryKey);
+        if (state?.data !== undefined) {
+          queryClient.invalidateQueries({ queryKey, refetchType: "none" });
+          queryClient.refetchQueries({ queryKey, type: "inactive" });
+        }
+      };
+
+      if (path === "/admin") {
+        refetchIfCached(adminKeys.stats());
+        refetchIfCached(adminKeys.metrics());
+      } else if (path === "/admin/users") {
+        refetchIfCached(adminKeys.users(0));
+      } else if (path === "/admin/referrals") {
+        refetchIfCached(adminKeys.referrals());
+      } else if (path === "/admin/withdrawals") {
+        refetchIfCached(adminKeys.withdrawals());
+      } else if (path === "/admin/analytics") {
+        refetchIfCached(adminKeys.analytics());
+      } else if (path === "/admin/settings") {
+        refetchIfCached(adminKeys.settings());
+      }
+    },
+    [queryClient],
+  );
 
   useEffect(() => {
     const checkMobile = () => {
+      if (document.visibilityState !== "visible") return;
       const mobile = window.innerWidth < 1024;
       setIsMobile(mobile);
       if (mobile) {
@@ -115,46 +150,85 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
     };
     checkMobile();
     window.addEventListener("resize", checkMobile);
-    return () => window.removeEventListener("resize", checkMobile);
+    document.addEventListener("visibilitychange", checkMobile);
+    return () => {
+      window.removeEventListener("resize", checkMobile);
+      document.removeEventListener("visibilitychange", checkMobile);
+    };
   }, []);
 
   const isExpanded = isSidebarOpen || isMobile;
   const collapsed = !isSidebarOpen && !isMobile;
+
+  const navRef = useRef<HTMLElement | null>(null);
+  const bottomNavRef = useRef<HTMLDivElement | null>(null);
+  const activeItemRef = useRef<HTMLButtonElement | null>(null);
+  const [indicatorTop, setIndicatorTop] = useState(0);
+  const [indicatorSection, setIndicatorSection] = useState<"main" | "bottom">("main");
+
+  useLayoutEffect(() => {
+    const el = activeItemRef.current;
+    if (!el) return;
+    const container = indicatorSection === "main" ? navRef.current : bottomNavRef.current;
+    if (!container) return;
+    const cr = container.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    const scrollTop = "scrollTop" in container ? (container as HTMLElement).scrollTop : 0;
+    const top = er.top - cr.top + scrollTop + er.height / 2 - 10;
+    setIndicatorTop(Math.max(0, top));
+  }, [currentPath, indicatorSection, collapsed]);
+
+  const setActiveItemRef = useCallback((section: "main" | "bottom", el: HTMLButtonElement | null) => {
+    activeItemRef.current = el;
+    if (el) setIndicatorSection(section);
+  }, []);
 
   const isItemActive = (path: string) => {
     if (path === "/admin") return currentPath === "/admin";
     return currentPath.startsWith(path);
   };
 
+  const getPageTitle = (path: string): string => {
+    if (path === "/admin" || path === "/admin/") return "Platform Overview";
+    if (path.startsWith("/admin/users")) return "Manage Users";
+    if (path.startsWith("/admin/withdrawals")) return "Withdrawals";
+    if (path.startsWith("/admin/analytics")) return "Platform Analytics";
+    if (path.startsWith("/admin/referrals")) return "Referrals";
+    if (path.startsWith("/admin/campaigns")) return "Campaigns";
+    if (path.startsWith("/admin/settings")) return "Platform Settings";
+    return "Admin";
+  };
+
   const NavItem = ({
     item,
     isCollapsed = false,
+    section,
+    onActiveRef,
   }: {
     item: NavItemData;
     isCollapsed?: boolean;
+    section: "main" | "bottom";
+    onActiveRef?: (section: "main" | "bottom", el: HTMLButtonElement | null) => void;
   }) => {
     const isActive = isItemActive(item.path);
     const Icon = item.icon;
 
     return (
       <motion.button
+        ref={(el) => {
+          if (isActive && onActiveRef) onActiveRef(section, el);
+        }}
         onClick={() => {
           onNavigate(item.path);
           if (isMobile) setIsMobileOpen(false);
         }}
+        onMouseEnter={() => prefetchForPath(item.path)}
         whileTap={{ scale: 0.98 }}
         title={isCollapsed ? item.label : undefined}
         className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg transition-colors duration-200 relative ${
           isActive ? "text-white" : "text-zinc-500 hover:text-zinc-300"
         } ${isCollapsed ? "justify-center px-0" : ""}`}
       >
-        {isActive && (
-          <motion.div
-            layoutId="activeNavIndicator"
-            className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full bg-blue-500"
-            transition={{ type: "spring", stiffness: 500, damping: 30 }}
-          />
-        )}
         <Icon size={18} className="flex-shrink-0" />
         {!isCollapsed && (
           <span
@@ -172,33 +246,8 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
   const displayName = adminEmail?.split("@")[0] || "Admin";
   const initial = displayName[0]?.toUpperCase() || "A";
 
-  const getPageTitle = (path: string): string => {
-    if (path === "/admin" || path === "/admin/") return "Dashboard";
-    if (path.startsWith("/admin/users")) return "Users";
-    if (path.startsWith("/admin/withdrawals")) return "Withdrawals";
-    if (path.startsWith("/admin/analytics")) return "Analytics";
-    if (path.startsWith("/admin/referrals")) return "Referrals";
-    if (path.startsWith("/admin/campaigns")) return "Campaigns";
-    if (path.startsWith("/admin/settings")) return "Settings";
-    return "Admin";
-  };
-
   return (
     <div className="flex h-screen bg-black text-white overflow-hidden font-sans">
-      {/* Mobile Backdrop */}
-      <AnimatePresence>
-        {isMobileOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.12 }}
-            onClick={() => setIsMobileOpen(false)}
-            className="fixed inset-0 bg-black/70 z-[100] lg:hidden"
-          />
-        )}
-      </AnimatePresence>
-
       {/* Sidebar - always fixed so it fills full viewport height */}
       <motion.aside
         initial={false}
@@ -210,32 +259,64 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         style={{ backgroundColor: "#000000" }}
         className="fixed inset-y-0 left-0 h-full min-h-screen border-r border-white/[0.08] flex flex-col z-[110]"
       >
-        {/* Header */}
-        <div className="h-16 flex items-center px-5 border-b border-white/[0.06] flex-shrink-0 justify-between">
-          <div className="flex items-center gap-3">
+        {/* Sidebar header: logo + title; click toggles sidebar (expand/collapse or open/close overlay). */}
+        <div
+          className={`h-16 flex border-b border-white/[0.06] flex-shrink-0 ${
+            collapsed
+              ? "flex-col items-center justify-center px-0 py-2"
+              : "flex-row items-center px-3"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              isMobile
+                ? setIsMobileOpen((p) => !p)
+                : setIsSidebarOpen((p) => !p)
+            }
+            aria-label={
+              isMobile
+                ? isMobileOpen
+                  ? "Close menu"
+                  : "Open menu"
+                : isSidebarOpen
+                  ? "Collapse sidebar"
+                  : "Expand sidebar"
+            }
+            className={`flex items-center rounded-lg transition-colors text-left outline-none focus-visible:ring-2 focus-visible:ring-white/20 ${
+              collapsed
+                ? "min-h-[44px] min-w-[44px] justify-center p-2 hover:bg-white/5"
+                : "min-h-[44px] gap-3 rounded-lg px-2 py-2 hover:bg-white/5 min-w-0"
+            }`}
+          >
             <img
               src={logo}
-              alt="Dttracker"
+              alt="Dobbletap"
               className="w-8 h-8 rounded-lg flex-shrink-0"
             />
             {isExpanded && (
-              <span className="font-semibold text-sm tracking-tight whitespace-nowrap text-white">
+              <span className="font-semibold text-sm tracking-tight whitespace-nowrap text-white truncate">
                 Admin Console
               </span>
             )}
-          </div>
-          {isMobile && (
-            <button
-              onClick={() => setIsMobileOpen(false)}
-              className="p-2 text-zinc-500 hover:text-white transition-colors rounded-lg hover:bg-white/5"
-            >
-              <X size={18} />
-            </button>
-          )}
+          </button>
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 px-3 pt-4 pb-4 overflow-y-auto no-scrollbar">
+        <nav
+          ref={navRef}
+          className="flex-1 px-3 pt-4 pb-4 overflow-y-auto no-scrollbar relative"
+        >
+          {indicatorSection === "main" && (
+            <motion.div
+              layout={false}
+              initial={false}
+              animate={{ top: indicatorTop }}
+              transition={{ type: "tween", duration: 0.2, ease: "easeOut" }}
+              className="absolute left-0 w-[3px] h-5 rounded-r-full bg-[rgb(245,245,245)] pointer-events-none"
+              style={{ boxShadow: "0 4px 12px rgba(0,0,0,0.15)" }}
+            />
+          )}
           {navGroups.map((group, groupIndex) => (
             <div key={group.label} className={groupIndex > 0 ? "mt-8" : ""}>
               {isExpanded ? (
@@ -249,7 +330,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
               )}
               <div className="space-y-1.5">
                 {group.items.map((item) => (
-                  <NavItem key={item.id} item={item} isCollapsed={collapsed} />
+                  <NavItem
+                    key={item.id}
+                    item={item}
+                    isCollapsed={collapsed}
+                    section="main"
+                    onActiveRef={setActiveItemRef}
+                  />
                 ))}
               </div>
             </div>
@@ -257,10 +344,29 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </nav>
 
         {/* Bottom Nav Items */}
-        <div className="flex-shrink-0 px-3 pb-2 border-t border-white/[0.06] pt-3">
+        <div
+          ref={bottomNavRef}
+          className="flex-shrink-0 px-3 pb-2 border-t border-white/[0.06] pt-3 relative"
+        >
+          {indicatorSection === "bottom" && (
+            <motion.div
+              layout={false}
+              initial={false}
+              animate={{ top: indicatorTop }}
+              transition={{ type: "tween", duration: 0.2, ease: "easeOut" }}
+              className="absolute left-0 w-[3px] h-5 rounded-r-full bg-[rgb(245,245,245)] pointer-events-none"
+              style={{ boxShadow: "0 4px 12px rgba(0,0,0,0.15)" }}
+            />
+          )}
           <div className="space-y-1.5">
             {bottomItems.map((item) => (
-              <NavItem key={item.id} item={item} isCollapsed={collapsed} />
+              <NavItem
+                key={item.id}
+                item={item}
+                isCollapsed={collapsed}
+                section="bottom"
+                onActiveRef={setActiveItemRef}
+              />
             ))}
           </div>
         </div>
@@ -320,7 +426,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
         </div>
       </motion.aside>
 
-      {/* Spacer so main content is not hidden behind fixed sidebar */}
+      {/* Spacer: sidebar pushes content (no overlay) */}
       <motion.div
         initial={false}
         animate={{
@@ -333,31 +439,22 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({
 
       {/* Content Area */}
       <main className="flex-1 flex flex-col min-w-0 bg-black min-h-screen">
-        <header className="h-16 flex items-center gap-2 px-4 sm:px-6 border-b border-white/[0.06] bg-black flex-shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (isMobile) setIsMobileOpen((prev) => !prev);
-              else setIsSidebarOpen((prev) => !prev);
-            }}
-            aria-label={isSidebarOpen ? "Collapse menu" : "Open menu"}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] transition-all flex-shrink-0"
-          >
-            {isMobile ? (
-              <Menu size={20} />
-            ) : isSidebarOpen ? (
-              <ChevronLeft size={20} />
-            ) : (
-              <Menu size={20} />
-            )}
-          </button>
-          {isMobile && (
-            <span className="text-sm font-medium text-white truncate min-w-0 flex-1">
+        {/* App header: hamburger + page title; hidden on lg+ (sidebar always visible, use logo to toggle) */}
+        <header className="h-14 flex-shrink-0 flex items-center justify-center px-4 border-b border-white bg-black text-[rgb(245,245,245)] shadow-[0_4px_12px_rgba(0,0,0,0.15)] [border-image:none] lg:hidden">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => (isMobile ? setIsMobileOpen((p) => !p) : setIsSidebarOpen((p) => !p))}
+              aria-label={isMobile ? (isMobileOpen ? "Close menu" : "Open menu") : isSidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+              className="flex items-center justify-center w-10 h-10 rounded-lg text-[rgb(245,245,245)] hover:text-white hover:bg-white/[0.06] transition-colors flex-shrink-0"
+            >
+              <Menu size={22} />
+            </button>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate text-[rgb(245,245,245)]">
               {getPageTitle(currentPath)}
-            </span>
-          )}
+            </h1>
+          </div>
         </header>
-
         <div className="flex-1 overflow-y-auto no-scrollbar">
           <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
             {children}

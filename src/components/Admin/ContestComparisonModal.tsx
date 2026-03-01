@@ -151,6 +151,7 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
   }, [entryId]);
 
   const handleReview = async (status: "approved" | "rejected") => {
+    console.log(`[ContestModal] handleReview called: entryId=${entryId}, status=${status}`);
     setUpdating(true);
     try {
       const { data } = await supabase.auth.getSession();
@@ -164,6 +165,7 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
       }/functions/v1/make-server-8061e72e`;
       const ADMIN_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 
+      console.log(`[ContestModal] POSTing to ${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`);
       const response = await fetch(
         `${ADMIN_FUNCTION_BASE}/admin/contest-entries/${entryId}/review`,
         {
@@ -181,11 +183,24 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
       );
 
       const result = await response.json();
+      console.log(`[ContestModal] Review response status=${response.status}, result=`, result);
       if (!response.ok) {
         throw new Error(result.error || "Failed to update");
       }
 
       toast.success(`Entry ${status === "approved" ? "approved" : "rejected"}`);
+
+      // Show DTTracker sync feedback
+      if (result.syncedToDTTracker === true) {
+        toast.success("Synced to DTTracker");
+      } else if (result.syncedToDTTracker === false && result.syncError) {
+        console.warn("[ContestModal] DTTracker sync failed:", result.syncError);
+        toast.warning(`DTTracker sync failed: ${result.syncError}`, { duration: 6000 });
+      }
+      if (result.warnings?.length) {
+        result.warnings.forEach((w: string) => toast.warning(w, { duration: 6000 }));
+      }
+
       onUpdate();
       onClose();
     } catch (error) {
@@ -455,7 +470,7 @@ export const ContestComparisonModal: React.FC<ContestComparisonModalProps> = ({
                       </div>
                     </div>
                   </div>
-                  {engagementResult?.confidence_score !== null && (
+                  {engagementResult && engagementResult.confidence_score != null && (
                     <div className="mt-3 pt-3 border-t border-white/10">
                       <p className="text-xs text-slate-400">
                         Verification Confidence:{" "}

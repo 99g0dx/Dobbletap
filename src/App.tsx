@@ -11,7 +11,8 @@ import {
 } from "react";
 import type { Session } from "@supabase/supabase-js";
 import type { TabType as CampaignTabType } from "./components/Campaigns";
-import { MobileBottomNav } from "./components/MobileBottomNav";
+import { CreatorLayout } from "./components/CreatorLayout";
+import { PageHeader } from "./components/PageHeader";
 import { Menu, AlertCircle, Loader2, RefreshCw, Bell } from "lucide-react";
 import logo from "figma:asset/fcad7446971be733d3427a6b22f8f64253529daf.png";
 import { type Currency, CURRENCIES } from "./utils/currency";
@@ -2689,113 +2690,96 @@ export default function App() {
     </Suspense>
   );
 
-  const creatorView = (
-    <div className="min-h-screen bg-[#0A0A0A] pb-20">
-      {/* Header */}
-      <header className="sticky top-0 z-40 bg-[#0A0A0A]/95 backdrop-blur-sm border-b border-white/[0.06]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => handleNavigate("home")}
-              className="flex items-center gap-3 text-left hover:opacity-90 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0ea5e9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0A0A] rounded-lg"
-            >
-              <img src={logo} alt="Dobble Tap" className="h-8 w-8" />
-              <span className="text-lg font-bold text-white">Dobble Tap</span>
-            </button>
-            {canAccessAdminView && (
-              <button
-                onClick={handleSwitchToAdminView}
-                className="ml-4 px-3 py-1 bg-blue-600/10 text-blue-400 text-xs font-bold rounded-full border border-blue-600/20 hover:bg-blue-600/20 transition-colors"
-              >
-                ADMIN
-              </button>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {session?.user?.id && (
-              <Popover
-                open={notificationOpen}
-                onOpenChange={setNotificationOpen}
-              >
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    className="relative p-2 text-slate-400 hover:text-white transition-colors rounded-lg"
-                    aria-label="Notifications"
-                  >
-                    <Bell className="w-6 h-6" />
-                    <UnreadDot userId={session.user.id} />
-                  </button>
-                </PopoverTrigger>
-                <PopoverContent
-                  align="end"
-                  side="bottom"
-                  className="w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto p-0 bg-[#0D0D0D] border-white/[0.06] rounded-xl shadow-xl"
-                >
-                  <div className="flex items-center justify-between p-3 border-b border-white/[0.06]">
-                    <h2 className="text-sm font-semibold text-white">
-                      Activity
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        clearAllActivities(session.user.id);
-                        setNotificationOpen(false);
-                      }}
-                      className="text-[11px] font-medium text-slate-500 hover:text-white transition-colors"
-                    >
-                      Clear all
-                    </button>
-                  </div>
-                  <div className="p-2">
-                    {notificationOpen ? (
-                      <Suspense
-                        fallback={
-                          <div className="space-y-2 p-1">
-                            {[1, 2, 3].map((i) => (
-                              <Skeleton
-                                key={i}
-                                className="h-14 rounded-lg bg-white/[0.06]"
-                              />
-                            ))}
-                          </div>
-                        }
-                      >
-                        <ActivityFeed
-                          userId={session.user.id}
-                          variant="dropdown"
-                        />
-                      </Suspense>
-                    ) : null}
-                  </div>
-                  <div className="border-t border-white/[0.06] p-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNotificationOpen(false);
-                        handleNavigate("activity");
-                      }}
-                      className="w-full text-center text-xs font-medium text-slate-400 hover:text-white py-2 rounded-lg hover:bg-white/[0.04] transition-colors"
-                    >
-                      View all activity
-                    </button>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            )}
-            <button
-              onClick={() => setIsMobileNavOpen(true)}
-              className="p-2 text-slate-400 hover:text-white transition-colors"
-              aria-label="Open menu"
-            >
-              <Menu className="w-6 h-6" />
-            </button>
-          </div>
-        </div>
-      </header>
+  const pageTitles: Partial<Record<Screen, { title: string; subtitle?: string }>> = {
+    campaigns: { title: "Campaigns", subtitle: "View and manage your campaigns" },
+    wallet: { title: "Wallet", subtitle: "Balance and withdrawals" },
+    profile: { title: "Profile", subtitle: "Account and settings" },
+    insights: { title: "Insights", subtitle: "Performance and analytics" },
+    activity: { title: "Activity", subtitle: "Recent activity" },
+    "creator-requests": { title: "Requests", subtitle: "Creator requests" },
+  };
 
-      <main>
+  const creatorView = (
+    <CreatorLayout
+      currentScreen={currentScreen}
+      onNavigate={handleNavigate}
+      headerRight={
+        session?.user?.id ? (
+          <Popover open={notificationOpen} onOpenChange={setNotificationOpen}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="relative p-2 text-slate-400 hover:text-white transition-colors rounded-lg min-h-[44px] min-w-[44px] flex items-center justify-center"
+                aria-label="Notifications"
+              >
+                <Bell className="w-5 h-5" />
+                <UnreadDot userId={session.user.id} />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              side="bottom"
+              className="w-80 max-w-[calc(100vw-2rem)] max-h-[70vh] overflow-y-auto p-0 bg-[#0D0D0D] border-white/[0.06] rounded-xl shadow-xl"
+            >
+              <div className="flex items-center justify-between p-3 border-b border-white/[0.06]">
+                <h2 className="text-sm font-semibold text-white">Activity</h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearAllActivities(session.user.id);
+                    setNotificationOpen(false);
+                  }}
+                  className="text-[11px] font-medium text-slate-500 hover:text-white transition-colors"
+                >
+                  Clear all
+                </button>
+              </div>
+              <div className="p-2">
+                {notificationOpen ? (
+                  <Suspense
+                    fallback={
+                      <div className="space-y-2 p-1">
+                        {[1, 2, 3].map((i) => (
+                          <Skeleton key={i} className="h-14 rounded-lg bg-white/[0.06]" />
+                        ))}
+                      </div>
+                    }
+                  >
+                    <ActivityFeed userId={session.user.id} variant="dropdown" />
+                  </Suspense>
+                ) : null}
+              </div>
+              <div className="border-t border-white/[0.06] p-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotificationOpen(false);
+                    handleNavigate("activity");
+                  }}
+                  className="w-full text-center text-xs font-medium text-slate-400 hover:text-white py-2 rounded-lg hover:bg-white/[0.04] transition-colors"
+                >
+                  View all activity
+                </button>
+              </div>
+            </PopoverContent>
+          </Popover>
+        ) : undefined
+      }
+      onLogout={handleToggleAuth}
+      onNavigateToAdmin={canAccessAdminView ? handleSwitchToAdminView : undefined}
+      canAccessAdminView={canAccessAdminView}
+    >
+      <div className="space-y-8">
+        {currentScreen !== "home" &&
+          currentScreen !== "campaign-detail" &&
+          pageTitles[currentScreen] && (
+            <PageHeader
+              showBack
+              onBack={() => handleNavigate("home")}
+              title={pageTitles[currentScreen]!.title}
+              subtitle={pageTitles[currentScreen]!.subtitle}
+            />
+          )}
         <ErrorBoundary>
           {isAuthenticated &&
             dataError &&
@@ -3023,35 +3007,8 @@ export default function App() {
               )}
           </Suspense>
         </ErrorBoundary>
-      </main>
-
-      {currentScreen !== "campaign-detail" && (
-        <MobileBottomNav
-          currentScreen={currentScreen}
-          accountType={accountType}
-          onNavigate={handleNavigate}
-        />
-      )}
-
-      {hasLoadedMobileNav && (
-        <Suspense fallback={null}>
-          <MobileNav
-            isOpen={isMobileNavOpen}
-            onClose={() => setIsMobileNavOpen(false)}
-            currentScreen={currentScreen}
-            accountType={accountType}
-            onNavigate={handleNavigate}
-            isAuthenticated={isAuthenticated}
-            onToggleAuth={handleToggleAuth}
-            role={canAccessAdminView ? "admin" : role}
-            onNavigateToAdmin={
-              canAccessAdminView ? handleSwitchToAdminView : undefined
-            }
-            pendingRequestsCount={creatorRequestPendingCount}
-          />
-        </Suspense>
-      )}
-    </div>
+      </div>
+    </CreatorLayout>
   );
 
   // Role resolves synchronously from JWT user_metadata in applySession(),

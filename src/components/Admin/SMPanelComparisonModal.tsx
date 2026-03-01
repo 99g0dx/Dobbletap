@@ -241,7 +241,7 @@ export const SMPanelComparisonModal: React.FC<SMPanelComparisonModalProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+        className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-[120] p-4 overflow-y-auto"
         onClick={onClose}
       >
         <motion.div
@@ -249,12 +249,15 @@ export const SMPanelComparisonModal: React.FC<SMPanelComparisonModalProps> = ({
           animate={{ scale: 1, opacity: 1 }}
           exit={{ scale: 0.95, opacity: 0 }}
           onClick={(e) => e.stopPropagation()}
-          className="bg-[#0D0D0D] border border-white/10 rounded-2xl max-w-6xl w-full max-h-[90vh] overflow-hidden flex flex-col"
+          className="bg-[#0D0D0D] border border-white/10 rounded-2xl w-full max-w-[min(64rem,calc(100vw-2rem))] max-h-[min(90vh,calc(100vh-2rem))] my-auto flex flex-col overflow-hidden shrink-0"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sm-panel-review-title"
         >
           {/* Header */}
-          <div className="flex items-center justify-between p-6 border-b border-white/10">
+          <div className="flex items-center justify-between p-4 sm:p-6 border-b border-white/10 flex-shrink-0">
             <div>
-              <h2 className="text-xl font-semibold">SM Panel Task Review</h2>
+              <h2 id="sm-panel-review-title" className="text-xl font-semibold">SM Panel Task Review</h2>
               {submission?.campaigns && (
                 <p className="text-sm text-slate-400 mt-1">
                   {submission.campaigns.brand} - {submission.campaigns.title}
@@ -270,13 +273,13 @@ export const SMPanelComparisonModal: React.FC<SMPanelComparisonModalProps> = ({
           </div>
 
           {/* Content */}
-          <div className="flex-1 overflow-y-auto p-6">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
             {loading ? (
               <div className="text-center py-12 text-slate-400">
                 Loading submission details...
               </div>
             ) : submission ? (
-              <div className="grid grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Left Side: Task Instructions & Checklist */}
                 <div className="space-y-4">
                   <h3 className="text-lg font-semibold text-white">
@@ -445,7 +448,7 @@ export const SMPanelComparisonModal: React.FC<SMPanelComparisonModalProps> = ({
 
           {/* Footer: Review Notes and Actions */}
           {submission && (
-            <div className="border-t border-white/10 p-6 space-y-4">
+            <div className="border-t border-white/10 p-4 sm:p-6 space-y-4 flex-shrink-0">
               <div>
                 <label className="block text-sm font-medium text-slate-300 mb-2">
                   Review Notes
@@ -482,7 +485,7 @@ export const SMPanelComparisonModal: React.FC<SMPanelComparisonModalProps> = ({
       {/* Full Image Viewer */}
       {viewingFullImage && submission?.proof_asset_url && (
         <div
-          className="fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center z-[60] p-4"
+          className="fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center z-[130] p-4"
           onClick={() => setViewingFullImage(false)}
         >
           <div className="max-w-7xl w-full max-h-[95vh] flex flex-col">
